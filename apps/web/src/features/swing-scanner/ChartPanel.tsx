@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { useTheme } from "next-themes";
 import { Loader2 } from "lucide-react";
 import type { SwingChartData } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -57,7 +56,6 @@ interface Props {
 
 /** Header + chart + levels footer for one stock. Fills its parent's height. */
 export function ChartPanel({ setup, version, leading, trailing, action }: Props) {
-  const { resolvedTheme } = useTheme();
   // Only rendered client side (chart view / chart page), so reading storage in the initialiser is safe.
   const [prefs, setPrefs] = useState<Prefs>(() => (typeof window === "undefined" ? DEFAULT_PREFS : readPrefs()));
   const [data, setData] = useState<SwingChartData | null>(null);
@@ -214,7 +212,6 @@ export function ChartPanel({ setup, version, leading, trailing, action }: Props)
               base={base}
               mas={mas}
               fitKey={`${data.symbol}-${prefs.tf}`}
-              theme={resolvedTheme}
               onHover={setHover}
             />
             {!loaded && <Loader2 className="absolute top-2 left-2 h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading chart" />}

@@ -1,7 +1,7 @@
 "use client";
 
 // Loaded with next/dynamic only when the chart view opens, so lightweight-charts never lands in the scanner's first load.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CandlestickSeries,
   ColorType,
@@ -39,8 +39,6 @@ interface Props {
   mas: MaLine[];
   /** Changes when the stock or timeframe changes: the view then jumps to the latest bars. */
   fitKey: string;
-  /** Re-reads the colour tokens when the light/dark theme flips. */
-  theme: string | undefined;
   onHover: (index: number | null) => void;
 }
 
@@ -72,7 +70,7 @@ interface Handles {
 
 const quiet = { lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false } as const;
 
-export default function StockChart({ bars, weekly, levels, base, mas, fitKey, theme, onHover }: Props) {
+export default function StockChart({ bars, weekly, levels, base, mas, fitKey, onHover }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const h = useRef<Handles | null>(null);
   const hoverRef = useRef(onHover);
@@ -80,6 +78,15 @@ export default function StockChart({ bars, weekly, levels, base, mas, fitKey, th
     hoverRef.current = onHover;
   }, [onHover]);
   const timesRef = useRef<Map<number, number>>(new Map());
+
+  // Repaint when <html>'s theme class changes. next-themes swaps the class in its own effect, which runs
+  // AFTER this component's effects, so following its React state would read the previous theme's colours.
+  const [theme, setTheme] = useState(0);
+  useEffect(() => {
+    const obs = new MutationObserver(() => setTheme((n) => n + 1));
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
+    return () => obs.disconnect();
+  }, []);
 
   // Create once.
   useEffect(() => {
