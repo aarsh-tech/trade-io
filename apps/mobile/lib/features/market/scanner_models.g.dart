@@ -249,3 +249,79 @@ Map<String, dynamic> _$SwingChartBaseToJson(_SwingChartBase instance) =>
       'high': instance.high,
       'low': instance.low,
     };
+
+_OiBoard _$OiBoardFromJson(Map<String, dynamic> json) => _OiBoard(
+  day: json['day'] as String? ?? '',
+  status: json['status'] as String? ?? '',
+  updatedAt: json['updatedAt'] as String? ?? '',
+  base: json['base'] as String?,
+  prevOiDay: json['prevOiDay'] as String?,
+  stale: json['stale'] as bool? ?? false,
+  expiryDay: json['expiryDay'] as bool? ?? false,
+  minutesRecorded: (json['minutesRecorded'] as num?)?.toInt() ?? 0,
+  rows:
+      (json['rows'] as List<dynamic>?)
+          ?.map((e) => OiRow.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const [],
+);
+
+Map<String, dynamic> _$OiBoardToJson(_OiBoard instance) => <String, dynamic>{
+  'day': instance.day,
+  'status': instance.status,
+  'updatedAt': instance.updatedAt,
+  'base': instance.base,
+  'prevOiDay': instance.prevOiDay,
+  'stale': instance.stale,
+  'expiryDay': instance.expiryDay,
+  'minutesRecorded': instance.minutesRecorded,
+  'rows': instance.rows,
+};
+
+_OiRow _$OiRowFromJson(Map<String, dynamic> json) => _OiRow(
+  symbol: json['symbol'] as String,
+  future: json['future'] as String? ?? '',
+  nearExpiry: json['nearExpiry'] as String? ?? '',
+  lotSize: (json['lotSize'] as num?)?.toInt() ?? 1,
+  ltp: (json['ltp'] as num?)?.toDouble() ?? 0,
+  prevClose: (json['prevClose'] as num?)?.toDouble() ?? 0,
+  changePct: (json['changePct'] as num?)?.toDouble() ?? 0,
+  futLtp: (json['futLtp'] as num?)?.toDouble() ?? 0,
+  dayHigh: (json['dayHigh'] as num?)?.toDouble() ?? 0,
+  dayLow: (json['dayLow'] as num?)?.toDouble() ?? 0,
+  vwap: (json['vwap'] as num?)?.toDouble() ?? 0,
+  volume: (json['volume'] as num?)?.toDouble() ?? 0,
+  oi: (json['oi'] as num?)?.toDouble() ?? 0,
+  baseOi: (json['baseOi'] as num?)?.toDouble() ?? 0,
+  oiChg: (json['oiChg'] as num?)?.toDouble() ?? 0,
+  oiChgPct: (json['oiChgPct'] as num?)?.toDouble(),
+  buildup: json['buildup'] as String? ?? 'NEUTRAL',
+  priceChg15mPct: (json['priceChg15mPct'] as num?)?.toDouble(),
+  oiChg15mPct: (json['oiChg15mPct'] as num?)?.toDouble(),
+  buildup15m: json['buildup15m'] as String? ?? 'NEUTRAL',
+  expiryToday: json['expiryToday'] as bool? ?? false,
+);
+
+Map<String, dynamic> _$OiRowToJson(_OiRow instance) => <String, dynamic>{
+  'symbol': instance.symbol,
+  'future': instance.future,
+  'nearExpiry': instance.nearExpiry,
+  'lotSize': instance.lotSize,
+  'ltp': instance.ltp,
+  'prevClose': instance.prevClose,
+  'changePct': instance.changePct,
+  'futLtp': instance.futLtp,
+  'dayHigh': instance.dayHigh,
+  'dayLow': instance.dayLow,
+  'vwap': instance.vwap,
+  'volume': instance.volume,
+  'oi': instance.oi,
+  'baseOi': instance.baseOi,
+  'oiChg': instance.oiChg,
+  'oiChgPct': instance.oiChgPct,
+  'buildup': instance.buildup,
+  'priceChg15mPct': instance.priceChg15mPct,
+  'oiChg15mPct': instance.oiChg15mPct,
+  'buildup15m': instance.buildup15m,
+  'expiryToday': instance.expiryToday,
+};

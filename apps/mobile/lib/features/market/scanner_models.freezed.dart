@@ -2636,4 +2636,620 @@ as double,
 
 }
 
+
+/// @nodoc
+mixin _$OiBoard {
+
+ String get day; String get status; String get updatedAt; String? get base; String? get prevOiDay; bool get stale; bool get expiryDay; int get minutesRecorded; List<OiRow> get rows;
+/// Create a copy of OiBoard
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$OiBoardCopyWith<OiBoard> get copyWith => _$OiBoardCopyWithImpl<OiBoard>(this as OiBoard, _$identity);
+
+  /// Serializes this OiBoard to a JSON map.
+  Map<String, dynamic> toJson();
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is OiBoard&&(identical(other.day, day) || other.day == day)&&(identical(other.status, status) || other.status == status)&&(identical(other.updatedAt, updatedAt) || other.updatedAt == updatedAt)&&(identical(other.base, base) || other.base == base)&&(identical(other.prevOiDay, prevOiDay) || other.prevOiDay == prevOiDay)&&(identical(other.stale, stale) || other.stale == stale)&&(identical(other.expiryDay, expiryDay) || other.expiryDay == expiryDay)&&(identical(other.minutesRecorded, minutesRecorded) || other.minutesRecorded == minutesRecorded)&&const DeepCollectionEquality().equals(other.rows, rows));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hash(runtimeType,day,status,updatedAt,base,prevOiDay,stale,expiryDay,minutesRecorded,const DeepCollectionEquality().hash(rows));
+
+@override
+String toString() {
+  return 'OiBoard(day: $day, status: $status, updatedAt: $updatedAt, base: $base, prevOiDay: $prevOiDay, stale: $stale, expiryDay: $expiryDay, minutesRecorded: $minutesRecorded, rows: $rows)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $OiBoardCopyWith<$Res>  {
+  factory $OiBoardCopyWith(OiBoard value, $Res Function(OiBoard) _then) = _$OiBoardCopyWithImpl;
+@useResult
+$Res call({
+ String day, String status, String updatedAt, String? base, String? prevOiDay, bool stale, bool expiryDay, int minutesRecorded, List<OiRow> rows
+});
+
+
+
+
+}
+/// @nodoc
+class _$OiBoardCopyWithImpl<$Res>
+    implements $OiBoardCopyWith<$Res> {
+  _$OiBoardCopyWithImpl(this._self, this._then);
+
+  final OiBoard _self;
+  final $Res Function(OiBoard) _then;
+
+/// Create a copy of OiBoard
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? day = null,Object? status = null,Object? updatedAt = null,Object? base = freezed,Object? prevOiDay = freezed,Object? stale = null,Object? expiryDay = null,Object? minutesRecorded = null,Object? rows = null,}) {
+  return _then(_self.copyWith(
+day: null == day ? _self.day : day // ignore: cast_nullable_to_non_nullable
+as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
+as String,updatedAt: null == updatedAt ? _self.updatedAt : updatedAt // ignore: cast_nullable_to_non_nullable
+as String,base: freezed == base ? _self.base : base // ignore: cast_nullable_to_non_nullable
+as String?,prevOiDay: freezed == prevOiDay ? _self.prevOiDay : prevOiDay // ignore: cast_nullable_to_non_nullable
+as String?,stale: null == stale ? _self.stale : stale // ignore: cast_nullable_to_non_nullable
+as bool,expiryDay: null == expiryDay ? _self.expiryDay : expiryDay // ignore: cast_nullable_to_non_nullable
+as bool,minutesRecorded: null == minutesRecorded ? _self.minutesRecorded : minutesRecorded // ignore: cast_nullable_to_non_nullable
+as int,rows: null == rows ? _self.rows : rows // ignore: cast_nullable_to_non_nullable
+as List<OiRow>,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [OiBoard].
+extension OiBoardPatterns on OiBoard {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _OiBoard value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _OiBoard() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _OiBoard value)  $default,){
+final _that = this;
+switch (_that) {
+case _OiBoard():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _OiBoard value)?  $default,){
+final _that = this;
+switch (_that) {
+case _OiBoard() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String day,  String status,  String updatedAt,  String? base,  String? prevOiDay,  bool stale,  bool expiryDay,  int minutesRecorded,  List<OiRow> rows)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _OiBoard() when $default != null:
+return $default(_that.day,_that.status,_that.updatedAt,_that.base,_that.prevOiDay,_that.stale,_that.expiryDay,_that.minutesRecorded,_that.rows);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String day,  String status,  String updatedAt,  String? base,  String? prevOiDay,  bool stale,  bool expiryDay,  int minutesRecorded,  List<OiRow> rows)  $default,) {final _that = this;
+switch (_that) {
+case _OiBoard():
+return $default(_that.day,_that.status,_that.updatedAt,_that.base,_that.prevOiDay,_that.stale,_that.expiryDay,_that.minutesRecorded,_that.rows);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String day,  String status,  String updatedAt,  String? base,  String? prevOiDay,  bool stale,  bool expiryDay,  int minutesRecorded,  List<OiRow> rows)?  $default,) {final _that = this;
+switch (_that) {
+case _OiBoard() when $default != null:
+return $default(_that.day,_that.status,_that.updatedAt,_that.base,_that.prevOiDay,_that.stale,_that.expiryDay,_that.minutesRecorded,_that.rows);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+@JsonSerializable()
+
+class _OiBoard implements OiBoard {
+  const _OiBoard({this.day = '', this.status = '', this.updatedAt = '', this.base, this.prevOiDay, this.stale = false, this.expiryDay = false, this.minutesRecorded = 0, final  List<OiRow> rows = const []}): _rows = rows;
+  factory _OiBoard.fromJson(Map<String, dynamic> json) => _$OiBoardFromJson(json);
+
+@override@JsonKey() final  String day;
+@override@JsonKey() final  String status;
+@override@JsonKey() final  String updatedAt;
+@override final  String? base;
+@override final  String? prevOiDay;
+@override@JsonKey() final  bool stale;
+@override@JsonKey() final  bool expiryDay;
+@override@JsonKey() final  int minutesRecorded;
+ final  List<OiRow> _rows;
+@override@JsonKey() List<OiRow> get rows {
+  if (_rows is EqualUnmodifiableListView) return _rows;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_rows);
+}
+
+
+/// Create a copy of OiBoard
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$OiBoardCopyWith<_OiBoard> get copyWith => __$OiBoardCopyWithImpl<_OiBoard>(this, _$identity);
+
+@override
+Map<String, dynamic> toJson() {
+  return _$OiBoardToJson(this, );
+}
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _OiBoard&&(identical(other.day, day) || other.day == day)&&(identical(other.status, status) || other.status == status)&&(identical(other.updatedAt, updatedAt) || other.updatedAt == updatedAt)&&(identical(other.base, base) || other.base == base)&&(identical(other.prevOiDay, prevOiDay) || other.prevOiDay == prevOiDay)&&(identical(other.stale, stale) || other.stale == stale)&&(identical(other.expiryDay, expiryDay) || other.expiryDay == expiryDay)&&(identical(other.minutesRecorded, minutesRecorded) || other.minutesRecorded == minutesRecorded)&&const DeepCollectionEquality().equals(other._rows, _rows));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hash(runtimeType,day,status,updatedAt,base,prevOiDay,stale,expiryDay,minutesRecorded,const DeepCollectionEquality().hash(_rows));
+
+@override
+String toString() {
+  return 'OiBoard(day: $day, status: $status, updatedAt: $updatedAt, base: $base, prevOiDay: $prevOiDay, stale: $stale, expiryDay: $expiryDay, minutesRecorded: $minutesRecorded, rows: $rows)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$OiBoardCopyWith<$Res> implements $OiBoardCopyWith<$Res> {
+  factory _$OiBoardCopyWith(_OiBoard value, $Res Function(_OiBoard) _then) = __$OiBoardCopyWithImpl;
+@override @useResult
+$Res call({
+ String day, String status, String updatedAt, String? base, String? prevOiDay, bool stale, bool expiryDay, int minutesRecorded, List<OiRow> rows
+});
+
+
+
+
+}
+/// @nodoc
+class __$OiBoardCopyWithImpl<$Res>
+    implements _$OiBoardCopyWith<$Res> {
+  __$OiBoardCopyWithImpl(this._self, this._then);
+
+  final _OiBoard _self;
+  final $Res Function(_OiBoard) _then;
+
+/// Create a copy of OiBoard
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? day = null,Object? status = null,Object? updatedAt = null,Object? base = freezed,Object? prevOiDay = freezed,Object? stale = null,Object? expiryDay = null,Object? minutesRecorded = null,Object? rows = null,}) {
+  return _then(_OiBoard(
+day: null == day ? _self.day : day // ignore: cast_nullable_to_non_nullable
+as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
+as String,updatedAt: null == updatedAt ? _self.updatedAt : updatedAt // ignore: cast_nullable_to_non_nullable
+as String,base: freezed == base ? _self.base : base // ignore: cast_nullable_to_non_nullable
+as String?,prevOiDay: freezed == prevOiDay ? _self.prevOiDay : prevOiDay // ignore: cast_nullable_to_non_nullable
+as String?,stale: null == stale ? _self.stale : stale // ignore: cast_nullable_to_non_nullable
+as bool,expiryDay: null == expiryDay ? _self.expiryDay : expiryDay // ignore: cast_nullable_to_non_nullable
+as bool,minutesRecorded: null == minutesRecorded ? _self.minutesRecorded : minutesRecorded // ignore: cast_nullable_to_non_nullable
+as int,rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
+as List<OiRow>,
+  ));
+}
+
+
+}
+
+
+/// @nodoc
+mixin _$OiRow {
+
+ String get symbol; String get future; String get nearExpiry; int get lotSize; double get ltp; double get prevClose; double get changePct; double get futLtp; double get dayHigh; double get dayLow; double get vwap; double get volume; double get oi; double get baseOi; double get oiChg; double? get oiChgPct; String get buildup; double? get priceChg15mPct; double? get oiChg15mPct; String get buildup15m; bool get expiryToday;
+/// Create a copy of OiRow
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$OiRowCopyWith<OiRow> get copyWith => _$OiRowCopyWithImpl<OiRow>(this as OiRow, _$identity);
+
+  /// Serializes this OiRow to a JSON map.
+  Map<String, dynamic> toJson();
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is OiRow&&(identical(other.symbol, symbol) || other.symbol == symbol)&&(identical(other.future, future) || other.future == future)&&(identical(other.nearExpiry, nearExpiry) || other.nearExpiry == nearExpiry)&&(identical(other.lotSize, lotSize) || other.lotSize == lotSize)&&(identical(other.ltp, ltp) || other.ltp == ltp)&&(identical(other.prevClose, prevClose) || other.prevClose == prevClose)&&(identical(other.changePct, changePct) || other.changePct == changePct)&&(identical(other.futLtp, futLtp) || other.futLtp == futLtp)&&(identical(other.dayHigh, dayHigh) || other.dayHigh == dayHigh)&&(identical(other.dayLow, dayLow) || other.dayLow == dayLow)&&(identical(other.vwap, vwap) || other.vwap == vwap)&&(identical(other.volume, volume) || other.volume == volume)&&(identical(other.oi, oi) || other.oi == oi)&&(identical(other.baseOi, baseOi) || other.baseOi == baseOi)&&(identical(other.oiChg, oiChg) || other.oiChg == oiChg)&&(identical(other.oiChgPct, oiChgPct) || other.oiChgPct == oiChgPct)&&(identical(other.buildup, buildup) || other.buildup == buildup)&&(identical(other.priceChg15mPct, priceChg15mPct) || other.priceChg15mPct == priceChg15mPct)&&(identical(other.oiChg15mPct, oiChg15mPct) || other.oiChg15mPct == oiChg15mPct)&&(identical(other.buildup15m, buildup15m) || other.buildup15m == buildup15m)&&(identical(other.expiryToday, expiryToday) || other.expiryToday == expiryToday));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hashAll([runtimeType,symbol,future,nearExpiry,lotSize,ltp,prevClose,changePct,futLtp,dayHigh,dayLow,vwap,volume,oi,baseOi,oiChg,oiChgPct,buildup,priceChg15mPct,oiChg15mPct,buildup15m,expiryToday]);
+
+@override
+String toString() {
+  return 'OiRow(symbol: $symbol, future: $future, nearExpiry: $nearExpiry, lotSize: $lotSize, ltp: $ltp, prevClose: $prevClose, changePct: $changePct, futLtp: $futLtp, dayHigh: $dayHigh, dayLow: $dayLow, vwap: $vwap, volume: $volume, oi: $oi, baseOi: $baseOi, oiChg: $oiChg, oiChgPct: $oiChgPct, buildup: $buildup, priceChg15mPct: $priceChg15mPct, oiChg15mPct: $oiChg15mPct, buildup15m: $buildup15m, expiryToday: $expiryToday)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $OiRowCopyWith<$Res>  {
+  factory $OiRowCopyWith(OiRow value, $Res Function(OiRow) _then) = _$OiRowCopyWithImpl;
+@useResult
+$Res call({
+ String symbol, String future, String nearExpiry, int lotSize, double ltp, double prevClose, double changePct, double futLtp, double dayHigh, double dayLow, double vwap, double volume, double oi, double baseOi, double oiChg, double? oiChgPct, String buildup, double? priceChg15mPct, double? oiChg15mPct, String buildup15m, bool expiryToday
+});
+
+
+
+
+}
+/// @nodoc
+class _$OiRowCopyWithImpl<$Res>
+    implements $OiRowCopyWith<$Res> {
+  _$OiRowCopyWithImpl(this._self, this._then);
+
+  final OiRow _self;
+  final $Res Function(OiRow) _then;
+
+/// Create a copy of OiRow
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? symbol = null,Object? future = null,Object? nearExpiry = null,Object? lotSize = null,Object? ltp = null,Object? prevClose = null,Object? changePct = null,Object? futLtp = null,Object? dayHigh = null,Object? dayLow = null,Object? vwap = null,Object? volume = null,Object? oi = null,Object? baseOi = null,Object? oiChg = null,Object? oiChgPct = freezed,Object? buildup = null,Object? priceChg15mPct = freezed,Object? oiChg15mPct = freezed,Object? buildup15m = null,Object? expiryToday = null,}) {
+  return _then(_self.copyWith(
+symbol: null == symbol ? _self.symbol : symbol // ignore: cast_nullable_to_non_nullable
+as String,future: null == future ? _self.future : future // ignore: cast_nullable_to_non_nullable
+as String,nearExpiry: null == nearExpiry ? _self.nearExpiry : nearExpiry // ignore: cast_nullable_to_non_nullable
+as String,lotSize: null == lotSize ? _self.lotSize : lotSize // ignore: cast_nullable_to_non_nullable
+as int,ltp: null == ltp ? _self.ltp : ltp // ignore: cast_nullable_to_non_nullable
+as double,prevClose: null == prevClose ? _self.prevClose : prevClose // ignore: cast_nullable_to_non_nullable
+as double,changePct: null == changePct ? _self.changePct : changePct // ignore: cast_nullable_to_non_nullable
+as double,futLtp: null == futLtp ? _self.futLtp : futLtp // ignore: cast_nullable_to_non_nullable
+as double,dayHigh: null == dayHigh ? _self.dayHigh : dayHigh // ignore: cast_nullable_to_non_nullable
+as double,dayLow: null == dayLow ? _self.dayLow : dayLow // ignore: cast_nullable_to_non_nullable
+as double,vwap: null == vwap ? _self.vwap : vwap // ignore: cast_nullable_to_non_nullable
+as double,volume: null == volume ? _self.volume : volume // ignore: cast_nullable_to_non_nullable
+as double,oi: null == oi ? _self.oi : oi // ignore: cast_nullable_to_non_nullable
+as double,baseOi: null == baseOi ? _self.baseOi : baseOi // ignore: cast_nullable_to_non_nullable
+as double,oiChg: null == oiChg ? _self.oiChg : oiChg // ignore: cast_nullable_to_non_nullable
+as double,oiChgPct: freezed == oiChgPct ? _self.oiChgPct : oiChgPct // ignore: cast_nullable_to_non_nullable
+as double?,buildup: null == buildup ? _self.buildup : buildup // ignore: cast_nullable_to_non_nullable
+as String,priceChg15mPct: freezed == priceChg15mPct ? _self.priceChg15mPct : priceChg15mPct // ignore: cast_nullable_to_non_nullable
+as double?,oiChg15mPct: freezed == oiChg15mPct ? _self.oiChg15mPct : oiChg15mPct // ignore: cast_nullable_to_non_nullable
+as double?,buildup15m: null == buildup15m ? _self.buildup15m : buildup15m // ignore: cast_nullable_to_non_nullable
+as String,expiryToday: null == expiryToday ? _self.expiryToday : expiryToday // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [OiRow].
+extension OiRowPatterns on OiRow {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _OiRow value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _OiRow() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _OiRow value)  $default,){
+final _that = this;
+switch (_that) {
+case _OiRow():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _OiRow value)?  $default,){
+final _that = this;
+switch (_that) {
+case _OiRow() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String symbol,  String future,  String nearExpiry,  int lotSize,  double ltp,  double prevClose,  double changePct,  double futLtp,  double dayHigh,  double dayLow,  double vwap,  double volume,  double oi,  double baseOi,  double oiChg,  double? oiChgPct,  String buildup,  double? priceChg15mPct,  double? oiChg15mPct,  String buildup15m,  bool expiryToday)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _OiRow() when $default != null:
+return $default(_that.symbol,_that.future,_that.nearExpiry,_that.lotSize,_that.ltp,_that.prevClose,_that.changePct,_that.futLtp,_that.dayHigh,_that.dayLow,_that.vwap,_that.volume,_that.oi,_that.baseOi,_that.oiChg,_that.oiChgPct,_that.buildup,_that.priceChg15mPct,_that.oiChg15mPct,_that.buildup15m,_that.expiryToday);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String symbol,  String future,  String nearExpiry,  int lotSize,  double ltp,  double prevClose,  double changePct,  double futLtp,  double dayHigh,  double dayLow,  double vwap,  double volume,  double oi,  double baseOi,  double oiChg,  double? oiChgPct,  String buildup,  double? priceChg15mPct,  double? oiChg15mPct,  String buildup15m,  bool expiryToday)  $default,) {final _that = this;
+switch (_that) {
+case _OiRow():
+return $default(_that.symbol,_that.future,_that.nearExpiry,_that.lotSize,_that.ltp,_that.prevClose,_that.changePct,_that.futLtp,_that.dayHigh,_that.dayLow,_that.vwap,_that.volume,_that.oi,_that.baseOi,_that.oiChg,_that.oiChgPct,_that.buildup,_that.priceChg15mPct,_that.oiChg15mPct,_that.buildup15m,_that.expiryToday);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String symbol,  String future,  String nearExpiry,  int lotSize,  double ltp,  double prevClose,  double changePct,  double futLtp,  double dayHigh,  double dayLow,  double vwap,  double volume,  double oi,  double baseOi,  double oiChg,  double? oiChgPct,  String buildup,  double? priceChg15mPct,  double? oiChg15mPct,  String buildup15m,  bool expiryToday)?  $default,) {final _that = this;
+switch (_that) {
+case _OiRow() when $default != null:
+return $default(_that.symbol,_that.future,_that.nearExpiry,_that.lotSize,_that.ltp,_that.prevClose,_that.changePct,_that.futLtp,_that.dayHigh,_that.dayLow,_that.vwap,_that.volume,_that.oi,_that.baseOi,_that.oiChg,_that.oiChgPct,_that.buildup,_that.priceChg15mPct,_that.oiChg15mPct,_that.buildup15m,_that.expiryToday);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+@JsonSerializable()
+
+class _OiRow implements OiRow {
+  const _OiRow({required this.symbol, this.future = '', this.nearExpiry = '', this.lotSize = 1, this.ltp = 0, this.prevClose = 0, this.changePct = 0, this.futLtp = 0, this.dayHigh = 0, this.dayLow = 0, this.vwap = 0, this.volume = 0, this.oi = 0, this.baseOi = 0, this.oiChg = 0, this.oiChgPct, this.buildup = 'NEUTRAL', this.priceChg15mPct, this.oiChg15mPct, this.buildup15m = 'NEUTRAL', this.expiryToday = false});
+  factory _OiRow.fromJson(Map<String, dynamic> json) => _$OiRowFromJson(json);
+
+@override final  String symbol;
+@override@JsonKey() final  String future;
+@override@JsonKey() final  String nearExpiry;
+@override@JsonKey() final  int lotSize;
+@override@JsonKey() final  double ltp;
+@override@JsonKey() final  double prevClose;
+@override@JsonKey() final  double changePct;
+@override@JsonKey() final  double futLtp;
+@override@JsonKey() final  double dayHigh;
+@override@JsonKey() final  double dayLow;
+@override@JsonKey() final  double vwap;
+@override@JsonKey() final  double volume;
+@override@JsonKey() final  double oi;
+@override@JsonKey() final  double baseOi;
+@override@JsonKey() final  double oiChg;
+@override final  double? oiChgPct;
+@override@JsonKey() final  String buildup;
+@override final  double? priceChg15mPct;
+@override final  double? oiChg15mPct;
+@override@JsonKey() final  String buildup15m;
+@override@JsonKey() final  bool expiryToday;
+
+/// Create a copy of OiRow
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$OiRowCopyWith<_OiRow> get copyWith => __$OiRowCopyWithImpl<_OiRow>(this, _$identity);
+
+@override
+Map<String, dynamic> toJson() {
+  return _$OiRowToJson(this, );
+}
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _OiRow&&(identical(other.symbol, symbol) || other.symbol == symbol)&&(identical(other.future, future) || other.future == future)&&(identical(other.nearExpiry, nearExpiry) || other.nearExpiry == nearExpiry)&&(identical(other.lotSize, lotSize) || other.lotSize == lotSize)&&(identical(other.ltp, ltp) || other.ltp == ltp)&&(identical(other.prevClose, prevClose) || other.prevClose == prevClose)&&(identical(other.changePct, changePct) || other.changePct == changePct)&&(identical(other.futLtp, futLtp) || other.futLtp == futLtp)&&(identical(other.dayHigh, dayHigh) || other.dayHigh == dayHigh)&&(identical(other.dayLow, dayLow) || other.dayLow == dayLow)&&(identical(other.vwap, vwap) || other.vwap == vwap)&&(identical(other.volume, volume) || other.volume == volume)&&(identical(other.oi, oi) || other.oi == oi)&&(identical(other.baseOi, baseOi) || other.baseOi == baseOi)&&(identical(other.oiChg, oiChg) || other.oiChg == oiChg)&&(identical(other.oiChgPct, oiChgPct) || other.oiChgPct == oiChgPct)&&(identical(other.buildup, buildup) || other.buildup == buildup)&&(identical(other.priceChg15mPct, priceChg15mPct) || other.priceChg15mPct == priceChg15mPct)&&(identical(other.oiChg15mPct, oiChg15mPct) || other.oiChg15mPct == oiChg15mPct)&&(identical(other.buildup15m, buildup15m) || other.buildup15m == buildup15m)&&(identical(other.expiryToday, expiryToday) || other.expiryToday == expiryToday));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hashAll([runtimeType,symbol,future,nearExpiry,lotSize,ltp,prevClose,changePct,futLtp,dayHigh,dayLow,vwap,volume,oi,baseOi,oiChg,oiChgPct,buildup,priceChg15mPct,oiChg15mPct,buildup15m,expiryToday]);
+
+@override
+String toString() {
+  return 'OiRow(symbol: $symbol, future: $future, nearExpiry: $nearExpiry, lotSize: $lotSize, ltp: $ltp, prevClose: $prevClose, changePct: $changePct, futLtp: $futLtp, dayHigh: $dayHigh, dayLow: $dayLow, vwap: $vwap, volume: $volume, oi: $oi, baseOi: $baseOi, oiChg: $oiChg, oiChgPct: $oiChgPct, buildup: $buildup, priceChg15mPct: $priceChg15mPct, oiChg15mPct: $oiChg15mPct, buildup15m: $buildup15m, expiryToday: $expiryToday)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$OiRowCopyWith<$Res> implements $OiRowCopyWith<$Res> {
+  factory _$OiRowCopyWith(_OiRow value, $Res Function(_OiRow) _then) = __$OiRowCopyWithImpl;
+@override @useResult
+$Res call({
+ String symbol, String future, String nearExpiry, int lotSize, double ltp, double prevClose, double changePct, double futLtp, double dayHigh, double dayLow, double vwap, double volume, double oi, double baseOi, double oiChg, double? oiChgPct, String buildup, double? priceChg15mPct, double? oiChg15mPct, String buildup15m, bool expiryToday
+});
+
+
+
+
+}
+/// @nodoc
+class __$OiRowCopyWithImpl<$Res>
+    implements _$OiRowCopyWith<$Res> {
+  __$OiRowCopyWithImpl(this._self, this._then);
+
+  final _OiRow _self;
+  final $Res Function(_OiRow) _then;
+
+/// Create a copy of OiRow
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? symbol = null,Object? future = null,Object? nearExpiry = null,Object? lotSize = null,Object? ltp = null,Object? prevClose = null,Object? changePct = null,Object? futLtp = null,Object? dayHigh = null,Object? dayLow = null,Object? vwap = null,Object? volume = null,Object? oi = null,Object? baseOi = null,Object? oiChg = null,Object? oiChgPct = freezed,Object? buildup = null,Object? priceChg15mPct = freezed,Object? oiChg15mPct = freezed,Object? buildup15m = null,Object? expiryToday = null,}) {
+  return _then(_OiRow(
+symbol: null == symbol ? _self.symbol : symbol // ignore: cast_nullable_to_non_nullable
+as String,future: null == future ? _self.future : future // ignore: cast_nullable_to_non_nullable
+as String,nearExpiry: null == nearExpiry ? _self.nearExpiry : nearExpiry // ignore: cast_nullable_to_non_nullable
+as String,lotSize: null == lotSize ? _self.lotSize : lotSize // ignore: cast_nullable_to_non_nullable
+as int,ltp: null == ltp ? _self.ltp : ltp // ignore: cast_nullable_to_non_nullable
+as double,prevClose: null == prevClose ? _self.prevClose : prevClose // ignore: cast_nullable_to_non_nullable
+as double,changePct: null == changePct ? _self.changePct : changePct // ignore: cast_nullable_to_non_nullable
+as double,futLtp: null == futLtp ? _self.futLtp : futLtp // ignore: cast_nullable_to_non_nullable
+as double,dayHigh: null == dayHigh ? _self.dayHigh : dayHigh // ignore: cast_nullable_to_non_nullable
+as double,dayLow: null == dayLow ? _self.dayLow : dayLow // ignore: cast_nullable_to_non_nullable
+as double,vwap: null == vwap ? _self.vwap : vwap // ignore: cast_nullable_to_non_nullable
+as double,volume: null == volume ? _self.volume : volume // ignore: cast_nullable_to_non_nullable
+as double,oi: null == oi ? _self.oi : oi // ignore: cast_nullable_to_non_nullable
+as double,baseOi: null == baseOi ? _self.baseOi : baseOi // ignore: cast_nullable_to_non_nullable
+as double,oiChg: null == oiChg ? _self.oiChg : oiChg // ignore: cast_nullable_to_non_nullable
+as double,oiChgPct: freezed == oiChgPct ? _self.oiChgPct : oiChgPct // ignore: cast_nullable_to_non_nullable
+as double?,buildup: null == buildup ? _self.buildup : buildup // ignore: cast_nullable_to_non_nullable
+as String,priceChg15mPct: freezed == priceChg15mPct ? _self.priceChg15mPct : priceChg15mPct // ignore: cast_nullable_to_non_nullable
+as double?,oiChg15mPct: freezed == oiChg15mPct ? _self.oiChg15mPct : oiChg15mPct // ignore: cast_nullable_to_non_nullable
+as double?,buildup15m: null == buildup15m ? _self.buildup15m : buildup15m // ignore: cast_nullable_to_non_nullable
+as String,expiryToday: null == expiryToday ? _self.expiryToday : expiryToday // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
 // dart format on

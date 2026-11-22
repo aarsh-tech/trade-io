@@ -126,3 +126,49 @@ abstract class SwingChartBase with _$SwingChartBase {
   }) = _SwingChartBase;
   factory SwingChartBase.fromJson(Map<String, dynamic> json) => _$SwingChartBaseFromJson(json);
 }
+
+/// GET /market/oi-buildup (web: features/oi-buildup/board.ts). `buildup` values are the backend's
+/// LONG_BUILDUP / SHORT_BUILDUP / SHORT_COVERING / LONG_UNWINDING / NEUTRAL.
+@freezed
+abstract class OiBoard with _$OiBoard {
+  const factory OiBoard({
+    @Default('') String day,
+    @Default('') String status,
+    @Default('') String updatedAt,
+    String? base,
+    String? prevOiDay,
+    @Default(false) bool stale,
+    @Default(false) bool expiryDay,
+    @Default(0) int minutesRecorded,
+    @Default([]) List<OiRow> rows,
+  }) = _OiBoard;
+  factory OiBoard.fromJson(Map<String, dynamic> json) => _$OiBoardFromJson(json);
+}
+
+@freezed
+abstract class OiRow with _$OiRow {
+  const factory OiRow({
+    required String symbol,
+    @Default('') String future,
+    @Default('') String nearExpiry,
+    @Default(1) int lotSize,
+    @Default(0) double ltp,
+    @Default(0) double prevClose,
+    @Default(0) double changePct,
+    @Default(0) double futLtp,
+    @Default(0) double dayHigh,
+    @Default(0) double dayLow,
+    @Default(0) double vwap,
+    @Default(0) double volume,
+    @Default(0) double oi,
+    @Default(0) double baseOi,
+    @Default(0) double oiChg,
+    double? oiChgPct,
+    @Default('NEUTRAL') String buildup,
+    double? priceChg15mPct,
+    double? oiChg15mPct,
+    @Default('NEUTRAL') String buildup15m,
+    @Default(false) bool expiryToday,
+  }) = _OiRow;
+  factory OiRow.fromJson(Map<String, dynamic> json) => _$OiRowFromJson(json);
+}

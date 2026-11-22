@@ -7,6 +7,7 @@ import { requireUserId } from './require-user';
 import { MarketService } from './market.service';
 import { OhlScannerService } from './ohl-scanner.service';
 import { MoveAlertScannerService } from './move-alert-scanner.service';
+import { OiBuildupService } from './oi-buildup.service';
 import { getMarketSessionInfo } from './market-calendar';
 
 @ApiTags('Market')
@@ -18,6 +19,7 @@ export class MarketController {
     private readonly marketService: MarketService,
     private readonly ohlScannerService: OhlScannerService,
     private readonly moveAlerts: MoveAlertScannerService,
+    private readonly oiBuildup: OiBuildupService,
   ) { }
 
   @Get('ohl-stocks')
@@ -39,6 +41,12 @@ export class MarketController {
   @ApiOperation({ summary: 'Open-drive and range-break alerts for today (manual-trade ideas, no orders)' })
   getMoveAlerts() {
     return { success: true, data: this.moveAlerts.getAlerts() };
+  }
+
+  @Get('oi-buildup')
+  @ApiOperation({ summary: 'Live futures OI build-up of every F&O stock vs yesterday and the last 15 min (refreshed each minute)' })
+  getOiBuildup() {
+    return { success: true, data: this.oiBuildup.getBoard() };
   }
 
   // ── Market Data ─────────────────────────────────────────────────────────────

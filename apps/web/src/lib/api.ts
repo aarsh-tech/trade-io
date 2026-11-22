@@ -230,6 +230,8 @@ export const marketApi = {
   getOhlStocks: (params?: { universe?: string; tolerance?: number | string; filter?: string }) =>
     api.get("/market/ohl-stocks", { params }),
   getMoveAlerts: () => api.get("/market/move-alerts"),
+  /** Live futures OI build-up of every F&O stock, refreshed by the server once a minute. */
+  getOiBuildup: () => api.get("/market/oi-buildup"),
   candles: (params: {
     symbol: string; exchange: string; interval: string; from: string; to: string;
   }) => api.get("/market/candles", { params }),

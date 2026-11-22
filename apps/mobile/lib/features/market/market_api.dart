@@ -36,6 +36,10 @@ class MarketApi {
   );
   Future<MoveAlertsData> moveAlerts() async =>
       MoveAlertsData.fromJson(unwrapData<Map<String, dynamic>>(await _dio.get<dynamic>('/market/move-alerts')));
+
+  /// Same call as `marketApi.getOiBuildup` on the web.
+  Future<OiBoard> oiBuildup() async =>
+      OiBoard.fromJson(unwrapData<Map<String, dynamic>>(await _dio.get<dynamic>('/market/oi-buildup')));
   Future<SwingScan?> swing(int page, String pattern, String sortBy, {int pageSize = 25}) async {
     final data = unwrapData<dynamic>(
       await _dio.get<dynamic>(

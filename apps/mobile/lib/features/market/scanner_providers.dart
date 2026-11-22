@@ -38,6 +38,12 @@ final moveAlertsProvider = FutureProvider.autoDispose<MoveAlertsData>((ref) {
   ref.pollEvery(const Duration(seconds: 15));
   return ref.watch(marketApiProvider).moveAlerts();
 });
+
+/// The server refreshes the board once a minute; 30 s keeps the screen at most half a minute behind.
+final oiBuildupProvider = FutureProvider.autoDispose<OiBoard>((ref) {
+  ref.pollEvery(const Duration(seconds: 30));
+  return ref.watch(marketApiProvider).oiBuildup();
+});
 typedef SwingQuery = ({int page, String pattern, String sortBy});
 final swingProvider = FutureProvider.autoDispose.family<SwingScan?, SwingQuery>((ref, query) {
   ref.pollEvery(const Duration(seconds: 30));

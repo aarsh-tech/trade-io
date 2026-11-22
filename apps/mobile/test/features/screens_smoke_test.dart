@@ -28,6 +28,7 @@ import 'package:tradeio_mobile/features/market/picks.dart';
 import 'package:tradeio_mobile/features/market/scanner_models.dart';
 import 'package:tradeio_mobile/features/market/scanner_providers.dart';
 import 'package:tradeio_mobile/features/market/screens/move_alerts_screen.dart';
+import 'package:tradeio_mobile/features/market/screens/oi_buildup_screen.dart';
 import 'package:tradeio_mobile/features/market/screens/picks_screen.dart';
 import 'package:tradeio_mobile/features/market/screens/screener_screen.dart';
 import 'package:tradeio_mobile/features/market/screens/swing_screen.dart';
@@ -220,6 +221,30 @@ Widget _fixture(
           alerts: [MoveAlert(id: 'alert', symbol: 'RELIANCE', type: 'BREAKOUT', text: 'Range breakout detected')],
         ),
       ),
+      oiBuildupProvider.overrideWith(
+        (ref) async => const OiBoard(
+          day: '2026-11-23',
+          status: 'live',
+          base: 'PREV_DAY',
+          prevOiDay: '2026-11-20',
+          expiryDay: true,
+          rows: [
+            OiRow(
+              symbol: 'BAJAJFINSV',
+              ltp: 1650.5,
+              changePct: -2.31,
+              oi: 6555075,
+              oiChgPct: 12.4,
+              oiChg15mPct: 1.2,
+              buildup: 'SHORT_BUILDUP',
+              buildup15m: 'SHORT_BUILDUP',
+              dayLow: 1640,
+              dayHigh: 1702,
+            ),
+            OiRow(symbol: 'TCS', ltp: 3100, changePct: 0.8, oiChgPct: -3.1, buildup: 'SHORT_COVERING'),
+          ],
+        ),
+      ),
       swingProvider.overrideWith(
         (ref, query) async =>
             const SwingScan(results: [SwingResult(symbol: 'RELIANCE', pattern: 'VCP', confidence: 'HIGH', score: 85)]),
@@ -289,6 +314,7 @@ void main() {
     'risk': const RiskScreen(),
     'screener': const ScreenerScreen(),
     'alerts': const MoveAlertsScreen(),
+    'oi buildup': const OiBuildupScreen(),
     'swing': const SwingScreen(),
     'ledger': const LedgerScreen(),
     'more': const MoreScreen(),

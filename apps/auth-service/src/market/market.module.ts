@@ -5,6 +5,7 @@ import { MarketController } from './market.controller';
 import { MarketService } from './market.service';
 import { OhlScannerService } from './ohl-scanner.service';
 import { MoveAlertScannerService } from './move-alert-scanner.service';
+import { OiBuildupService } from './oi-buildup.service';
 import { PrismaModule } from '../prisma/prisma.module';
 import { BrokersModule } from '../brokers/brokers.module';
 import { AuthModule } from '../auth/auth.module';
@@ -12,8 +13,8 @@ import { AuthModule } from '../auth/auth.module';
 @Module({
   imports: [PrismaModule, BrokersModule, AuthModule],
   controllers: [MarketController],
-  providers: [MarketGateway, TickerService, MarketService, OhlScannerService, MoveAlertScannerService],
-  exports: [MarketGateway, TickerService, MarketService, OhlScannerService, MoveAlertScannerService],
+  providers: [MarketGateway, TickerService, MarketService, OhlScannerService, MoveAlertScannerService, OiBuildupService],
+  exports: [MarketGateway, TickerService, MarketService, OhlScannerService, MoveAlertScannerService, OiBuildupService],
 })
 export class MarketModule { }
 

@@ -39,6 +39,13 @@ const moreNav = [
   NavGroup('Discover', [
     NavItem(Routes.screener, 'OHL Screener', Icons.manage_search_rounded, live: true),
     NavItem(Routes.moveAlerts, 'Move Alerts', Icons.notifications_active_outlined, live: true),
+    NavItem(
+      Routes.oiBuildup,
+      'OI Build-up',
+      Icons.bar_chart_rounded,
+      live: true,
+      hint: 'Futures OI of every F&O stock',
+    ),
     NavItem(Routes.swing, 'Swing Scanner', Icons.layers_outlined),
     NavItem(Routes.picks, 'Intraday Picks', Icons.bolt_outlined),
   ]),

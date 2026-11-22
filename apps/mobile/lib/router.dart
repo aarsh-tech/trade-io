@@ -12,6 +12,7 @@ import 'features/brokers/screens/brokers_screen.dart';
 import 'features/dashboard/screens/dashboard_screen.dart';
 import 'features/home/home_shell.dart';
 import 'features/market/screens/move_alerts_screen.dart';
+import 'features/market/screens/oi_buildup_screen.dart';
 import 'features/market/screens/picks_screen.dart';
 import 'features/market/screens/screener_screen.dart';
 import 'features/market/screens/swing_screen.dart';
@@ -50,6 +51,7 @@ abstract final class Routes {
   static const risk = '/more/risk';
   static const screener = '/more/screener';
   static const moveAlerts = '/more/move-alerts';
+  static const oiBuildup = '/more/oi-buildup';
   static const swing = '/more/swing';
   static const picks = '/more/intraday-picks';
   static const ledger = '/more/ledger';
@@ -146,6 +148,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                   GoRoute(path: 'risk', builder: (_, __) => const RiskScreen()),
                   GoRoute(path: 'screener', builder: (_, __) => const ScreenerScreen()),
                   GoRoute(path: 'move-alerts', builder: (_, __) => const MoveAlertsScreen()),
+                  GoRoute(path: 'oi-buildup', builder: (_, __) => const OiBuildupScreen()),
                   GoRoute(path: 'swing', builder: (_, __) => const SwingScreen()),
                   GoRoute(path: 'intraday-picks', builder: (_, __) => const PicksScreen()),
                   GoRoute(path: 'ledger', builder: (_, __) => const LedgerScreen()),

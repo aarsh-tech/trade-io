@@ -75,6 +75,44 @@ void main() {
     expect(row.suggestedTarget, 2500);
     expect(row.suggestedTarget2, 2600);
   });
+  test('OI build-up reads the backend board, including null changes and the counts map', () async {
+    body = {
+      'success': true,
+      'data': {
+        'day': '2026-11-23',
+        'status': 'live',
+        'updatedAt': '2026-11-23T04:00:00.000Z',
+        'base': 'PREV_DAY',
+        'prevOiDay': '2026-11-20',
+        'stale': false,
+        'expiryDay': true,
+        'minutesRecorded': 12,
+        'counts': {'LONG_BUILDUP': 0, 'SHORT_BUILDUP': 1, 'SHORT_COVERING': 0, 'LONG_UNWINDING': 0, 'NEUTRAL': 1},
+        'rows': [
+          {
+            'symbol': 'SBIN',
+            'lotSize': 750,
+            'ltp': 98,
+            'oi': 84758250,
+            'oiChgPct': 10.5,
+            'buildup': 'SHORT_BUILDUP',
+            'priceChg15mPct': null,
+            'oiChg15mPct': null,
+            'buildup15m': 'NEUTRAL',
+            'expiryToday': true,
+          },
+          {'symbol': 'TCS', 'oiChgPct': null},
+        ],
+      },
+    };
+    final board = await MarketApi(dio).oiBuildup();
+    expect(requests.single.path, '/market/oi-buildup');
+    expect(board.expiryDay, isTrue);
+    expect(board.rows.first.oiChgPct, 10.5);
+    expect(board.rows.first.oiChg15mPct, isNull);
+    expect(board.rows.first.oi, 84758250);
+    expect(board.rows.last.buildup, 'NEUTRAL');
+  });
   test('scanner accepts the no-results response with a null scan ID', () async {
     body = {
       'success': true,
