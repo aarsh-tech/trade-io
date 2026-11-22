@@ -40,6 +40,16 @@ class MarketApi {
   /// Same call as `marketApi.getOiBuildup` on the web.
   Future<OiBoard> oiBuildup() async =>
       OiBoard.fromJson(unwrapData<Map<String, dynamic>>(await _dio.get<dynamic>('/market/oi-buildup')));
+
+  /// Same calls as `marketApi.getOrderBlocks` / `getOrderBlockChart` on the web.
+  Future<ObBoard> orderBlocks() async =>
+      ObBoard.fromJson(unwrapData<Map<String, dynamic>>(await _dio.get<dynamic>('/market/order-blocks')));
+
+  Future<ObChartData> orderBlockChart(String symbol, String tf) async => ObChartData.fromJson(
+    unwrapData<Map<String, dynamic>>(
+      await _dio.get<dynamic>('/market/order-blocks/chart/${Uri.encodeComponent(symbol)}', queryParameters: {'tf': tf}),
+    ),
+  );
   Future<SwingScan?> swing(int page, String pattern, String sortBy, {int pageSize = 25}) async {
     final data = unwrapData<dynamic>(
       await _dio.get<dynamic>(

@@ -3252,4 +3252,1209 @@ as bool,
 
 }
 
+
+/// @nodoc
+mixin _$ObBoard {
+
+ String get day; String get status; String get scannedAt; String get priceAt; bool get stale; int get universe; double get nearPct; List<ObRow> get rows;
+/// Create a copy of ObBoard
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ObBoardCopyWith<ObBoard> get copyWith => _$ObBoardCopyWithImpl<ObBoard>(this as ObBoard, _$identity);
+
+  /// Serializes this ObBoard to a JSON map.
+  Map<String, dynamic> toJson();
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ObBoard&&(identical(other.day, day) || other.day == day)&&(identical(other.status, status) || other.status == status)&&(identical(other.scannedAt, scannedAt) || other.scannedAt == scannedAt)&&(identical(other.priceAt, priceAt) || other.priceAt == priceAt)&&(identical(other.stale, stale) || other.stale == stale)&&(identical(other.universe, universe) || other.universe == universe)&&(identical(other.nearPct, nearPct) || other.nearPct == nearPct)&&const DeepCollectionEquality().equals(other.rows, rows));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hash(runtimeType,day,status,scannedAt,priceAt,stale,universe,nearPct,const DeepCollectionEquality().hash(rows));
+
+@override
+String toString() {
+  return 'ObBoard(day: $day, status: $status, scannedAt: $scannedAt, priceAt: $priceAt, stale: $stale, universe: $universe, nearPct: $nearPct, rows: $rows)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ObBoardCopyWith<$Res>  {
+  factory $ObBoardCopyWith(ObBoard value, $Res Function(ObBoard) _then) = _$ObBoardCopyWithImpl;
+@useResult
+$Res call({
+ String day, String status, String scannedAt, String priceAt, bool stale, int universe, double nearPct, List<ObRow> rows
+});
+
+
+
+
+}
+/// @nodoc
+class _$ObBoardCopyWithImpl<$Res>
+    implements $ObBoardCopyWith<$Res> {
+  _$ObBoardCopyWithImpl(this._self, this._then);
+
+  final ObBoard _self;
+  final $Res Function(ObBoard) _then;
+
+/// Create a copy of ObBoard
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? day = null,Object? status = null,Object? scannedAt = null,Object? priceAt = null,Object? stale = null,Object? universe = null,Object? nearPct = null,Object? rows = null,}) {
+  return _then(_self.copyWith(
+day: null == day ? _self.day : day // ignore: cast_nullable_to_non_nullable
+as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
+as String,scannedAt: null == scannedAt ? _self.scannedAt : scannedAt // ignore: cast_nullable_to_non_nullable
+as String,priceAt: null == priceAt ? _self.priceAt : priceAt // ignore: cast_nullable_to_non_nullable
+as String,stale: null == stale ? _self.stale : stale // ignore: cast_nullable_to_non_nullable
+as bool,universe: null == universe ? _self.universe : universe // ignore: cast_nullable_to_non_nullable
+as int,nearPct: null == nearPct ? _self.nearPct : nearPct // ignore: cast_nullable_to_non_nullable
+as double,rows: null == rows ? _self.rows : rows // ignore: cast_nullable_to_non_nullable
+as List<ObRow>,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [ObBoard].
+extension ObBoardPatterns on ObBoard {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _ObBoard value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _ObBoard() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _ObBoard value)  $default,){
+final _that = this;
+switch (_that) {
+case _ObBoard():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _ObBoard value)?  $default,){
+final _that = this;
+switch (_that) {
+case _ObBoard() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String day,  String status,  String scannedAt,  String priceAt,  bool stale,  int universe,  double nearPct,  List<ObRow> rows)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _ObBoard() when $default != null:
+return $default(_that.day,_that.status,_that.scannedAt,_that.priceAt,_that.stale,_that.universe,_that.nearPct,_that.rows);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String day,  String status,  String scannedAt,  String priceAt,  bool stale,  int universe,  double nearPct,  List<ObRow> rows)  $default,) {final _that = this;
+switch (_that) {
+case _ObBoard():
+return $default(_that.day,_that.status,_that.scannedAt,_that.priceAt,_that.stale,_that.universe,_that.nearPct,_that.rows);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String day,  String status,  String scannedAt,  String priceAt,  bool stale,  int universe,  double nearPct,  List<ObRow> rows)?  $default,) {final _that = this;
+switch (_that) {
+case _ObBoard() when $default != null:
+return $default(_that.day,_that.status,_that.scannedAt,_that.priceAt,_that.stale,_that.universe,_that.nearPct,_that.rows);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+@JsonSerializable()
+
+class _ObBoard implements ObBoard {
+  const _ObBoard({this.day = '', this.status = '', this.scannedAt = '', this.priceAt = '', this.stale = false, this.universe = 0, this.nearPct = 0.6, final  List<ObRow> rows = const []}): _rows = rows;
+  factory _ObBoard.fromJson(Map<String, dynamic> json) => _$ObBoardFromJson(json);
+
+@override@JsonKey() final  String day;
+@override@JsonKey() final  String status;
+@override@JsonKey() final  String scannedAt;
+@override@JsonKey() final  String priceAt;
+@override@JsonKey() final  bool stale;
+@override@JsonKey() final  int universe;
+@override@JsonKey() final  double nearPct;
+ final  List<ObRow> _rows;
+@override@JsonKey() List<ObRow> get rows {
+  if (_rows is EqualUnmodifiableListView) return _rows;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_rows);
+}
+
+
+/// Create a copy of ObBoard
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$ObBoardCopyWith<_ObBoard> get copyWith => __$ObBoardCopyWithImpl<_ObBoard>(this, _$identity);
+
+@override
+Map<String, dynamic> toJson() {
+  return _$ObBoardToJson(this, );
+}
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _ObBoard&&(identical(other.day, day) || other.day == day)&&(identical(other.status, status) || other.status == status)&&(identical(other.scannedAt, scannedAt) || other.scannedAt == scannedAt)&&(identical(other.priceAt, priceAt) || other.priceAt == priceAt)&&(identical(other.stale, stale) || other.stale == stale)&&(identical(other.universe, universe) || other.universe == universe)&&(identical(other.nearPct, nearPct) || other.nearPct == nearPct)&&const DeepCollectionEquality().equals(other._rows, _rows));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hash(runtimeType,day,status,scannedAt,priceAt,stale,universe,nearPct,const DeepCollectionEquality().hash(_rows));
+
+@override
+String toString() {
+  return 'ObBoard(day: $day, status: $status, scannedAt: $scannedAt, priceAt: $priceAt, stale: $stale, universe: $universe, nearPct: $nearPct, rows: $rows)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$ObBoardCopyWith<$Res> implements $ObBoardCopyWith<$Res> {
+  factory _$ObBoardCopyWith(_ObBoard value, $Res Function(_ObBoard) _then) = __$ObBoardCopyWithImpl;
+@override @useResult
+$Res call({
+ String day, String status, String scannedAt, String priceAt, bool stale, int universe, double nearPct, List<ObRow> rows
+});
+
+
+
+
+}
+/// @nodoc
+class __$ObBoardCopyWithImpl<$Res>
+    implements _$ObBoardCopyWith<$Res> {
+  __$ObBoardCopyWithImpl(this._self, this._then);
+
+  final _ObBoard _self;
+  final $Res Function(_ObBoard) _then;
+
+/// Create a copy of ObBoard
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? day = null,Object? status = null,Object? scannedAt = null,Object? priceAt = null,Object? stale = null,Object? universe = null,Object? nearPct = null,Object? rows = null,}) {
+  return _then(_ObBoard(
+day: null == day ? _self.day : day // ignore: cast_nullable_to_non_nullable
+as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
+as String,scannedAt: null == scannedAt ? _self.scannedAt : scannedAt // ignore: cast_nullable_to_non_nullable
+as String,priceAt: null == priceAt ? _self.priceAt : priceAt // ignore: cast_nullable_to_non_nullable
+as String,stale: null == stale ? _self.stale : stale // ignore: cast_nullable_to_non_nullable
+as bool,universe: null == universe ? _self.universe : universe // ignore: cast_nullable_to_non_nullable
+as int,nearPct: null == nearPct ? _self.nearPct : nearPct // ignore: cast_nullable_to_non_nullable
+as double,rows: null == rows ? _self._rows : rows // ignore: cast_nullable_to_non_nullable
+as List<ObRow>,
+  ));
+}
+
+
+}
+
+
+/// @nodoc
+mixin _$ObRow {
+
+ String get symbol; double get ltp; double get changePct; String get tf; String get side; String get state; double get top; double get bottom; double get distancePct; String get where; int get touches; int get formedAt; int get confirmedAt; bool get hasFvg; double get displacementAtr; double get stopRef; double get riskPct;
+/// Create a copy of ObRow
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ObRowCopyWith<ObRow> get copyWith => _$ObRowCopyWithImpl<ObRow>(this as ObRow, _$identity);
+
+  /// Serializes this ObRow to a JSON map.
+  Map<String, dynamic> toJson();
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ObRow&&(identical(other.symbol, symbol) || other.symbol == symbol)&&(identical(other.ltp, ltp) || other.ltp == ltp)&&(identical(other.changePct, changePct) || other.changePct == changePct)&&(identical(other.tf, tf) || other.tf == tf)&&(identical(other.side, side) || other.side == side)&&(identical(other.state, state) || other.state == state)&&(identical(other.top, top) || other.top == top)&&(identical(other.bottom, bottom) || other.bottom == bottom)&&(identical(other.distancePct, distancePct) || other.distancePct == distancePct)&&(identical(other.where, where) || other.where == where)&&(identical(other.touches, touches) || other.touches == touches)&&(identical(other.formedAt, formedAt) || other.formedAt == formedAt)&&(identical(other.confirmedAt, confirmedAt) || other.confirmedAt == confirmedAt)&&(identical(other.hasFvg, hasFvg) || other.hasFvg == hasFvg)&&(identical(other.displacementAtr, displacementAtr) || other.displacementAtr == displacementAtr)&&(identical(other.stopRef, stopRef) || other.stopRef == stopRef)&&(identical(other.riskPct, riskPct) || other.riskPct == riskPct));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hash(runtimeType,symbol,ltp,changePct,tf,side,state,top,bottom,distancePct,where,touches,formedAt,confirmedAt,hasFvg,displacementAtr,stopRef,riskPct);
+
+@override
+String toString() {
+  return 'ObRow(symbol: $symbol, ltp: $ltp, changePct: $changePct, tf: $tf, side: $side, state: $state, top: $top, bottom: $bottom, distancePct: $distancePct, where: $where, touches: $touches, formedAt: $formedAt, confirmedAt: $confirmedAt, hasFvg: $hasFvg, displacementAtr: $displacementAtr, stopRef: $stopRef, riskPct: $riskPct)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ObRowCopyWith<$Res>  {
+  factory $ObRowCopyWith(ObRow value, $Res Function(ObRow) _then) = _$ObRowCopyWithImpl;
+@useResult
+$Res call({
+ String symbol, double ltp, double changePct, String tf, String side, String state, double top, double bottom, double distancePct, String where, int touches, int formedAt, int confirmedAt, bool hasFvg, double displacementAtr, double stopRef, double riskPct
+});
+
+
+
+
+}
+/// @nodoc
+class _$ObRowCopyWithImpl<$Res>
+    implements $ObRowCopyWith<$Res> {
+  _$ObRowCopyWithImpl(this._self, this._then);
+
+  final ObRow _self;
+  final $Res Function(ObRow) _then;
+
+/// Create a copy of ObRow
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? symbol = null,Object? ltp = null,Object? changePct = null,Object? tf = null,Object? side = null,Object? state = null,Object? top = null,Object? bottom = null,Object? distancePct = null,Object? where = null,Object? touches = null,Object? formedAt = null,Object? confirmedAt = null,Object? hasFvg = null,Object? displacementAtr = null,Object? stopRef = null,Object? riskPct = null,}) {
+  return _then(_self.copyWith(
+symbol: null == symbol ? _self.symbol : symbol // ignore: cast_nullable_to_non_nullable
+as String,ltp: null == ltp ? _self.ltp : ltp // ignore: cast_nullable_to_non_nullable
+as double,changePct: null == changePct ? _self.changePct : changePct // ignore: cast_nullable_to_non_nullable
+as double,tf: null == tf ? _self.tf : tf // ignore: cast_nullable_to_non_nullable
+as String,side: null == side ? _self.side : side // ignore: cast_nullable_to_non_nullable
+as String,state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
+as String,top: null == top ? _self.top : top // ignore: cast_nullable_to_non_nullable
+as double,bottom: null == bottom ? _self.bottom : bottom // ignore: cast_nullable_to_non_nullable
+as double,distancePct: null == distancePct ? _self.distancePct : distancePct // ignore: cast_nullable_to_non_nullable
+as double,where: null == where ? _self.where : where // ignore: cast_nullable_to_non_nullable
+as String,touches: null == touches ? _self.touches : touches // ignore: cast_nullable_to_non_nullable
+as int,formedAt: null == formedAt ? _self.formedAt : formedAt // ignore: cast_nullable_to_non_nullable
+as int,confirmedAt: null == confirmedAt ? _self.confirmedAt : confirmedAt // ignore: cast_nullable_to_non_nullable
+as int,hasFvg: null == hasFvg ? _self.hasFvg : hasFvg // ignore: cast_nullable_to_non_nullable
+as bool,displacementAtr: null == displacementAtr ? _self.displacementAtr : displacementAtr // ignore: cast_nullable_to_non_nullable
+as double,stopRef: null == stopRef ? _self.stopRef : stopRef // ignore: cast_nullable_to_non_nullable
+as double,riskPct: null == riskPct ? _self.riskPct : riskPct // ignore: cast_nullable_to_non_nullable
+as double,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [ObRow].
+extension ObRowPatterns on ObRow {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _ObRow value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _ObRow() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _ObRow value)  $default,){
+final _that = this;
+switch (_that) {
+case _ObRow():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _ObRow value)?  $default,){
+final _that = this;
+switch (_that) {
+case _ObRow() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String symbol,  double ltp,  double changePct,  String tf,  String side,  String state,  double top,  double bottom,  double distancePct,  String where,  int touches,  int formedAt,  int confirmedAt,  bool hasFvg,  double displacementAtr,  double stopRef,  double riskPct)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _ObRow() when $default != null:
+return $default(_that.symbol,_that.ltp,_that.changePct,_that.tf,_that.side,_that.state,_that.top,_that.bottom,_that.distancePct,_that.where,_that.touches,_that.formedAt,_that.confirmedAt,_that.hasFvg,_that.displacementAtr,_that.stopRef,_that.riskPct);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String symbol,  double ltp,  double changePct,  String tf,  String side,  String state,  double top,  double bottom,  double distancePct,  String where,  int touches,  int formedAt,  int confirmedAt,  bool hasFvg,  double displacementAtr,  double stopRef,  double riskPct)  $default,) {final _that = this;
+switch (_that) {
+case _ObRow():
+return $default(_that.symbol,_that.ltp,_that.changePct,_that.tf,_that.side,_that.state,_that.top,_that.bottom,_that.distancePct,_that.where,_that.touches,_that.formedAt,_that.confirmedAt,_that.hasFvg,_that.displacementAtr,_that.stopRef,_that.riskPct);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String symbol,  double ltp,  double changePct,  String tf,  String side,  String state,  double top,  double bottom,  double distancePct,  String where,  int touches,  int formedAt,  int confirmedAt,  bool hasFvg,  double displacementAtr,  double stopRef,  double riskPct)?  $default,) {final _that = this;
+switch (_that) {
+case _ObRow() when $default != null:
+return $default(_that.symbol,_that.ltp,_that.changePct,_that.tf,_that.side,_that.state,_that.top,_that.bottom,_that.distancePct,_that.where,_that.touches,_that.formedAt,_that.confirmedAt,_that.hasFvg,_that.displacementAtr,_that.stopRef,_that.riskPct);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+@JsonSerializable()
+
+class _ObRow implements ObRow {
+  const _ObRow({required this.symbol, this.ltp = 0, this.changePct = 0, this.tf = '15m', this.side = 'BULL', this.state = 'FRESH', this.top = 0, this.bottom = 0, this.distancePct = 0, this.where = 'NEAR', this.touches = 0, this.formedAt = 0, this.confirmedAt = 0, this.hasFvg = false, this.displacementAtr = 0, this.stopRef = 0, this.riskPct = 0});
+  factory _ObRow.fromJson(Map<String, dynamic> json) => _$ObRowFromJson(json);
+
+@override final  String symbol;
+@override@JsonKey() final  double ltp;
+@override@JsonKey() final  double changePct;
+@override@JsonKey() final  String tf;
+@override@JsonKey() final  String side;
+@override@JsonKey() final  String state;
+@override@JsonKey() final  double top;
+@override@JsonKey() final  double bottom;
+@override@JsonKey() final  double distancePct;
+@override@JsonKey() final  String where;
+@override@JsonKey() final  int touches;
+@override@JsonKey() final  int formedAt;
+@override@JsonKey() final  int confirmedAt;
+@override@JsonKey() final  bool hasFvg;
+@override@JsonKey() final  double displacementAtr;
+@override@JsonKey() final  double stopRef;
+@override@JsonKey() final  double riskPct;
+
+/// Create a copy of ObRow
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$ObRowCopyWith<_ObRow> get copyWith => __$ObRowCopyWithImpl<_ObRow>(this, _$identity);
+
+@override
+Map<String, dynamic> toJson() {
+  return _$ObRowToJson(this, );
+}
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _ObRow&&(identical(other.symbol, symbol) || other.symbol == symbol)&&(identical(other.ltp, ltp) || other.ltp == ltp)&&(identical(other.changePct, changePct) || other.changePct == changePct)&&(identical(other.tf, tf) || other.tf == tf)&&(identical(other.side, side) || other.side == side)&&(identical(other.state, state) || other.state == state)&&(identical(other.top, top) || other.top == top)&&(identical(other.bottom, bottom) || other.bottom == bottom)&&(identical(other.distancePct, distancePct) || other.distancePct == distancePct)&&(identical(other.where, where) || other.where == where)&&(identical(other.touches, touches) || other.touches == touches)&&(identical(other.formedAt, formedAt) || other.formedAt == formedAt)&&(identical(other.confirmedAt, confirmedAt) || other.confirmedAt == confirmedAt)&&(identical(other.hasFvg, hasFvg) || other.hasFvg == hasFvg)&&(identical(other.displacementAtr, displacementAtr) || other.displacementAtr == displacementAtr)&&(identical(other.stopRef, stopRef) || other.stopRef == stopRef)&&(identical(other.riskPct, riskPct) || other.riskPct == riskPct));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hash(runtimeType,symbol,ltp,changePct,tf,side,state,top,bottom,distancePct,where,touches,formedAt,confirmedAt,hasFvg,displacementAtr,stopRef,riskPct);
+
+@override
+String toString() {
+  return 'ObRow(symbol: $symbol, ltp: $ltp, changePct: $changePct, tf: $tf, side: $side, state: $state, top: $top, bottom: $bottom, distancePct: $distancePct, where: $where, touches: $touches, formedAt: $formedAt, confirmedAt: $confirmedAt, hasFvg: $hasFvg, displacementAtr: $displacementAtr, stopRef: $stopRef, riskPct: $riskPct)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$ObRowCopyWith<$Res> implements $ObRowCopyWith<$Res> {
+  factory _$ObRowCopyWith(_ObRow value, $Res Function(_ObRow) _then) = __$ObRowCopyWithImpl;
+@override @useResult
+$Res call({
+ String symbol, double ltp, double changePct, String tf, String side, String state, double top, double bottom, double distancePct, String where, int touches, int formedAt, int confirmedAt, bool hasFvg, double displacementAtr, double stopRef, double riskPct
+});
+
+
+
+
+}
+/// @nodoc
+class __$ObRowCopyWithImpl<$Res>
+    implements _$ObRowCopyWith<$Res> {
+  __$ObRowCopyWithImpl(this._self, this._then);
+
+  final _ObRow _self;
+  final $Res Function(_ObRow) _then;
+
+/// Create a copy of ObRow
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? symbol = null,Object? ltp = null,Object? changePct = null,Object? tf = null,Object? side = null,Object? state = null,Object? top = null,Object? bottom = null,Object? distancePct = null,Object? where = null,Object? touches = null,Object? formedAt = null,Object? confirmedAt = null,Object? hasFvg = null,Object? displacementAtr = null,Object? stopRef = null,Object? riskPct = null,}) {
+  return _then(_ObRow(
+symbol: null == symbol ? _self.symbol : symbol // ignore: cast_nullable_to_non_nullable
+as String,ltp: null == ltp ? _self.ltp : ltp // ignore: cast_nullable_to_non_nullable
+as double,changePct: null == changePct ? _self.changePct : changePct // ignore: cast_nullable_to_non_nullable
+as double,tf: null == tf ? _self.tf : tf // ignore: cast_nullable_to_non_nullable
+as String,side: null == side ? _self.side : side // ignore: cast_nullable_to_non_nullable
+as String,state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
+as String,top: null == top ? _self.top : top // ignore: cast_nullable_to_non_nullable
+as double,bottom: null == bottom ? _self.bottom : bottom // ignore: cast_nullable_to_non_nullable
+as double,distancePct: null == distancePct ? _self.distancePct : distancePct // ignore: cast_nullable_to_non_nullable
+as double,where: null == where ? _self.where : where // ignore: cast_nullable_to_non_nullable
+as String,touches: null == touches ? _self.touches : touches // ignore: cast_nullable_to_non_nullable
+as int,formedAt: null == formedAt ? _self.formedAt : formedAt // ignore: cast_nullable_to_non_nullable
+as int,confirmedAt: null == confirmedAt ? _self.confirmedAt : confirmedAt // ignore: cast_nullable_to_non_nullable
+as int,hasFvg: null == hasFvg ? _self.hasFvg : hasFvg // ignore: cast_nullable_to_non_nullable
+as bool,displacementAtr: null == displacementAtr ? _self.displacementAtr : displacementAtr // ignore: cast_nullable_to_non_nullable
+as double,stopRef: null == stopRef ? _self.stopRef : stopRef // ignore: cast_nullable_to_non_nullable
+as double,riskPct: null == riskPct ? _self.riskPct : riskPct // ignore: cast_nullable_to_non_nullable
+as double,
+  ));
+}
+
+
+}
+
+
+/// @nodoc
+mixin _$ObChartData {
+
+ String get symbol; String get tf; List<int> get t; List<double> get o; List<double> get h; List<double> get l; List<double> get c; List<ObZone> get zones;
+/// Create a copy of ObChartData
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ObChartDataCopyWith<ObChartData> get copyWith => _$ObChartDataCopyWithImpl<ObChartData>(this as ObChartData, _$identity);
+
+  /// Serializes this ObChartData to a JSON map.
+  Map<String, dynamic> toJson();
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ObChartData&&(identical(other.symbol, symbol) || other.symbol == symbol)&&(identical(other.tf, tf) || other.tf == tf)&&const DeepCollectionEquality().equals(other.t, t)&&const DeepCollectionEquality().equals(other.o, o)&&const DeepCollectionEquality().equals(other.h, h)&&const DeepCollectionEquality().equals(other.l, l)&&const DeepCollectionEquality().equals(other.c, c)&&const DeepCollectionEquality().equals(other.zones, zones));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hash(runtimeType,symbol,tf,const DeepCollectionEquality().hash(t),const DeepCollectionEquality().hash(o),const DeepCollectionEquality().hash(h),const DeepCollectionEquality().hash(l),const DeepCollectionEquality().hash(c),const DeepCollectionEquality().hash(zones));
+
+@override
+String toString() {
+  return 'ObChartData(symbol: $symbol, tf: $tf, t: $t, o: $o, h: $h, l: $l, c: $c, zones: $zones)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ObChartDataCopyWith<$Res>  {
+  factory $ObChartDataCopyWith(ObChartData value, $Res Function(ObChartData) _then) = _$ObChartDataCopyWithImpl;
+@useResult
+$Res call({
+ String symbol, String tf, List<int> t, List<double> o, List<double> h, List<double> l, List<double> c, List<ObZone> zones
+});
+
+
+
+
+}
+/// @nodoc
+class _$ObChartDataCopyWithImpl<$Res>
+    implements $ObChartDataCopyWith<$Res> {
+  _$ObChartDataCopyWithImpl(this._self, this._then);
+
+  final ObChartData _self;
+  final $Res Function(ObChartData) _then;
+
+/// Create a copy of ObChartData
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? symbol = null,Object? tf = null,Object? t = null,Object? o = null,Object? h = null,Object? l = null,Object? c = null,Object? zones = null,}) {
+  return _then(_self.copyWith(
+symbol: null == symbol ? _self.symbol : symbol // ignore: cast_nullable_to_non_nullable
+as String,tf: null == tf ? _self.tf : tf // ignore: cast_nullable_to_non_nullable
+as String,t: null == t ? _self.t : t // ignore: cast_nullable_to_non_nullable
+as List<int>,o: null == o ? _self.o : o // ignore: cast_nullable_to_non_nullable
+as List<double>,h: null == h ? _self.h : h // ignore: cast_nullable_to_non_nullable
+as List<double>,l: null == l ? _self.l : l // ignore: cast_nullable_to_non_nullable
+as List<double>,c: null == c ? _self.c : c // ignore: cast_nullable_to_non_nullable
+as List<double>,zones: null == zones ? _self.zones : zones // ignore: cast_nullable_to_non_nullable
+as List<ObZone>,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [ObChartData].
+extension ObChartDataPatterns on ObChartData {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _ObChartData value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _ObChartData() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _ObChartData value)  $default,){
+final _that = this;
+switch (_that) {
+case _ObChartData():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _ObChartData value)?  $default,){
+final _that = this;
+switch (_that) {
+case _ObChartData() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String symbol,  String tf,  List<int> t,  List<double> o,  List<double> h,  List<double> l,  List<double> c,  List<ObZone> zones)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _ObChartData() when $default != null:
+return $default(_that.symbol,_that.tf,_that.t,_that.o,_that.h,_that.l,_that.c,_that.zones);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String symbol,  String tf,  List<int> t,  List<double> o,  List<double> h,  List<double> l,  List<double> c,  List<ObZone> zones)  $default,) {final _that = this;
+switch (_that) {
+case _ObChartData():
+return $default(_that.symbol,_that.tf,_that.t,_that.o,_that.h,_that.l,_that.c,_that.zones);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String symbol,  String tf,  List<int> t,  List<double> o,  List<double> h,  List<double> l,  List<double> c,  List<ObZone> zones)?  $default,) {final _that = this;
+switch (_that) {
+case _ObChartData() when $default != null:
+return $default(_that.symbol,_that.tf,_that.t,_that.o,_that.h,_that.l,_that.c,_that.zones);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+@JsonSerializable()
+
+class _ObChartData implements ObChartData {
+  const _ObChartData({required this.symbol, this.tf = '15m', final  List<int> t = const [], final  List<double> o = const [], final  List<double> h = const [], final  List<double> l = const [], final  List<double> c = const [], final  List<ObZone> zones = const []}): _t = t,_o = o,_h = h,_l = l,_c = c,_zones = zones;
+  factory _ObChartData.fromJson(Map<String, dynamic> json) => _$ObChartDataFromJson(json);
+
+@override final  String symbol;
+@override@JsonKey() final  String tf;
+ final  List<int> _t;
+@override@JsonKey() List<int> get t {
+  if (_t is EqualUnmodifiableListView) return _t;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_t);
+}
+
+ final  List<double> _o;
+@override@JsonKey() List<double> get o {
+  if (_o is EqualUnmodifiableListView) return _o;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_o);
+}
+
+ final  List<double> _h;
+@override@JsonKey() List<double> get h {
+  if (_h is EqualUnmodifiableListView) return _h;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_h);
+}
+
+ final  List<double> _l;
+@override@JsonKey() List<double> get l {
+  if (_l is EqualUnmodifiableListView) return _l;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_l);
+}
+
+ final  List<double> _c;
+@override@JsonKey() List<double> get c {
+  if (_c is EqualUnmodifiableListView) return _c;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_c);
+}
+
+ final  List<ObZone> _zones;
+@override@JsonKey() List<ObZone> get zones {
+  if (_zones is EqualUnmodifiableListView) return _zones;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_zones);
+}
+
+
+/// Create a copy of ObChartData
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$ObChartDataCopyWith<_ObChartData> get copyWith => __$ObChartDataCopyWithImpl<_ObChartData>(this, _$identity);
+
+@override
+Map<String, dynamic> toJson() {
+  return _$ObChartDataToJson(this, );
+}
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _ObChartData&&(identical(other.symbol, symbol) || other.symbol == symbol)&&(identical(other.tf, tf) || other.tf == tf)&&const DeepCollectionEquality().equals(other._t, _t)&&const DeepCollectionEquality().equals(other._o, _o)&&const DeepCollectionEquality().equals(other._h, _h)&&const DeepCollectionEquality().equals(other._l, _l)&&const DeepCollectionEquality().equals(other._c, _c)&&const DeepCollectionEquality().equals(other._zones, _zones));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hash(runtimeType,symbol,tf,const DeepCollectionEquality().hash(_t),const DeepCollectionEquality().hash(_o),const DeepCollectionEquality().hash(_h),const DeepCollectionEquality().hash(_l),const DeepCollectionEquality().hash(_c),const DeepCollectionEquality().hash(_zones));
+
+@override
+String toString() {
+  return 'ObChartData(symbol: $symbol, tf: $tf, t: $t, o: $o, h: $h, l: $l, c: $c, zones: $zones)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$ObChartDataCopyWith<$Res> implements $ObChartDataCopyWith<$Res> {
+  factory _$ObChartDataCopyWith(_ObChartData value, $Res Function(_ObChartData) _then) = __$ObChartDataCopyWithImpl;
+@override @useResult
+$Res call({
+ String symbol, String tf, List<int> t, List<double> o, List<double> h, List<double> l, List<double> c, List<ObZone> zones
+});
+
+
+
+
+}
+/// @nodoc
+class __$ObChartDataCopyWithImpl<$Res>
+    implements _$ObChartDataCopyWith<$Res> {
+  __$ObChartDataCopyWithImpl(this._self, this._then);
+
+  final _ObChartData _self;
+  final $Res Function(_ObChartData) _then;
+
+/// Create a copy of ObChartData
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? symbol = null,Object? tf = null,Object? t = null,Object? o = null,Object? h = null,Object? l = null,Object? c = null,Object? zones = null,}) {
+  return _then(_ObChartData(
+symbol: null == symbol ? _self.symbol : symbol // ignore: cast_nullable_to_non_nullable
+as String,tf: null == tf ? _self.tf : tf // ignore: cast_nullable_to_non_nullable
+as String,t: null == t ? _self._t : t // ignore: cast_nullable_to_non_nullable
+as List<int>,o: null == o ? _self._o : o // ignore: cast_nullable_to_non_nullable
+as List<double>,h: null == h ? _self._h : h // ignore: cast_nullable_to_non_nullable
+as List<double>,l: null == l ? _self._l : l // ignore: cast_nullable_to_non_nullable
+as List<double>,c: null == c ? _self._c : c // ignore: cast_nullable_to_non_nullable
+as List<double>,zones: null == zones ? _self._zones : zones // ignore: cast_nullable_to_non_nullable
+as List<ObZone>,
+  ));
+}
+
+
+}
+
+
+/// @nodoc
+mixin _$ObZone {
+
+ String get side; String get tf; int get formedAt; double get top; double get bottom; String get state; int get touches; bool get hasFvg;
+/// Create a copy of ObZone
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ObZoneCopyWith<ObZone> get copyWith => _$ObZoneCopyWithImpl<ObZone>(this as ObZone, _$identity);
+
+  /// Serializes this ObZone to a JSON map.
+  Map<String, dynamic> toJson();
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ObZone&&(identical(other.side, side) || other.side == side)&&(identical(other.tf, tf) || other.tf == tf)&&(identical(other.formedAt, formedAt) || other.formedAt == formedAt)&&(identical(other.top, top) || other.top == top)&&(identical(other.bottom, bottom) || other.bottom == bottom)&&(identical(other.state, state) || other.state == state)&&(identical(other.touches, touches) || other.touches == touches)&&(identical(other.hasFvg, hasFvg) || other.hasFvg == hasFvg));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hash(runtimeType,side,tf,formedAt,top,bottom,state,touches,hasFvg);
+
+@override
+String toString() {
+  return 'ObZone(side: $side, tf: $tf, formedAt: $formedAt, top: $top, bottom: $bottom, state: $state, touches: $touches, hasFvg: $hasFvg)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ObZoneCopyWith<$Res>  {
+  factory $ObZoneCopyWith(ObZone value, $Res Function(ObZone) _then) = _$ObZoneCopyWithImpl;
+@useResult
+$Res call({
+ String side, String tf, int formedAt, double top, double bottom, String state, int touches, bool hasFvg
+});
+
+
+
+
+}
+/// @nodoc
+class _$ObZoneCopyWithImpl<$Res>
+    implements $ObZoneCopyWith<$Res> {
+  _$ObZoneCopyWithImpl(this._self, this._then);
+
+  final ObZone _self;
+  final $Res Function(ObZone) _then;
+
+/// Create a copy of ObZone
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') @override $Res call({Object? side = null,Object? tf = null,Object? formedAt = null,Object? top = null,Object? bottom = null,Object? state = null,Object? touches = null,Object? hasFvg = null,}) {
+  return _then(_self.copyWith(
+side: null == side ? _self.side : side // ignore: cast_nullable_to_non_nullable
+as String,tf: null == tf ? _self.tf : tf // ignore: cast_nullable_to_non_nullable
+as String,formedAt: null == formedAt ? _self.formedAt : formedAt // ignore: cast_nullable_to_non_nullable
+as int,top: null == top ? _self.top : top // ignore: cast_nullable_to_non_nullable
+as double,bottom: null == bottom ? _self.bottom : bottom // ignore: cast_nullable_to_non_nullable
+as double,state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
+as String,touches: null == touches ? _self.touches : touches // ignore: cast_nullable_to_non_nullable
+as int,hasFvg: null == hasFvg ? _self.hasFvg : hasFvg // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+}
+
+
+/// Adds pattern-matching-related methods to [ObZone].
+extension ObZonePatterns on ObZone {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>(TResult Function( _ObZone value)?  $default,{required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case _ObZone() when $default != null:
+return $default(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>(TResult Function( _ObZone value)  $default,){
+final _that = this;
+switch (_that) {
+case _ObZone():
+return $default(_that);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>(TResult? Function( _ObZone value)?  $default,){
+final _that = this;
+switch (_that) {
+case _ObZone() when $default != null:
+return $default(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String side,  String tf,  int formedAt,  double top,  double bottom,  String state,  int touches,  bool hasFvg)?  $default,{required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case _ObZone() when $default != null:
+return $default(_that.side,_that.tf,_that.formedAt,_that.top,_that.bottom,_that.state,_that.touches,_that.hasFvg);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String side,  String tf,  int formedAt,  double top,  double bottom,  String state,  int touches,  bool hasFvg)  $default,) {final _that = this;
+switch (_that) {
+case _ObZone():
+return $default(_that.side,_that.tf,_that.formedAt,_that.top,_that.bottom,_that.state,_that.touches,_that.hasFvg);case _:
+  throw StateError('Unexpected subclass');
+
+}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String side,  String tf,  int formedAt,  double top,  double bottom,  String state,  int touches,  bool hasFvg)?  $default,) {final _that = this;
+switch (_that) {
+case _ObZone() when $default != null:
+return $default(_that.side,_that.tf,_that.formedAt,_that.top,_that.bottom,_that.state,_that.touches,_that.hasFvg);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+@JsonSerializable()
+
+class _ObZone implements ObZone {
+  const _ObZone({this.side = 'BULL', this.tf = '15m', this.formedAt = 0, this.top = 0, this.bottom = 0, this.state = 'FRESH', this.touches = 0, this.hasFvg = false});
+  factory _ObZone.fromJson(Map<String, dynamic> json) => _$ObZoneFromJson(json);
+
+@override@JsonKey() final  String side;
+@override@JsonKey() final  String tf;
+@override@JsonKey() final  int formedAt;
+@override@JsonKey() final  double top;
+@override@JsonKey() final  double bottom;
+@override@JsonKey() final  String state;
+@override@JsonKey() final  int touches;
+@override@JsonKey() final  bool hasFvg;
+
+/// Create a copy of ObZone
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+_$ObZoneCopyWith<_ObZone> get copyWith => __$ObZoneCopyWithImpl<_ObZone>(this, _$identity);
+
+@override
+Map<String, dynamic> toJson() {
+  return _$ObZoneToJson(this, );
+}
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _ObZone&&(identical(other.side, side) || other.side == side)&&(identical(other.tf, tf) || other.tf == tf)&&(identical(other.formedAt, formedAt) || other.formedAt == formedAt)&&(identical(other.top, top) || other.top == top)&&(identical(other.bottom, bottom) || other.bottom == bottom)&&(identical(other.state, state) || other.state == state)&&(identical(other.touches, touches) || other.touches == touches)&&(identical(other.hasFvg, hasFvg) || other.hasFvg == hasFvg));
+}
+
+@JsonKey(includeFromJson: false, includeToJson: false)
+@override
+int get hashCode => Object.hash(runtimeType,side,tf,formedAt,top,bottom,state,touches,hasFvg);
+
+@override
+String toString() {
+  return 'ObZone(side: $side, tf: $tf, formedAt: $formedAt, top: $top, bottom: $bottom, state: $state, touches: $touches, hasFvg: $hasFvg)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class _$ObZoneCopyWith<$Res> implements $ObZoneCopyWith<$Res> {
+  factory _$ObZoneCopyWith(_ObZone value, $Res Function(_ObZone) _then) = __$ObZoneCopyWithImpl;
+@override @useResult
+$Res call({
+ String side, String tf, int formedAt, double top, double bottom, String state, int touches, bool hasFvg
+});
+
+
+
+
+}
+/// @nodoc
+class __$ObZoneCopyWithImpl<$Res>
+    implements _$ObZoneCopyWith<$Res> {
+  __$ObZoneCopyWithImpl(this._self, this._then);
+
+  final _ObZone _self;
+  final $Res Function(_ObZone) _then;
+
+/// Create a copy of ObZone
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? side = null,Object? tf = null,Object? formedAt = null,Object? top = null,Object? bottom = null,Object? state = null,Object? touches = null,Object? hasFvg = null,}) {
+  return _then(_ObZone(
+side: null == side ? _self.side : side // ignore: cast_nullable_to_non_nullable
+as String,tf: null == tf ? _self.tf : tf // ignore: cast_nullable_to_non_nullable
+as String,formedAt: null == formedAt ? _self.formedAt : formedAt // ignore: cast_nullable_to_non_nullable
+as int,top: null == top ? _self.top : top // ignore: cast_nullable_to_non_nullable
+as double,bottom: null == bottom ? _self.bottom : bottom // ignore: cast_nullable_to_non_nullable
+as double,state: null == state ? _self.state : state // ignore: cast_nullable_to_non_nullable
+as String,touches: null == touches ? _self.touches : touches // ignore: cast_nullable_to_non_nullable
+as int,hasFvg: null == hasFvg ? _self.hasFvg : hasFvg // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
 // dart format on

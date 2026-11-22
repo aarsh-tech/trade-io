@@ -44,6 +44,17 @@ final oiBuildupProvider = FutureProvider.autoDispose<OiBoard>((ref) {
   ref.pollEvery(const Duration(seconds: 30));
   return ref.watch(marketApiProvider).oiBuildup();
 });
+
+/// Candles rescan every 15 min on the server and prices every minute; 30 s keeps the list close behind.
+final orderBlocksProvider = FutureProvider.autoDispose<ObBoard>((ref) {
+  ref.pollEvery(const Duration(seconds: 30));
+  return ref.watch(marketApiProvider).orderBlocks();
+});
+typedef ObChartQuery = ({String symbol, String tf});
+final orderBlockChartProvider = FutureProvider.autoDispose.family<ObChartData, ObChartQuery>((ref, q) {
+  ref.pollEvery(const Duration(seconds: 60));
+  return ref.watch(marketApiProvider).orderBlockChart(q.symbol, q.tf);
+});
 typedef SwingQuery = ({int page, String pattern, String sortBy});
 final swingProvider = FutureProvider.autoDispose.family<SwingScan?, SwingQuery>((ref, query) {
   ref.pollEvery(const Duration(seconds: 30));

@@ -325,3 +325,136 @@ Map<String, dynamic> _$OiRowToJson(_OiRow instance) => <String, dynamic>{
   'buildup15m': instance.buildup15m,
   'expiryToday': instance.expiryToday,
 };
+
+_ObBoard _$ObBoardFromJson(Map<String, dynamic> json) => _ObBoard(
+  day: json['day'] as String? ?? '',
+  status: json['status'] as String? ?? '',
+  scannedAt: json['scannedAt'] as String? ?? '',
+  priceAt: json['priceAt'] as String? ?? '',
+  stale: json['stale'] as bool? ?? false,
+  universe: (json['universe'] as num?)?.toInt() ?? 0,
+  nearPct: (json['nearPct'] as num?)?.toDouble() ?? 0.6,
+  rows:
+      (json['rows'] as List<dynamic>?)
+          ?.map((e) => ObRow.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const [],
+);
+
+Map<String, dynamic> _$ObBoardToJson(_ObBoard instance) => <String, dynamic>{
+  'day': instance.day,
+  'status': instance.status,
+  'scannedAt': instance.scannedAt,
+  'priceAt': instance.priceAt,
+  'stale': instance.stale,
+  'universe': instance.universe,
+  'nearPct': instance.nearPct,
+  'rows': instance.rows,
+};
+
+_ObRow _$ObRowFromJson(Map<String, dynamic> json) => _ObRow(
+  symbol: json['symbol'] as String,
+  ltp: (json['ltp'] as num?)?.toDouble() ?? 0,
+  changePct: (json['changePct'] as num?)?.toDouble() ?? 0,
+  tf: json['tf'] as String? ?? '15m',
+  side: json['side'] as String? ?? 'BULL',
+  state: json['state'] as String? ?? 'FRESH',
+  top: (json['top'] as num?)?.toDouble() ?? 0,
+  bottom: (json['bottom'] as num?)?.toDouble() ?? 0,
+  distancePct: (json['distancePct'] as num?)?.toDouble() ?? 0,
+  where: json['where'] as String? ?? 'NEAR',
+  touches: (json['touches'] as num?)?.toInt() ?? 0,
+  formedAt: (json['formedAt'] as num?)?.toInt() ?? 0,
+  confirmedAt: (json['confirmedAt'] as num?)?.toInt() ?? 0,
+  hasFvg: json['hasFvg'] as bool? ?? false,
+  displacementAtr: (json['displacementAtr'] as num?)?.toDouble() ?? 0,
+  stopRef: (json['stopRef'] as num?)?.toDouble() ?? 0,
+  riskPct: (json['riskPct'] as num?)?.toDouble() ?? 0,
+);
+
+Map<String, dynamic> _$ObRowToJson(_ObRow instance) => <String, dynamic>{
+  'symbol': instance.symbol,
+  'ltp': instance.ltp,
+  'changePct': instance.changePct,
+  'tf': instance.tf,
+  'side': instance.side,
+  'state': instance.state,
+  'top': instance.top,
+  'bottom': instance.bottom,
+  'distancePct': instance.distancePct,
+  'where': instance.where,
+  'touches': instance.touches,
+  'formedAt': instance.formedAt,
+  'confirmedAt': instance.confirmedAt,
+  'hasFvg': instance.hasFvg,
+  'displacementAtr': instance.displacementAtr,
+  'stopRef': instance.stopRef,
+  'riskPct': instance.riskPct,
+};
+
+_ObChartData _$ObChartDataFromJson(Map<String, dynamic> json) => _ObChartData(
+  symbol: json['symbol'] as String,
+  tf: json['tf'] as String? ?? '15m',
+  t:
+      (json['t'] as List<dynamic>?)?.map((e) => (e as num).toInt()).toList() ??
+      const [],
+  o:
+      (json['o'] as List<dynamic>?)
+          ?.map((e) => (e as num).toDouble())
+          .toList() ??
+      const [],
+  h:
+      (json['h'] as List<dynamic>?)
+          ?.map((e) => (e as num).toDouble())
+          .toList() ??
+      const [],
+  l:
+      (json['l'] as List<dynamic>?)
+          ?.map((e) => (e as num).toDouble())
+          .toList() ??
+      const [],
+  c:
+      (json['c'] as List<dynamic>?)
+          ?.map((e) => (e as num).toDouble())
+          .toList() ??
+      const [],
+  zones:
+      (json['zones'] as List<dynamic>?)
+          ?.map((e) => ObZone.fromJson(e as Map<String, dynamic>))
+          .toList() ??
+      const [],
+);
+
+Map<String, dynamic> _$ObChartDataToJson(_ObChartData instance) =>
+    <String, dynamic>{
+      'symbol': instance.symbol,
+      'tf': instance.tf,
+      't': instance.t,
+      'o': instance.o,
+      'h': instance.h,
+      'l': instance.l,
+      'c': instance.c,
+      'zones': instance.zones,
+    };
+
+_ObZone _$ObZoneFromJson(Map<String, dynamic> json) => _ObZone(
+  side: json['side'] as String? ?? 'BULL',
+  tf: json['tf'] as String? ?? '15m',
+  formedAt: (json['formedAt'] as num?)?.toInt() ?? 0,
+  top: (json['top'] as num?)?.toDouble() ?? 0,
+  bottom: (json['bottom'] as num?)?.toDouble() ?? 0,
+  state: json['state'] as String? ?? 'FRESH',
+  touches: (json['touches'] as num?)?.toInt() ?? 0,
+  hasFvg: json['hasFvg'] as bool? ?? false,
+);
+
+Map<String, dynamic> _$ObZoneToJson(_ObZone instance) => <String, dynamic>{
+  'side': instance.side,
+  'tf': instance.tf,
+  'formedAt': instance.formedAt,
+  'top': instance.top,
+  'bottom': instance.bottom,
+  'state': instance.state,
+  'touches': instance.touches,
+  'hasFvg': instance.hasFvg,
+};

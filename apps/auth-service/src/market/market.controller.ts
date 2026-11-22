@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Body, Query, UseGuards, Request } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Body, Param, Query, UseGuards, Request } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Public } from '../auth/decorators/public.decorator';
@@ -8,6 +8,7 @@ import { MarketService } from './market.service';
 import { OhlScannerService } from './ohl-scanner.service';
 import { MoveAlertScannerService } from './move-alert-scanner.service';
 import { OiBuildupService } from './oi-buildup.service';
+import { OrderBlockService } from './order-blocks.service';
 import { getMarketSessionInfo } from './market-calendar';
 
 @ApiTags('Market')
@@ -20,6 +21,7 @@ export class MarketController {
     private readonly ohlScannerService: OhlScannerService,
     private readonly moveAlerts: MoveAlertScannerService,
     private readonly oiBuildup: OiBuildupService,
+    private readonly orderBlocks: OrderBlockService,
   ) { }
 
   @Get('ohl-stocks')
@@ -47,6 +49,18 @@ export class MarketController {
   @ApiOperation({ summary: 'Live futures OI build-up of every F&O stock vs yesterday and the last 15 min (refreshed each minute)' })
   getOiBuildup() {
     return { success: true, data: this.oiBuildup.getBoard() };
+  }
+
+  @Get('order-blocks')
+  @ApiOperation({ summary: 'F&O stocks at or near an unbroken order block (5m / 15m / daily); candles rescanned every 15 min, prices each minute' })
+  getOrderBlocks() {
+    return { success: true, data: this.orderBlocks.getBoard() };
+  }
+
+  @Get('order-blocks/chart/:symbol')
+  @ApiOperation({ summary: 'Candles and unbroken order blocks of one NSE stock (tf = 5m | 15m | day)' })
+  async getOrderBlockChart(@Param('symbol') symbol: string, @Query('tf') tf: string = '15m') {
+    return { success: true, data: await this.orderBlocks.getChart(symbol, tf) };
   }
 
   // ── Market Data ─────────────────────────────────────────────────────────────

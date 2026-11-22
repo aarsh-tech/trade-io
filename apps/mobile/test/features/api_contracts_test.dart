@@ -113,6 +113,80 @@ void main() {
     expect(board.rows.first.oi, 84758250);
     expect(board.rows.last.buildup, 'NEUTRAL');
   });
+  test('order blocks read the board and the chart columns', () async {
+    body = {
+      'success': true,
+      'data': {
+        'day': '2026-11-23',
+        'status': 'live',
+        'scannedAt': '2026-11-23T04:01:00.000Z',
+        'priceAt': '2026-11-23T04:05:00.000Z',
+        'stale': false,
+        'universe': 214,
+        'nearPct': 0.6,
+        'counts': {'bullInZone': 1, 'bearInZone': 0, 'bullNear': 0, 'bearNear': 0},
+        'rows': [
+          {
+            'symbol': 'SBIN',
+            'ltp': 99.5,
+            'tf': '15m',
+            'side': 'BULL',
+            'state': 'TESTED',
+            'top': 99.8,
+            'bottom': 99,
+            'distancePct': 0,
+            'where': 'IN_ZONE',
+            'touches': 1,
+            'formedAt': 1763610300,
+            'confirmedAt': 1763611200,
+            'hasFvg': true,
+            'displacementAtr': 2.4,
+            'stopRef': 99,
+            'riskPct': 0.5,
+          },
+        ],
+      },
+    };
+    final board = await MarketApi(dio).orderBlocks();
+    expect(requests.last.path, '/market/order-blocks');
+    expect(board.rows.single.formedAt, 1763610300);
+    expect(board.rows.single.hasFvg, isTrue);
+    body = {
+      'success': true,
+      'data': {
+        'symbol': 'M&M',
+        'tf': 'day',
+        't': [1, 2],
+        'o': [1, 2],
+        'h': [2, 3],
+        'l': [0.5, 1.5],
+        'c': [1.5, 2.5],
+        'v': [10, 20],
+        'zones': [
+          {
+            'side': 'BEAR',
+            'tf': 'day',
+            'formedAt': 1,
+            'confirmedAt': 2,
+            'top': 3,
+            'bottom': 2,
+            'state': 'FRESH',
+            'touches': 0,
+            'hasFvg': false,
+            'displacementAtr': 1.6,
+            'brokenLevel': 1,
+            'testedAt': null,
+            'brokenAt': null,
+          },
+        ],
+      },
+    };
+    final chart = await MarketApi(dio).orderBlockChart('M&M', 'day');
+    expect(requests.last.path, '/market/order-blocks/chart/M%26M');
+    expect(requests.last.queryParameters['tf'], 'day');
+    expect(chart.c, [1.5, 2.5]);
+    expect(chart.zones.single.side, 'BEAR');
+  });
   test('scanner accepts the no-results response with a null scan ID', () async {
     body = {
       'success': true,

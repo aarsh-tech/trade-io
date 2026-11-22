@@ -232,6 +232,10 @@ export const marketApi = {
   getMoveAlerts: () => api.get("/market/move-alerts"),
   /** Live futures OI build-up of every F&O stock, refreshed by the server once a minute. */
   getOiBuildup: () => api.get("/market/oi-buildup"),
+  /** F&O stocks at or near an unbroken order block; candles rescanned every 15 min, prices each minute. */
+  getOrderBlocks: () => api.get("/market/order-blocks"),
+  getOrderBlockChart: (symbol: string, tf: "5m" | "15m" | "day") =>
+    api.get(`/market/order-blocks/chart/${encodeURIComponent(symbol)}`, { params: { tf } }),
   candles: (params: {
     symbol: string; exchange: string; interval: string; from: string; to: string;
   }) => api.get("/market/candles", { params }),

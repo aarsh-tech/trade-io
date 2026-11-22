@@ -29,6 +29,7 @@ import 'package:tradeio_mobile/features/market/scanner_models.dart';
 import 'package:tradeio_mobile/features/market/scanner_providers.dart';
 import 'package:tradeio_mobile/features/market/screens/move_alerts_screen.dart';
 import 'package:tradeio_mobile/features/market/screens/oi_buildup_screen.dart';
+import 'package:tradeio_mobile/features/market/screens/order_blocks_screen.dart';
 import 'package:tradeio_mobile/features/market/screens/picks_screen.dart';
 import 'package:tradeio_mobile/features/market/screens/screener_screen.dart';
 import 'package:tradeio_mobile/features/market/screens/swing_screen.dart';
@@ -245,6 +246,39 @@ Widget _fixture(
           ],
         ),
       ),
+      orderBlocksProvider.overrideWith(
+        (ref) async => const ObBoard(
+          day: '2026-11-23',
+          status: 'live',
+          rows: [
+            ObRow(
+              symbol: 'BAJAJFINSV',
+              ltp: 1650.5,
+              changePct: -2.31,
+              tf: '15m',
+              side: 'BULL',
+              state: 'TESTED',
+              touches: 2,
+              top: 1652,
+              bottom: 1641.2,
+              where: 'IN_ZONE',
+              stopRef: 1641.2,
+              riskPct: 0.56,
+              hasFvg: true,
+            ),
+            ObRow(
+              symbol: 'TCS',
+              ltp: 3100,
+              tf: 'day',
+              side: 'BEAR',
+              where: 'NEAR',
+              distancePct: 0.4,
+              top: 3130,
+              bottom: 3112,
+            ),
+          ],
+        ),
+      ),
       swingProvider.overrideWith(
         (ref, query) async =>
             const SwingScan(results: [SwingResult(symbol: 'RELIANCE', pattern: 'VCP', confidence: 'HIGH', score: 85)]),
@@ -315,6 +349,7 @@ void main() {
     'screener': const ScreenerScreen(),
     'alerts': const MoveAlertsScreen(),
     'oi buildup': const OiBuildupScreen(),
+    'order blocks': const OrderBlocksScreen(),
     'swing': const SwingScreen(),
     'ledger': const LedgerScreen(),
     'more': const MoreScreen(),

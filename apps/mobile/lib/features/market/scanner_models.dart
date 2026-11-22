@@ -172,3 +172,75 @@ abstract class OiRow with _$OiRow {
   }) = _OiRow;
   factory OiRow.fromJson(Map<String, dynamic> json) => _$OiRowFromJson(json);
 }
+
+/// GET /market/order-blocks (web: features/order-blocks/board.ts). tf = 5m | 15m | day, side = BULL | BEAR,
+/// where = IN_ZONE | NEAR | PIERCED.
+@freezed
+abstract class ObBoard with _$ObBoard {
+  const factory ObBoard({
+    @Default('') String day,
+    @Default('') String status,
+    @Default('') String scannedAt,
+    @Default('') String priceAt,
+    @Default(false) bool stale,
+    @Default(0) int universe,
+    @Default(0.6) double nearPct,
+    @Default([]) List<ObRow> rows,
+  }) = _ObBoard;
+  factory ObBoard.fromJson(Map<String, dynamic> json) => _$ObBoardFromJson(json);
+}
+
+@freezed
+abstract class ObRow with _$ObRow {
+  const factory ObRow({
+    required String symbol,
+    @Default(0) double ltp,
+    @Default(0) double changePct,
+    @Default('15m') String tf,
+    @Default('BULL') String side,
+    @Default('FRESH') String state,
+    @Default(0) double top,
+    @Default(0) double bottom,
+    @Default(0) double distancePct,
+    @Default('NEAR') String where,
+    @Default(0) int touches,
+    @Default(0) int formedAt,
+    @Default(0) int confirmedAt,
+    @Default(false) bool hasFvg,
+    @Default(0) double displacementAtr,
+    @Default(0) double stopRef,
+    @Default(0) double riskPct,
+  }) = _ObRow;
+  factory ObRow.fromJson(Map<String, dynamic> json) => _$ObRowFromJson(json);
+}
+
+/// GET /market/order-blocks/chart/:symbol. Column-form bars; t = bar start, epoch seconds.
+@freezed
+abstract class ObChartData with _$ObChartData {
+  const factory ObChartData({
+    required String symbol,
+    @Default('15m') String tf,
+    @Default([]) List<int> t,
+    @Default([]) List<double> o,
+    @Default([]) List<double> h,
+    @Default([]) List<double> l,
+    @Default([]) List<double> c,
+    @Default([]) List<ObZone> zones,
+  }) = _ObChartData;
+  factory ObChartData.fromJson(Map<String, dynamic> json) => _$ObChartDataFromJson(json);
+}
+
+@freezed
+abstract class ObZone with _$ObZone {
+  const factory ObZone({
+    @Default('BULL') String side,
+    @Default('15m') String tf,
+    @Default(0) int formedAt,
+    @Default(0) double top,
+    @Default(0) double bottom,
+    @Default('FRESH') String state,
+    @Default(0) int touches,
+    @Default(false) bool hasFvg,
+  }) = _ObZone;
+  factory ObZone.fromJson(Map<String, dynamic> json) => _$ObZoneFromJson(json);
+}

@@ -46,6 +46,13 @@ const moreNav = [
       live: true,
       hint: 'Futures OI of every F&O stock',
     ),
+    NavItem(
+      Routes.orderBlocks,
+      'Order Blocks',
+      Icons.view_in_ar_outlined,
+      live: true,
+      hint: 'F&O stocks at a 5m / 15m / daily zone',
+    ),
     NavItem(Routes.swing, 'Swing Scanner', Icons.layers_outlined),
     NavItem(Routes.picks, 'Intraday Picks', Icons.bolt_outlined),
   ]),
