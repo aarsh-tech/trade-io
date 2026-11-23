@@ -1329,3 +1329,84 @@ describe('fade: run-up short add-on (runShort)', () => {
     expect(b.avgCumVol[11]).toBe(7800);
   });
 });
+
+describe('OI build-up live (OI_LIVE)', () => {
+  const today = () => getIstDateStr(new Date());
+  const row = (symbol: string, prevClose: number, changePct: number, oiChgPct: number, extra: Record<string, unknown> = {}) => ({
+    symbol, ltp: Number((prevClose * (1 + changePct / 100)).toFixed(2)), prevClose, changePct, oiChgPct, lowerCircuit: prevClose * 0.8, upperCircuit: prevClose * 1.2, ...extra,
+  });
+  const baseline = (prevClose: number) => ({ avgFirstVol: 1, atr: 1, avgValueCr: 100, prevClose, tick: 0.05 });
+  function setup(rows: any[], over: { base?: string; minute?: number; config?: Record<string, unknown> } = {}) {
+    const w = makeWorld();
+    w.engine.moduleRef = { get: () => ({ liveRows: () => ({ day: today(), minute: over.minute ?? 600, base: over.base ?? 'PREV_DAY', rows }) }) };
+    const s = makeState(w, {
+      config: cfg({ setup: 'OI_LIVE', stopPct: 1.8, targetR: 0, breakevenAtR: 0, profitLock: false, ...over.config }),
+      candidates: null,
+      baselines: new Map(rows.map((r) => [r.symbol, baseline(r.prevClose)])),
+      surveillance: { day: today(), asm: 0, gsm: 0, bySymbol: new Map() },
+      oiLive: { lastMinute: -1, logged: new Set(), loggedNoBoard: false, loggedBase: false, loggedStart: false },
+    });
+    return { w, s };
+  }
+
+  it('resolves to 1 trade a day, both sides, 1.8% stop, no target and no stop ladder', () => {
+    const w = makeWorld();
+    const c = w.engine.resolveConfig({ setup: 'OI_LIVE', stopLossRs: 250 });
+    expect(c).toMatchObject({ setup: 'OI_LIVE', stopPct: 1.8, targetR: 0, breakevenAtR: 0, maxPositions: 1, allowShorts: true, allowLongs: true });
+    expect(w.engine.lockSteps(c)).toEqual([]);
+    expect(w.engine.resolveConfig({ setup: 'OI_LIVE', stopLossRs: 250, allowLongs: false }).allowLongs).toBe(false);
+  });
+
+  it('shorts the biggest OI rise, skips a band-locked stock and arms a 1.8% stop at Zerodha', async () => {
+    const { w, s } = setup([
+      row('CUB', 102, -2, 5.5),
+      row('APLAPOLLO', 105, -9.3, 9.5, { lowerCircuit: 95.24 }), // at its lower band
+      row('TATASTEEL', 104, -3.8, 6.2),
+      row('NOOI', 103, -3, 2), // OI rise too small
+    ]);
+    await w.engine.checkOiLiveSignals(s, w.client, at('10:00'));
+    expect(w.entryOrders()).toHaveLength(1);
+    expect(w.entryOrders()[0]).toMatchObject({ symbol: 'TATASTEEL', side: 'SELL' });
+    expect(s.positions[0]).toMatchObject({ symbol: 'TATASTEEL', side: 'SHORT', target: null });
+    expect(w.workingStops()[0].trigger_price).toBeCloseTo(101.8, 2); // fill 100 + 1.8%
+    expect(s.tradesToday).toBe(1);
+    expect(s.logs.some((l: string) => /APLAPOLLO short build-up.*skipped: at its lower price band/.test(l))).toBe(true);
+
+    // The same minute again, or a later one: no second trade.
+    s.oiLive.lastMinute = -1;
+    await w.engine.checkOiLiveSignals(s, w.client, at('10:00'));
+    expect(w.entryOrders()).toHaveLength(1);
+  });
+
+  it('buys a long build-up when longs are on, not when they are off', async () => {
+    const on = setup([row('MARUTI', 95, 5.3, 7)]);
+    await on.w.engine.checkOiLiveSignals(on.s, on.w.client, at('10:00'));
+    expect(on.w.entryOrders()[0]).toMatchObject({ symbol: 'MARUTI', side: 'BUY' });
+
+    const off = setup([row('MARUTI', 95, 5.3, 7)], { config: { allowLongs: false } });
+    await off.w.engine.checkOiLiveSignals(off.s, off.w.client, at('10:00'));
+    expect(off.w.entryOrders()).toHaveLength(0);
+  });
+
+  it('does not enter when the price is back inside 1% by the time of the order', async () => {
+    const { w, s } = setup([row('CUB', 100.5, -2, 6)]); // the fake LTP is ₹100: only -0.5% now
+    await w.engine.checkOiLiveSignals(s, w.client, at('10:00'));
+    expect(w.entryOrders()).toHaveLength(0);
+    expect(s.logs.some((l: string) => /back inside 1%/.test(l))).toBe(true);
+  });
+
+  it('waits while yesterday\'s OI is missing, ignores an old board, and ends the day at 11:00', async () => {
+    const noBase = setup([row('CUB', 102, -2, 6)], { base: 'SESSION_START' });
+    await noBase.w.engine.checkOiLiveSignals(noBase.s, noBase.w.client, at('10:00'));
+    expect(noBase.w.entryOrders()).toHaveLength(0);
+
+    const stale = setup([row('CUB', 102, -2, 6)], { minute: 590 });
+    await stale.w.engine.checkOiLiveSignals(stale.s, stale.w.client, at('10:00'));
+    expect(stale.w.entryOrders()).toHaveLength(0);
+
+    const late = setup([row('CUB', 102, -2, 6)], { minute: 661 });
+    await late.w.engine.checkOiLiveSignals(late.s, late.w.client, at('11:01'));
+    expect(late.w.entryOrders()).toHaveLength(0);
+    expect(late.s.completeReason).toMatch(/no trade today/);
+  });
+});

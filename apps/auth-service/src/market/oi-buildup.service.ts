@@ -84,6 +84,8 @@ export class OiBuildupService implements OnModuleInit, OnModuleDestroy {
   private prevOiRejected = false;
   private history = new Map<string, OiPoint[]>();
   private rows: OiRow[] = [];
+  /** IST minute of the scan that produced `rows` (-1 = none today). */
+  private rowsMinute = -1;
   private latest: OiBoard | null = null;
 
   constructor(
@@ -106,6 +108,16 @@ export class OiBuildupService implements OnModuleInit, OnModuleDestroy {
       return { ...this.latest, status: this.status, stale: this.latest.day !== this.day };
     }
     return this.board();
+  }
+
+  /**
+   * Today's latest scan for the OI_LIVE strategy: the rows, the IST minute they were read and what the OI change is
+   * measured from. Null before today's first scan (never an earlier session's board).
+   */
+  liveRows(): { day: string; minute: number; base: OiBase; rows: OiRow[] } | null {
+    this.rollDay();
+    if (this.rows.length === 0 || this.rowsMinute < 0) return null;
+    return { day: this.day, minute: this.rowsMinute, base: this.base(), rows: this.rows };
   }
 
   private board(): OiBoard {
@@ -143,6 +155,7 @@ export class OiBuildupService implements OnModuleInit, OnModuleDestroy {
     this.prevOiRejected = false;
     this.history = new Map();
     this.rows = [];
+    this.rowsMinute = -1;
     this.lastMinute = -1;
     this.restoreHistory(today);
   }
@@ -251,6 +264,7 @@ export class OiBuildupService implements OnModuleInit, OnModuleDestroy {
         quote: {
           ltp: Number(q.last_price), prevClose: Number(q.ohlc?.close) || 0, high: Number(q.ohlc?.high) || 0,
           low: Number(q.ohlc?.low) || 0, vwap: Number(q.average_price) || 0, volume: Number(q.volume) || 0, futLtp, oi,
+          lowerCircuit: Number(q.lower_circuit_limit) || 0, upperCircuit: Number(q.upper_circuit_limit) || 0,
         },
         baseOi,
         history: h,
@@ -260,6 +274,7 @@ export class OiBuildupService implements OnModuleInit, OnModuleDestroy {
     }
     rows.sort((a, b) => Math.abs(b.oiChgPct ?? 0) - Math.abs(a.oiChgPct ?? 0));
     this.rows = rows;
+    this.rowsMinute = minute;
     this.updatedAt = new Date().toISOString();
     this.persist(minute, record);
   }

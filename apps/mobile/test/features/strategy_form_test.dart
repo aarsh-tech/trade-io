@@ -31,6 +31,28 @@ void main() {
       expect(config.containsKey('breakevenAtR'), isFalse);
     });
 
+    test('Stocks-in-Play OI_LIVE: one trade a day, both sides by default, 1.8% stop, no target, read back', () {
+      final form =
+          withType(createDefaultForm(), 'STOCKS_IN_PLAY')
+            ..['sipSetup'] = 'OI_LIVE'
+            ..['sipStopPct'] = ''
+            ..['sipTargetR'] = ''
+            ..['sipAllowLongs'] = true
+            ..['maxTradesPerDay'] = '3';
+      final config = buildStrategyConfig(form);
+      expect(config['setup'], 'OI_LIVE');
+      expect(config['maxPositions'], 1);
+      expect(config['stopPct'], 1.8);
+      expect(config['targetR'], 0);
+      expect(config['allowLongs'], true);
+      expect(validateStrategyConfig('STOCKS_IN_PLAY', config), isEmpty);
+      final back = strategyToForm(name: 'x', type: 'STOCKS_IN_PLAY', config: config);
+      expect(back['sipSetup'], 'OI_LIVE');
+      expect(back['sipAllowLongs'], true);
+      expect(buildStrategyConfig(back), config);
+      expect(strategyToForm(name: 'x', type: 'STOCKS_IN_PLAY', config: {...config, 'allowLongs': false})['sipAllowLongs'], false);
+    });
+
     test('a "0" target is kept (no target), a blank one takes the default', () {
       final form = withType(createDefaultForm(), 'STOCKS_IN_PLAY')..['sipTargetR'] = '0';
       expect(buildStrategyConfig(form)['targetR'], 0);

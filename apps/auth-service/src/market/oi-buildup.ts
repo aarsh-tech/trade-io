@@ -103,6 +103,9 @@ export interface OiRow {
   oiChg15mPct: number | null;
   buildup15m: Buildup;
   expiryToday: boolean;
+  /** Today's price band from the quote (0 = unknown). Read by the OI_LIVE strategy to skip band-locked stocks. */
+  lowerCircuit: number;
+  upperCircuit: number;
 }
 
 export interface RowInput {
@@ -111,7 +114,7 @@ export interface RowInput {
   nearExpiry: string;
   lotSize: number;
   today: string;
-  quote: { ltp: number; prevClose: number; high: number; low: number; vwap: number; volume: number; futLtp: number; oi: number };
+  quote: { ltp: number; prevClose: number; high: number; low: number; vwap: number; volume: number; futLtp: number; oi: number; lowerCircuit?: number; upperCircuit?: number };
   baseOi: number | null;
   /** This stock's readings so far today, oldest first. */
   history: OiPoint[];
@@ -163,6 +166,8 @@ export function buildRow(i: RowInput): OiRow {
     oiChg15mPct: r2(oiChg15mPct),
     buildup15m: classifyBuildup(priceChg15mPct, oiChg15mPct, RECENT_MIN_PRICE_PCT, RECENT_MIN_OI_PCT),
     expiryToday: i.nearExpiry === i.today,
+    lowerCircuit: q.lowerCircuit ?? 0,
+    upperCircuit: q.upperCircuit ?? 0,
   };
 }
 

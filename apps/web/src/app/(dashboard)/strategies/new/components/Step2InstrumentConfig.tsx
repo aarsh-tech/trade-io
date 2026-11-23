@@ -81,6 +81,11 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                   text: "Shorts the stock that fell 3% or more yesterday while its futures open interest rose the most (5–80%), in the 09:00–09:07 pre-open auction, so it fills at the 09:15 opening price. 1% stop, 3x target, else 15:05. 1 trade a day. 2-year backtest: +₹41k at ₹500 risk, both years positive; entered at 09:16 instead it earned only ₹3.5k, so the auction fill is the edge. Runs alongside the In-play Fade as a separate strategy.",
                 },
                 {
+                  value: "OI_LIVE",
+                  title: "OI build-up (live)",
+                  text: "Reads the live OI board every minute from 09:21 to 11:00 and takes the first F&O stock whose price is 1% or more against yesterday's close while its futures open interest is 5% or more above yesterday's: short build-up → short, long build-up → buy. 1.8% stop, no target, held to 15:05. 1 trade a day. NOT backtested (Kite keeps no intraday OI history): on 23 Nov 2026 it would have shorted APLAPOLLO at 09:32 (+10.5%). Runs alongside the In-play Fade as a separate strategy.",
+                },
+                {
                   value: "ORB",
                   title: "Opening-range break",
                   text: "Shorts the break of a red first candle's low. ATR stop, no target: held to 15:05. Fat-tailed: about 1 trade in 3 wins.",
@@ -100,7 +105,9 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                       set("maxTradesPerDay", o.value === "ORB" ? "2" : "1");
                       set("sipMinAvgValueCr", o.value === "ORB" ? "25" : "10");
                       if (o.value === "OI") { set("sipStopPct", "1"); set("sipTargetR", "3"); }
-                      if (o.value === "FADE" && form.sipSetup === "OI") set("sipStopPct", "1.2");
+                      if (o.value === "OI_LIVE") { set("sipStopPct", "1.8"); set("sipTargetR", "0"); set("sipAllowLongs", true); }
+                      if (o.value === "FADE" && (form.sipSetup === "OI" || form.sipSetup === "OI_LIVE")) { set("sipStopPct", "1.2"); set("sipTargetR", "3"); }
+                      if (o.value === "ORB" && form.sipSetup === "OI_LIVE") set("sipAllowLongs", false);
                     }}
                     className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer"
                   />
@@ -116,7 +123,9 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
           <Section
             title="Which stocks it trades"
             description={
-              form.sipSetup === "OI"
+              form.sipSetup === "OI_LIVE"
+                ? "No symbol to pick. Every F&O stock on the OI build-up board (cash price vs yesterday's close, total stock-futures OI vs yesterday's from NSE's file). A stock at its price band in the trade's direction is skipped (an order there may not fill), as are NSE surveillance (ASM/GSM) stocks and stocks Zerodha blocks for intraday."
+                : form.sipSetup === "OI"
                 ? "No symbol to pick. Before the open the strategy reads NSE's end-of-day F&O and cash-market files for the previous trading day and keeps the stocks that fell 3% or more (less than 25%) while their total stock-futures open interest rose 5% to 80% (fresh shorts), skipping expiry days and stocks that traded under ₹25 Cr. It shorts only the one with the biggest OI rise."
                 : form.sipSetup === "TREND"
                 ? "No symbol to pick. At 09:20 the strategy ranks every NIFTY 500 and F&O stock by its first 5-minute candle volume against its usual opening volume and watches the top one(s) for the rest of the session."
@@ -135,7 +144,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                   hint="Highest opening volume first. Backtest: 1 stock +₹5.0k, 3 stocks +₹2.0k, 5 or more lost."
                 />
               )}
-              {form.sipSetup !== "TREND" && form.sipSetup !== "OI" && (
+              {form.sipSetup !== "TREND" && form.sipSetup !== "OI" && form.sipSetup !== "OI_LIVE" && (
               <NumberField
                 label="Opening volume multiple"
                 value={form.sipMinRvol}
@@ -145,7 +154,25 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 hint="First candle volume vs its 10-day average. The backtest edge was in stocks at 10x or more; lower values trade more and earned less."
               />
               )}
-              {form.sipSetup === "OI" ? (
+              {form.sipSetup === "OI_LIVE" ? (
+              <>
+              <div className="rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground sm:col-span-2">
+                1 trade a day: the first stock to qualify. If several qualify in the same minute, the biggest OI rise goes first. Every stock that qualifies is written to the console, traded or not, so the rule can be checked after a few weeks.
+              </div>
+              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={form.sipAllowLongs === true}
+                  onChange={(e) => set("sipAllowLongs", e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                />
+                <span>
+                  <span className="block text-xs font-semibold text-foreground">Also buy long build-ups</span>
+                  <span className="block text-xs text-muted-foreground">Price 1% or more above yesterday&apos;s close with futures OI 5% or more up. Off = short build-ups only.</span>
+                </span>
+              </label>
+              </>
+              ) : form.sipSetup === "OI" ? (
               <div className="rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground sm:col-span-2">
                 1 trade a day: the top pick only, as backtested. A later pick is used only when the top one cannot be sized with your capital or another strategy already holds it.
               </div>
@@ -226,7 +253,9 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
           <Section
             title="Timing"
             description={
-              form.sipSetup === "OI"
+              form.sipSetup === "OI_LIVE"
+                ? "Starts at 09:15 with your other strategies. From 09:21 to 11:00 it reads the OI board once a minute; the market order goes in within seconds of the first stock that qualifies, with the stop on the exchange right after. The position is held until its stop (or target, if set) or the 15:05 square-off. Nothing qualifying by 11:00 = no trade that day."
+                : form.sipSetup === "OI"
                 ? "Starts by itself at 08:50 (log in to Kite before 09:00). The SELL LIMIT, 5% under yesterday's close, goes in at 09:00; the exchange's pre-open auction fills it at the 09:15 opening price. If the stock opens more than 5% lower there is no fill and no trade that day. The exchange stop goes in at 09:15, then the position is held until its target, its stop or the 15:05 square-off."
                 : form.sipSetup === "TREND"
                 ? "Crossovers are checked on every 5-minute close from 09:25 to 14:30; only each side's first one of the day counts, and the order goes in within seconds of that close. The trade exits on the 5-minute close where the 15-EMA crosses back, at its stop, or at the 15:05 square-off."

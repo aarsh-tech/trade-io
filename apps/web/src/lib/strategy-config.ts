@@ -113,8 +113,8 @@ export function validateStrategyConfig(type: string, config: Cfg): string[] {
     errors.push('Entry timeframe must be 1min or 5min');
   }
   if (isSet(config.symbol) && String(config.symbol).trim() === '') errors.push('Symbol must not be blank');
-  if (type === 'STOCKS_IN_PLAY' && isSet(config.setup) && !['ORB', 'FADE', 'TREND', 'OI'].includes(String(config.setup))) {
-    errors.push('Setup must be ORB, FADE, TREND or OI');
+  if (type === 'STOCKS_IN_PLAY' && isSet(config.setup) && !['ORB', 'FADE', 'TREND', 'OI', 'OI_LIVE'].includes(String(config.setup))) {
+    errors.push('Setup must be ORB, FADE, TREND, OI or OI_LIVE');
   }
 
   const times: Record<string, number> = {};

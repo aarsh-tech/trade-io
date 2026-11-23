@@ -215,7 +215,7 @@ List<String> validateStrategyConfig(String type, Map<String, dynamic> config) {
   choice('targetMode', ['FULL', 'PARTIAL', 'QUICK', 'EMA'], 'Target mode must be one of FULL, PARTIAL, QUICK, EMA');
   if (type == 'EMA_VWAP_CROSSOVER') choice('entryTimeframe', ['1min', '5min'], 'Entry timeframe must be 1min or 5min');
   if (_set(config['symbol']) && '${config['symbol']}'.trim().isEmpty) errors.add('Symbol must not be blank');
-  if (type == 'STOCKS_IN_PLAY') choice('setup', ['ORB', 'FADE', 'TREND', 'OI'], 'Setup must be ORB, FADE, TREND or OI');
+  if (type == 'STOCKS_IN_PLAY') choice('setup', ['ORB', 'FADE', 'TREND', 'OI', 'OI_LIVE'], 'Setup must be ORB, FADE, TREND, OI or OI_LIVE');
   final times = <String, int>{};
   for (final entry in configTimes.entries) {
     if (!_set(config[entry.key])) continue;

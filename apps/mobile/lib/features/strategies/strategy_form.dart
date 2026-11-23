@@ -158,7 +158,7 @@ Map<String, dynamic> buildStrategyConfig(StrategyForm f) {
 
   if (type == 'STOCKS_IN_PLAY') {
     final setup = s(f, 'sipSetup');
-    final fade = setup == 'FADE', trend = setup == 'TREND', oi = setup == 'OI';
+    final fade = setup == 'FADE', trend = setup == 'TREND', oi = setup == 'OI', oiLive = setup == 'OI_LIVE';
     // "0" is a real choice (no target / no breakeven); only a blank field takes the default.
     num orZero(String k, num d) {
       final v = s(f, k);
@@ -166,13 +166,13 @@ Map<String, dynamic> buildStrategyConfig(StrategyForm f) {
       return v == '' || !(n >= 0) ? d : _out(n);
     }
 
-    final positions = oi ? 1 : _numOr(f['maxTradesPerDay'], fade || trend ? 1 : 2);
+    final positions = oi || oiLive ? 1 : _numOr(f['maxTradesPerDay'], fade || trend ? 1 : 2);
     return {
       'symbol': 'AUTO',
       'exchange': 'NSE',
       'instrumentType': 'STOCK',
       'product': 'MIS',
-      'setup': fade ? 'FADE' : (trend ? 'TREND' : (oi ? 'OI' : 'ORB')),
+      'setup': fade ? 'FADE' : (trend ? 'TREND' : (oi ? 'OI' : (oiLive ? 'OI_LIVE' : 'ORB'))),
       if (trend) ...{'watchCount': _numOr(f['sipWatchCount'], 1), 'withGapOnly': f['sipWithGapOnly'] != false},
       if (fade) ...{
         'stopPct': _numOr(f['sipStopPct'], 1.2),
@@ -187,6 +187,7 @@ Map<String, dynamic> buildStrategyConfig(StrategyForm f) {
         'runShort': f['sipRunShort'] == true,
       },
       if (oi) ...{'stopPct': _numOr(f['sipStopPct'], 1), 'targetR': orZero('sipTargetR', 3)},
+      if (oiLive) ...{'stopPct': _numOr(f['sipStopPct'], 1.8), 'targetR': orZero('sipTargetR', 0)},
       'stopLossRs': _out(_jsNumber(f['stopLossRs'])),
       'maxPositions': positions,
       'maxTradesPerDay': positions,
@@ -325,7 +326,7 @@ StrategyForm strategyToForm({
   final setup = c['setup'];
   final z = _jsNumber(c['minVolumeZ']);
   final sip = type == 'STOCKS_IN_PLAY';
-  final classicSetup = setup != 'FADE' && setup != 'TREND' && setup != 'OI';
+  final classicSetup = setup != 'FADE' && setup != 'TREND' && setup != 'OI' && setup != 'OI_LIVE';
   return {
     ...base,
     'name': name,
@@ -365,8 +366,8 @@ StrategyForm strategyToForm({
     'sipSetup': !classicSetup ? setup : (sip ? 'ORB' : bs('sipSetup')),
     'sipWatchCount': _str(c['watchCount'], bs('sipWatchCount')),
     'sipWithGapOnly': c['withGapOnly'] != false,
-    'sipStopPct': _str(c['stopPct'], setup == 'OI' ? '1' : bs('sipStopPct')),
-    'sipTargetR': _str(c['targetR'], bs('sipTargetR')),
+    'sipStopPct': _str(c['stopPct'], setup == 'OI' ? '1' : (setup == 'OI_LIVE' ? '1.8' : bs('sipStopPct'))),
+    'sipTargetR': _str(c['targetR'], setup == 'OI_LIVE' ? '0' : bs('sipTargetR')),
     'sipBreakevenAtR': _str(c['breakevenAtR'], bs('sipBreakevenAtR')),
     'sipBreakevenLockR': _str(c['breakevenLockR'], bs('sipBreakevenLockR')),
     'sipSkipNearPdlR': _str(c['skipNearPdlR'], bs('sipSkipNearPdlR')),
@@ -378,7 +379,8 @@ StrategyForm strategyToForm({
     'sipMinRvol': _str(c['minRvol'], bs('sipMinRvol')),
     'sipStopAtr': _str(c['stopAtrFraction'], bs('sipStopAtr')),
     'sipMinAvgValueCr': _str(c['minAvgValueCr'], sip && classicSetup ? '25' : bs('sipMinAvgValueCr')),
-    'sipAllowLongs': c['allowLongs'] == true,
+    // OI_LIVE trades long build-ups unless switched off (the engine's default); ORB longs are opt-in.
+    'sipAllowLongs': setup == 'OI_LIVE' ? c['allowLongs'] != false : c['allowLongs'] == true,
     'sipLeverage': _str(c['leverage'], bs('sipLeverage')),
     'sipEntryCutoffTime': _str(c['entryCutoffTime'], bs('sipEntryCutoffTime')),
     'b15EnableDynamicAtr': _bool(c['enableDynamicAtr'], true),
@@ -650,6 +652,16 @@ RiskEstimate estimateRisk(StrategyForm f) {
             targetPerTrade: perTrade > 0 && tr > 0 ? perTrade * tr : null,
             basis:
                 "Shares are sized on yesterday's close so the stop ($stop% from the auction fill) loses at most your max loss, and your free Zerodha funds allow at Zerodha's leverage for the stock (fallback ${lev}x). A jump through the stop can lose a little more. Target ${tr > 0 ? '${_fmt(f['sipTargetR'])}x the stop' : 'off'}; otherwise 15:05. 1 trade a day.",
+          );
+        case 'OI_LIVE':
+          final tr = _n(f['sipTargetR']);
+          final stop = _has(f['sipStopPct']) ? _fmt(f['sipStopPct']) : '1.8';
+          return RiskEstimate(
+            perTrade: orNull(perTrade),
+            perDay: orNull(perTrade),
+            targetPerTrade: perTrade > 0 && tr > 0 ? perTrade * tr : null,
+            basis:
+                "Shares are sized so the stop ($stop% from the entry) loses at most your max loss, and your free Zerodha funds allow at Zerodha's leverage for the stock (fallback ${lev}x). A jump through the stop can lose a little more. Target ${tr > 0 ? '${_fmt(f['sipTargetR'])}x the stop' : 'off'}; otherwise 15:05. 1 trade a day.",
           );
         case 'TREND':
           return RiskEstimate(

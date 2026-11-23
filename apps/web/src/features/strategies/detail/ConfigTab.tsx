@@ -35,7 +35,7 @@ function Rows({ rows }: { rows: Row[] }) {
 
 function sizing(ctx: DetailCtx): string {
   const { cfg, is15Min, isEmaVwap } = ctx;
-  if (ctx.strategy.type === "STOCKS_IN_PLAY") return `Risk based, within the free Zerodha funds at Zerodha's leverage per stock (fallback ${cfg.leverage ?? 4}x), up to ${cfg.setup === "OI" ? 1 : cfg.maxPositions ?? (cfg.setup === "TREND" || cfg.setup === "FADE" ? 1 : 2)} position${Number(cfg.maxPositions ?? 1) > 1 ? "s" : ""}`;
+  if (ctx.strategy.type === "STOCKS_IN_PLAY") return `Risk based, within the free Zerodha funds at Zerodha's leverage per stock (fallback ${cfg.leverage ?? 4}x), up to ${cfg.setup === "OI" || cfg.setup === "OI_LIVE" ? 1 : cfg.maxPositions ?? (cfg.setup === "TREND" || cfg.setup === "FADE" ? 1 : 2)} position${Number(cfg.maxPositions ?? 1) > 1 ? "s" : ""}`;
   if (is15Min || (isEmaVwap && cfg.symbol === "AUTO")) return "Risk-based (5x MIS)";
   if (cfg.symbol === "AUTO") return "Auto (5x MIS)";
   return cfg.qty ? `${cfg.qty} qty` : cfg.lots ? `${cfg.lots} lot(s)` : "Dynamic";
@@ -46,6 +46,7 @@ function stopLoss(ctx: DetailCtx): string {
   if (ctx.strategy.type === "STOCKS_IN_PLAY") {
     if (cfg.setup === "TREND") return "The day low (long) / day high (short) at the signal, at least 0.3% away, on the exchange";
     if (cfg.setup === "OI") return `${cfg.stopPct ?? 1}% above the auction fill, on the exchange from 09:15`;
+    if (cfg.setup === "OI_LIVE") return `${cfg.stopPct ?? 1.8}% beyond the fill, on the exchange`;
     if (cfg.setup === "FADE") return `${cfg.stopPct ?? 1.2}% ${cfg.fadeLongs === true ? "beyond" : "above"} the fill, on the exchange${Number(cfg.breakevenAtR ?? 1) > 0 ? `; moved to ${Number(cfg.breakevenLockR ?? 0.2) > 0 ? `entry +${cfg.breakevenLockR ?? 0.2}x` : "the entry"} at +${cfg.breakevenAtR ?? 1}x the stop` : ""}${cfg.profitLock !== false ? "; locks +0.5x at +1.5x, +1.5x at +2.5x" : ""}`;
     return `${cfg.stopAtrFraction ?? 0.2} x 14-day ATR from the fill, on the exchange`;
   }
@@ -65,6 +66,7 @@ function targetText(ctx: DetailCtx): string {
   const { cfg, is15Min, isEmaVwap } = ctx;
   if (ctx.strategy.type === "STOCKS_IN_PLAY") {
     if (cfg.setup === "TREND") return "None: exits at market on the 5m close where the 15-EMA crosses back over the 40-EMA, else the stop or 15:05";
+    if (cfg.setup === "OI_LIVE" && Number(cfg.targetR ?? 0) > 0) return `${cfg.targetR}x the stop (${(Number(cfg.stopPct ?? 1.8) * Number(cfg.targetR)).toFixed(1)}% from the entry), closed at market`;
     if (cfg.setup === "OI" && Number(cfg.targetR ?? 3) > 0) return `${cfg.targetR ?? 3}x the stop (${(Number(cfg.stopPct ?? 1) * Number(cfg.targetR ?? 3)).toFixed(1)}% below the entry), closed at market`;
     if (cfg.setup === "FADE" && Number(cfg.targetR ?? 3) > 0) return `${cfg.targetR ?? 3}x the stop (${(Number(cfg.stopPct ?? 1.2) * Number(cfg.targetR ?? 3)).toFixed(1)}% ${cfg.fadeLongs === true ? "from" : "below"} the entry), closed at market`;
     return "None: held until the stop or 15:05";
@@ -143,6 +145,15 @@ export function ConfigTab({ ctx }: { ctx: DetailCtx }) {
       { label: "Entry", value: "SELL LIMIT 5% under yesterday's close, sent at 09:00 in the pre-open auction; fills at the 09:15 opening price, no fill (no trade) on a bigger gap down" },
       { label: "Trades a day", value: "1 (the top pick)" },
       { label: "Starts", value: "By itself at 08:50; needs a Kite login before 09:00" },
+    );
+  } else if (strategy.type === "STOCKS_IN_PLAY" && cfg.setup === "OI_LIVE") {
+    entry.push(
+      { label: "Setup", value: "OI build-up (live)" },
+      { label: "Stocks scanned", value: "Every F&O stock on the live OI board (futures OI vs yesterday's NSE file)" },
+      { label: "Signal", value: cfg.allowLongs === false ? "Price >= 1% below yesterday's close with futures OI >= 5% up (short build-up): SHORT" : "Price >= 1% below yesterday's close with futures OI >= 5% up: SHORT; price >= 1% above with OI >= 5% up: BUY" },
+      { label: "Entry", value: "Market order on the first board minute a stock qualifies (biggest OI rise first); stocks at their price band are skipped" },
+      { label: "Entry window", value: "09:21 to 11:00 IST" },
+      { label: "Trades a day", value: "1" },
     );
   } else if (strategy.type === "STOCKS_IN_PLAY" && cfg.setup === "TREND") {
     entry.push(

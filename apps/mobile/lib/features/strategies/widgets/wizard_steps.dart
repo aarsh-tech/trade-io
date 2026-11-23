@@ -231,7 +231,16 @@ class StepInstrument extends StatelessWidget {
         set('sipStopPct', '1');
         set('sipTargetR', '3');
       }
-      if (v == 'FADE' && prev == 'OI') set('sipStopPct', '1.2');
+      if (v == 'OI_LIVE') {
+        set('sipStopPct', '1.8');
+        set('sipTargetR', '0');
+        set('sipAllowLongs', true);
+      }
+      if (v == 'FADE' && (prev == 'OI' || prev == 'OI_LIVE')) {
+        set('sipStopPct', '1.2');
+        set('sipTargetR', '3');
+      }
+      if (v == 'ORB' && prev == 'OI_LIVE') set('sipAllowLongs', false);
     }
 
     return [
@@ -262,6 +271,12 @@ class StepInstrument extends StatelessWidget {
                   'Shorts the stock that fell 3% or more yesterday while its futures open interest rose the most (5–80%), in the 09:00–09:07 pre-open auction, so it fills at the 09:15 opening price. 1% stop, 3x target, else 15:05. 1 trade a day. 2-year backtest: +₹41k at ₹500 risk, both years positive; entered at 09:16 instead it earned only ₹3.5k, so the auction fill is the edge. Runs alongside the In-play Fade as a separate strategy.',
             ),
             (
+              value: 'OI_LIVE',
+              title: 'OI build-up (live)',
+              body:
+                  "Reads the live OI board every minute from 09:21 to 11:00 and takes the first F&O stock whose price is 1% or more against yesterday's close while its futures open interest is 5% or more above yesterday's: short build-up → short, long build-up → buy. 1.8% stop, no target, held to 15:05. 1 trade a day. NOT backtested (Kite keeps no intraday OI history): on 23 Nov 2026 it would have shorted APLAPOLLO at 09:32 (+10.5%). Runs alongside the In-play Fade as a separate strategy.",
+            ),
+            (
               value: 'ORB',
               title: 'Opening-range break',
               body:
@@ -274,6 +289,8 @@ class StepInstrument extends StatelessWidget {
       FormSection(
         title: 'Which stocks it trades',
         description: switch (setup) {
+          'OI_LIVE' =>
+            "No symbol to pick. Every F&O stock on the OI build-up board (cash price vs yesterday's close, total stock-futures OI vs yesterday's from NSE's file). A stock at its price band in the trade's direction is skipped (an order there may not fill), as are NSE surveillance (ASM/GSM) stocks and stocks Zerodha blocks for intraday.",
           'OI' =>
             "No symbol to pick. Before the open the strategy reads NSE's end-of-day F&O and cash-market files for the previous trading day and keeps the stocks that fell 3% or more (less than 25%) while their total stock-futures open interest rose 5% to 80% (fresh shorts), skipping expiry days and stocks that traded under ₹25 Cr. It shorts only the one with the biggest OI rise.",
           'TREND' =>
@@ -295,7 +312,7 @@ class StepInstrument extends StatelessWidget {
               ),
               const SizedBox(height: 12),
             ],
-            if (setup != 'TREND' && setup != 'OI') ...[
+            if (setup != 'TREND' && setup != 'OI' && setup != 'OI_LIVE') ...[
               BoundField(
                 label: 'Opening volume multiple',
                 kind: FieldKind.decimal,
@@ -306,7 +323,18 @@ class StepInstrument extends StatelessWidget {
               ),
               const SizedBox(height: 12),
             ],
-            if (setup == 'OI')
+            if (setup == 'OI_LIVE') ...[
+              const Notice(
+                '1 trade a day: the first stock to qualify. If several qualify in the same minute, the biggest OI rise goes first. Every stock that qualifies is written to the console, traded or not, so the rule can be checked after a few weeks.',
+              ),
+              const SizedBox(height: 12),
+              ToggleCard(
+                title: 'Also buy long build-ups',
+                body: "Price 1% or more above yesterday's close with futures OI 5% or more up. Off = short build-ups only.",
+                value: b(form, 'sipAllowLongs'),
+                onChanged: (v) => set('sipAllowLongs', v),
+              ),
+            ] else if (setup == 'OI')
               const Notice(
                 '1 trade a day: the top pick only, as backtested. A later pick is used only when the top one cannot be sized with your capital or another strategy already holds it.',
               )
@@ -370,6 +398,8 @@ class StepInstrument extends StatelessWidget {
       FormSection(
         title: 'Timing',
         description: switch (setup) {
+          'OI_LIVE' =>
+            'Starts at 09:15 with your other strategies. From 09:21 to 11:00 it reads the OI board once a minute; the market order goes in within seconds of the first stock that qualifies, with the stop on the exchange right after. The position is held until its stop (or target, if set) or the 15:05 square-off. Nothing qualifying by 11:00 = no trade that day.',
           'OI' =>
             "Starts by itself at 08:50 (log in to Kite before 09:00). The SELL LIMIT, 5% under yesterday's close, goes in at 09:00; the exchange's pre-open auction fills it at the 09:15 opening price. If the stock opens more than 5% lower there is no fill and no trade that day. The exchange stop goes in at 09:15, then the position is held until its target, its stop or the 15:05 square-off.",
           'TREND' =>
@@ -920,7 +950,9 @@ class AdvancedRisk extends StatelessWidget {
     final children = switch (type) {
       'BREAKOUT_15MIN' => _breakout(context),
       'STOCKS_IN_PLAY' =>
-        setup == 'FADE' ? _fade(context) : (setup == 'OI' ? _oi() : (setup == 'ORB' ? _orb() : _trend())),
+        setup == 'FADE'
+            ? _fade(context)
+            : (setup == 'OI' ? _oi() : (setup == 'OI_LIVE' ? _oiLive() : (setup == 'ORB' ? _orb() : _trend()))),
       'EMA_VWAP_CROSSOVER' => _stockPicker(context),
       _ => <Widget>[const Text('No advanced options for this type.')],
     };
@@ -1299,6 +1331,34 @@ class AdvancedRisk extends StatelessWidget {
         value: s(form, 'sipTargetR'),
         onChanged: (v) => set('sipTargetR', v),
         hint: '3x was backtested. 0 = no target.',
+      ),
+    ),
+  ];
+
+  List<Widget> _oiLive() => [
+    const Text('How a trade is managed', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+    const Bullets([
+      "Market order within seconds of the OI board minute where the stock qualifies; skipped if the price is back inside 1% of yesterday's close by then.",
+      'The exchange stop goes in right after the fill, the stop distance from it.',
+      'No target by default: held until the stop or the 15:05 square-off.',
+      'Not backtested: Kite keeps no history of intraday OI. Start with a small max loss.',
+    ]),
+    FieldPair(
+      BoundField(
+        label: 'Stop distance',
+        suffix: '%',
+        kind: FieldKind.decimal,
+        value: s(form, 'sipStopPct'),
+        onChanged: (v) => set('sipStopPct', v),
+        hint: '1.8%, the same as the fade.',
+      ),
+      BoundField(
+        label: 'Target',
+        suffix: 'x stop',
+        kind: FieldKind.decimal,
+        value: s(form, 'sipTargetR'),
+        onChanged: (v) => set('sipTargetR', v),
+        hint: '0 = no target.',
       ),
     ),
   ];

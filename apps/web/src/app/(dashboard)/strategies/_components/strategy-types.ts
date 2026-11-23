@@ -197,6 +197,15 @@ export function estimateRisk(form: StrategyFormState): RiskEstimate {
           basis: `Shares are sized on yesterday's close so the stop (${form.sipStopPct || 1}% from the auction fill) loses at most your max loss, and your free Zerodha funds allow at Zerodha's leverage for the stock (fallback ${form.sipLeverage || 4}x). A jump through the stop can lose a little more. Target ${tr > 0 ? `${tr}x the stop` : "off"}; otherwise 15:05. 1 trade a day.`,
         };
       }
+      if (form.sipSetup === "OI_LIVE") {
+        const tr = n(form.sipTargetR);
+        return {
+          perTrade: perTrade || null,
+          perDay: perTrade || null,
+          targetPerTrade: perTrade && tr > 0 ? perTrade * tr : null,
+          basis: `Shares are sized so the stop (${form.sipStopPct || 1.8}% from the entry) loses at most your max loss, and your free Zerodha funds allow at Zerodha's leverage for the stock (fallback ${form.sipLeverage || 4}x). A jump through the stop can lose a little more. Target ${tr > 0 ? `${tr}x the stop` : "off"}; otherwise 15:05. 1 trade a day.`,
+        };
+      }
       if (form.sipSetup === "TREND") {
         return {
           perTrade: perTrade || null,

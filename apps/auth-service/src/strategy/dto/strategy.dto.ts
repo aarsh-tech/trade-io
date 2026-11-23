@@ -131,7 +131,7 @@ export interface EmaVwapCrossoverConfig {
 }
 
 export interface StocksInPlayConfig {
-  setup?: 'ORB' | 'FADE' | 'TREND' | 'OI'; // ORB = break of the first candle (default); FADE = short the overbought rollover of a gap-up stock in play, 09:20-09:45; TREND = first 15/40 EMA crossover of the top-RVOL stock(s), with the gap; OI = short yesterday's top futures-OI short build-up in the 09:00-09:07 pre-open auction (stopPct default 1, targetR 3, 1 trade/day)
+  setup?: 'ORB' | 'FADE' | 'TREND' | 'OI' | 'OI_LIVE'; // ORB = break of the first candle (default); FADE = short the overbought rollover of a gap-up stock in play, 09:20-09:45; TREND = first 15/40 EMA crossover of the top-RVOL stock(s), with the gap; OI = short yesterday's top futures-OI short build-up in the 09:00-09:07 pre-open auction (stopPct default 1, targetR 3, 1 trade/day); OI_LIVE = live OI board 09:21-11:00, first F&O stock with price >= 1% against yesterday and futures OI >= 5% up (short or long build-up), stopPct default 1.8, no target, 1 trade/day
   watchCount?: number;                 // TREND: stocks watched from 09:20, highest first-candle RVOL first (default 1, max 10)
   withGapOnly?: boolean;               // TREND: never short a gap-up stock or buy a gap-down one (default true)
   stopPct?: number;                    // FADE: stop distance as % of the fill (default 1.2)

@@ -12,6 +12,7 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
     const fade = form.sipSetup === "FADE";
     const trend = form.sipSetup === "TREND";
     const oi = form.sipSetup === "OI";
+    const oiLive = form.sipSetup === "OI_LIVE";
     // "0" is a real choice (no target / no breakeven); only a blank field takes the backtested default.
     const orZero = (v: string, d: number) => (v === "" || !(Number(v) >= 0) ? d : Number(v));
     config = {
@@ -19,7 +20,7 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
       exchange: "NSE",
       instrumentType: "STOCK",
       product: "MIS",
-      setup: fade ? "FADE" : trend ? "TREND" : oi ? "OI" : "ORB",
+      setup: fade ? "FADE" : trend ? "TREND" : oi ? "OI" : oiLive ? "OI_LIVE" : "ORB",
       ...(trend && {
         watchCount: Number(form.sipWatchCount || 1),
         withGapOnly: form.sipWithGapOnly !== false,
@@ -41,9 +42,14 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
         stopPct: Number(form.sipStopPct || 1),
         targetR: orZero(form.sipTargetR, 3),
       }),
+      // OI_LIVE: 1 trade a day, both sides unless longs are switched off, % stop, no target by default.
+      ...(oiLive && {
+        stopPct: Number(form.sipStopPct || 1.8),
+        targetR: orZero(form.sipTargetR, 0),
+      }),
       stopLossRs: Number(form.stopLossRs),
-      maxPositions: oi ? 1 : Number(form.maxTradesPerDay || (fade || trend ? 1 : 2)),
-      maxTradesPerDay: oi ? 1 : Number(form.maxTradesPerDay || (fade || trend ? 1 : 2)),
+      maxPositions: oi || oiLive ? 1 : Number(form.maxTradesPerDay || (fade || trend ? 1 : 2)),
+      maxTradesPerDay: oi || oiLive ? 1 : Number(form.maxTradesPerDay || (fade || trend ? 1 : 2)),
       minRvol: Number(form.sipMinRvol || 10),
       stopAtrFraction: Number(form.sipStopAtr || 0.2),
       minAvgValueCr: Number(form.sipMinAvgValueCr || (fade || trend ? 10 : 25)),

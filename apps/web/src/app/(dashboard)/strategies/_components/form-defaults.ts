@@ -157,11 +157,11 @@ export function strategyToForm(strategy: StrategyLike): StrategyFormState {
     // Stocks-in-Play ORB (max positions live in maxPositions; the form edits them as maxTradesPerDay)
     ...(type === "STOCKS_IN_PLAY" && { maxTradesPerDay: str(c.maxPositions, base.maxTradesPerDay) }),
     // A saved Stocks-in-Play strategy without a setup is the original ORB one.
-    sipSetup: c.setup === "FADE" || c.setup === "TREND" || c.setup === "OI" ? c.setup : type === "STOCKS_IN_PLAY" ? "ORB" : base.sipSetup,
+    sipSetup: c.setup === "FADE" || c.setup === "TREND" || c.setup === "OI" || c.setup === "OI_LIVE" ? c.setup : type === "STOCKS_IN_PLAY" ? "ORB" : base.sipSetup,
     sipWatchCount: str(c.watchCount, base.sipWatchCount),
     sipWithGapOnly: c.withGapOnly !== false,
-    sipStopPct: str(c.stopPct, c.setup === "OI" ? "1" : base.sipStopPct),
-    sipTargetR: str(c.targetR, base.sipTargetR),
+    sipStopPct: str(c.stopPct, c.setup === "OI" ? "1" : c.setup === "OI_LIVE" ? "1.8" : base.sipStopPct),
+    sipTargetR: str(c.targetR, c.setup === "OI_LIVE" ? "0" : base.sipTargetR),
     sipBreakevenAtR: str(c.breakevenAtR, base.sipBreakevenAtR),
     sipBreakevenLockR: str(c.breakevenLockR, base.sipBreakevenLockR),
     sipSkipNearPdlR: str(c.skipNearPdlR, base.sipSkipNearPdlR),
@@ -172,8 +172,9 @@ export function strategyToForm(strategy: StrategyLike): StrategyFormState {
     sipRunShort: c.runShort === true,
     sipMinRvol: str(c.minRvol, base.sipMinRvol),
     sipStopAtr: str(c.stopAtrFraction, base.sipStopAtr),
-    sipMinAvgValueCr: str(c.minAvgValueCr, type === "STOCKS_IN_PLAY" && c.setup !== "FADE" && c.setup !== "TREND" && c.setup !== "OI" ? "25" : base.sipMinAvgValueCr),
-    sipAllowLongs: c.allowLongs === true,
+    sipMinAvgValueCr: str(c.minAvgValueCr, type === "STOCKS_IN_PLAY" && c.setup !== "FADE" && c.setup !== "TREND" && c.setup !== "OI" && c.setup !== "OI_LIVE" ? "25" : base.sipMinAvgValueCr),
+    // OI_LIVE trades long build-ups unless switched off (the engine's default); ORB longs are opt-in.
+    sipAllowLongs: c.setup === "OI_LIVE" ? c.allowLongs !== false : c.allowLongs === true,
     sipLeverage: str(c.leverage, base.sipLeverage),
     sipEntryCutoffTime: str(c.entryCutoffTime, base.sipEntryCutoffTime),
 

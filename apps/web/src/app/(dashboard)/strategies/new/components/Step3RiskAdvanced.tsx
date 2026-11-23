@@ -608,6 +608,40 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
         </div>
       )}
 
+      {form.type === "STOCKS_IN_PLAY" && form.sipSetup === "OI_LIVE" && (
+        <div className="space-y-4">
+          <div className="rounded-lg border border-border bg-muted/40 p-4 space-y-1.5">
+            <p className="text-xs font-semibold text-foreground">How a trade is managed</p>
+            <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+              <li>Market order within seconds of the OI board minute where the stock qualifies; skipped if the price is back inside 1% of yesterday&apos;s close by then.</li>
+              <li>Shares are sized so the stop loses at most your max loss, within your free Zerodha funds; the stop-loss order goes on the exchange right after the fill.</li>
+              <li>No target by default: held until the stop or the 15:05 square-off.</li>
+              <li>Not backtested: Kite keeps no history of intraday OI. On 23 Nov 2026 (one day) it would have shorted APLAPOLLO at 09:32 and made +10.5% by 15:05. Start with a small max loss.</li>
+            </ul>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <NumberField
+              label="Stop distance"
+              suffix="% of entry"
+              decimal
+              min={0.3}
+              value={form.sipStopPct}
+              onChange={(v) => set("sipStopPct", v)}
+              hint="1.8%, the same as the fade."
+            />
+            <NumberField
+              label="Target"
+              suffix="x stop"
+              decimal
+              min={0}
+              value={form.sipTargetR}
+              onChange={(v) => set("sipTargetR", v)}
+              hint="0 = no target (held to the stop or 15:05)."
+            />
+          </div>
+        </div>
+      )}
+
       {form.type === "STOCKS_IN_PLAY" && form.sipSetup === "ORB" && (
         <div className="space-y-4">
           <div className="rounded-lg border border-border bg-muted/40 p-4 space-y-1.5">
