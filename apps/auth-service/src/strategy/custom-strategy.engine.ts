@@ -9,9 +9,10 @@ import { BrokerClientFactory } from '../brokers/broker-client.factory';
 import { IBrokerClient } from '../brokers/interfaces/broker-client.interface';
 import { isTradingDay } from '../market/market-calendar';
 import {
-  CustomBar,
   CustomConfig,
-  evaluateCustomRules,
+  completedCustomBars,
+  evaluateCustomEntries,
+  evaluateRuleGroup,
   istDay,
   istMinute,
   validateCustomConfig,
@@ -19,6 +20,7 @@ import {
 import { legCharges, orderBrokerage, segmentOf } from '../orders/charges';
 
 interface Position {
+  enteredAt?: number;
   symbol: string;
   qty: number;
   entry: number;
@@ -76,7 +78,7 @@ export class CustomStrategyEngine implements OnModuleDestroy {
     return r
       ? {
           paperOnly: true,
-          configVersion: 1,
+          configVersion: r.config.version,
           position: r.position,
           tradesToday: r.trades,
           dailyRealizedPnlRs: r.pnl,
@@ -103,7 +105,7 @@ export class CustomStrategyEngine implements OnModuleDestroy {
       });
       if (!s || s.type !== 'CUSTOM' || !s.isPaperTrade)
         throw new BadRequestException(
-          'Custom strategies V1 support paper mode only',
+          'Custom strategies support paper mode only',
         );
       const config = JSON.parse(s.config) as CustomConfig;
       const errors = validateCustomConfig(config);
@@ -182,6 +184,7 @@ export class CustomStrategyEngine implements OnModuleDestroy {
             /* Old paper records use the validated config. */
           }
           run.position = {
+            enteredAt: o.createdAt.getTime(),
             symbol: o.symbol,
             qty: o.filledQty,
             entry: price,
@@ -200,7 +203,7 @@ export class CustomStrategyEngine implements OnModuleDestroy {
       }
       await this.log(
         run,
-        'Custom V1 paper simulation started. Completed candles only; fills use fresh quotes. No historical catch-up or live orders.',
+        `Custom V${config.version} paper simulation started. Completed candles only; fills use fresh quotes. No historical catch-up or live orders.`,
       );
       await this.prisma.strategy.update({
         where: { id },
@@ -209,7 +212,11 @@ export class CustomStrategyEngine implements OnModuleDestroy {
       this.runs.set(id, run);
       run.timer = setInterval(() => this.schedule(run), 15000);
       this.schedule(run);
-      return { executionId: execution.id, paperOnly: true, version: 1 };
+      return {
+        executionId: execution.id,
+        paperOnly: true,
+        version: config.version,
+      };
     } finally {
       this.starting.delete(id);
     }
@@ -293,7 +300,11 @@ export class CustomStrategyEngine implements OnModuleDestroy {
         filledQty: p.qty,
         price,
         avgPrice: price,
-        tag: JSON.stringify({ version: 1, stop: p.stop, target: p.target }),
+        tag: JSON.stringify({
+          version: r.config.version,
+          stop: p.stop,
+          target: p.target,
+        }),
         brokerOrderId: entry ? p.orderId : p.orderId.replace(/_E$/, '_X'),
         status: 'COMPLETE',
         isPaperTrade: true,
@@ -306,6 +317,11 @@ export class CustomStrategyEngine implements OnModuleDestroy {
     await this.record(r, p, price, false);
     r.pnl += this.profit(p, price);
     r.position = null;
+    const duration = r.config.timeframe * 60000;
+    r.checked.set(
+      p.symbol,
+      Math.floor(Date.now() / duration) * duration - duration,
+    );
     await this.log(
       r,
       `Paper exit ${p.symbol} ${p.qty} @ ${price}: ${reason}. Estimated net day P&L ${r.pnl.toFixed(2)}`,
@@ -338,8 +354,40 @@ export class CustomStrategyEngine implements OnModuleDestroy {
         this.profit(p, price) + r.pnl <= -cap ||
         sign * (price - p.stop) <= 0 ||
         sign * (price - p.target) >= 0
-      )
+      ) {
         await this.close(r, price, 'stop / target / session or risk limit');
+        return;
+      }
+      const exit = p.side === 'LONG' ? r.config.longExit : r.config.shortExit;
+      const key = `EXIT:${p.symbol}`;
+      const duration = r.config.timeframe * 60000;
+      if (
+        r.config.version === 2 &&
+        exit &&
+        r.checked.get(key) !== Math.floor(now / duration) * duration - duration
+      ) {
+        const bars = await this.completedBars(r, p.symbol, now);
+        const last = bars[bars.length - 1];
+        if (
+          last &&
+          istDay(last.at) === day &&
+          now - last.at - duration <= 120000 &&
+          last.at + duration > (p.enteredAt ?? r.startedAt)
+        ) {
+          r.checked.set(key, last.at);
+          const result = evaluateRuleGroup(bars, exit);
+          r.evaluations[key] = {
+            candle: new Date(last.at).toISOString(),
+            ...result,
+          };
+          if (result.matched)
+            await this.close(
+              r,
+              await this.quote(r, p.symbol),
+              'indicator exit conditions matched',
+            );
+        }
+      }
       return;
     }
     if (
@@ -367,17 +415,7 @@ export class CustomStrategyEngine implements OnModuleDestroy {
         new Date(now - 14 * 86400000),
         new Date(now),
       );
-      const bars: CustomBar[] = raw
-        .map((b) => ({
-          at: new Date(b.date).getTime(),
-          open: Number(b.open),
-          high: Number(b.high),
-          low: Number(b.low),
-          close: Number(b.close),
-          volume: Number(b.volume),
-        }))
-        .filter((b) => b.at + duration <= now)
-        .sort((a, b) => a.at - b.at);
+      const bars = completedCustomBars(raw, r.config.timeframe, now);
       const last = bars[bars.length - 1];
       if (
         !last ||
@@ -396,7 +434,7 @@ export class CustomStrategyEngine implements OnModuleDestroy {
       )
         continue;
       r.checked.set(symbol, last.at);
-      const evaluation = evaluateCustomRules(bars, r.config);
+      const evaluation = evaluateCustomEntries(bars, r.config);
       r.evaluations[symbol] = {
         candle: new Date(last.at).toISOString(),
         ...evaluation,
@@ -405,6 +443,11 @@ export class CustomStrategyEngine implements OnModuleDestroy {
         r,
         `${symbol}: ${evaluation.conditions.map((c, i) => `rule ${i + 1} ${!c.ready ? 'warming up' : c.passed ? 'passed' : 'failed'}`).join(', ')}`,
       );
+      if (evaluation.conflict)
+        await this.log(
+          r,
+          `${symbol}: both long and short entry groups matched; conflicting signal skipped`,
+        );
       if (!evaluation.matched) continue;
       const price = await this.quote(r, symbol),
         distance = (price * r.config.stopPct) / 100;
@@ -434,12 +477,14 @@ export class CustomStrategyEngine implements OnModuleDestroy {
         istMinute(Date.now()) >= r.config.endTime
       )
         return;
-      const sign = r.config.side === 'LONG' ? 1 : -1;
+      const side = evaluation.side!;
+      const sign = side === 'LONG' ? 1 : -1;
       const p: Position = {
+        enteredAt: Date.now(),
         symbol,
         qty: sized,
         entry: price,
-        side: r.config.side,
+        side,
         orderId: `PAPER_CUSTOM_${randomUUID()}_E`,
         executionId: r.executionId,
         stop: price - sign * distance,
@@ -454,6 +499,16 @@ export class CustomStrategyEngine implements OnModuleDestroy {
       );
       break;
     }
+  }
+  private async completedBars(r: Run, symbol: string, now: number) {
+    const raw = await r.client.getHistoricalData(
+      symbol,
+      'NSE',
+      r.config.timeframe === 5 ? '5minute' : '15minute',
+      new Date(now - 14 * 86400000),
+      new Date(now),
+    );
+    return completedCustomBars(raw, r.config.timeframe, now);
   }
   async stop(id: string) {
     const r = this.runs.get(id);

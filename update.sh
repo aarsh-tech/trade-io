@@ -63,6 +63,7 @@ echo -e "\n${CYAN}[6/6] Running 12-point automated safety & logic verification s
 node --test apps/auth-service/test/ledger.test.cjs
 node --test apps/auth-service/test/alert.test.cjs
 node --test apps/auth-service/test/custom-strategy.test.cjs
+node --test apps/auth-service/test/custom-strategy-v2.test.cjs
 node apps/auth-service/scripts/verify-all-fixes.js
 
 echo -e "\n${GREEN}${BOLD}🎉 ALL PRE-FLIGHT TESTS PASSED! Safely restarting PM2...${NC}"

@@ -120,7 +120,7 @@ export class StrategyService {
   }
 
   async create(userId: string, dto: CreateStrategyDto) {
-    if (dto.type === 'CUSTOM' && dto.isPaperTrade === false) throw new ForbiddenException('Custom V1 is paper-only');
+    if (dto.type === 'CUSTOM' && dto.isPaperTrade === false) throw new ForbiddenException('Custom strategies are paper-only');
     assertValidStrategyConfig(dto.type, dto.config);
     let validBrokerAccountId: string | null = null;
     if (dto.brokerAccountId) {
@@ -150,7 +150,7 @@ export class StrategyService {
     if (existing.type === 'CUSTOM' || dto.type === 'CUSTOM') {
       if (existing.isActive) throw new ForbiddenException('Stop the custom strategy before editing');
       await this.assertNoCustomExposure(id);
-      if (dto.isPaperTrade === false || dto.type && dto.type !== existing.type) throw new ForbiddenException('Custom V1 is paper-only; strategy type cannot be changed');
+      if (dto.isPaperTrade === false || dto.type && dto.type !== existing.type) throw new ForbiddenException('Custom strategies are paper-only; strategy type cannot be changed');
       assertValidStrategyConfig('CUSTOM', dto.config ?? existing.config);
     }
     if (dto.config) assertValidStrategyConfig(dto.type ?? existing.type, dto.config);

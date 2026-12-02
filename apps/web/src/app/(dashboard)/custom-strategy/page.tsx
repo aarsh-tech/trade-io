@@ -208,6 +208,7 @@ function Builder() {
         setBrokers(b.data.data ?? []);
         if (s) {
           const strategy = s.data.data;
+          if (strategy.type === "CUSTOM" && strategy.config?.version === 2) { router.replace(`/custom-strategy/advanced?edit=${editId}`); return; }
           if (strategy.type !== "CUSTOM" || strategy.config?.version !== 1)
             throw new Error("This is not a V1 custom strategy.");
           setConfig(strategy.config);
@@ -227,7 +228,7 @@ function Builder() {
     return () => {
       active = false;
     };
-  }, [editId, revision]);
+  }, [editId, revision, router]);
   const update = <K extends keyof Config>(key: K, value: Config[K]) =>
     setConfig((c) => ({ ...c, [key]: value }));
   const updateRule = (index: number, rule: Rule) =>
@@ -296,6 +297,10 @@ function Builder() {
         <ArrowLeft className="h-4 w-4" />
         Strategies
       </Link>
+      <Card className="flex flex-wrap items-center justify-between gap-4 border-primary/20 bg-brand-subtle/30 p-5">
+        <div><h2 className="text-base font-semibold">Need nested conditions or separate long/short rules?</h2><p className="mt-1 text-sm text-muted-foreground">V2 adds nested groups, indicator exits and a read-only candle preview.</p></div>
+        <Button asChild variant="outline"><Link href={editId ? `/custom-strategy/advanced?edit=${editId}` : "/custom-strategy/advanced"}>Open advanced builder</Link></Button>
+      </Card>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">

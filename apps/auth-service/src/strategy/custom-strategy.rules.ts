@@ -22,13 +22,21 @@ export interface Condition {
   operator: 'GT' | 'LT' | 'GTE' | 'LTE' | 'CROSS_ABOVE' | 'CROSS_BELOW';
   right: Operand;
 }
+export interface RuleGroup {
+  match: 'ALL' | 'ANY';
+  rules: (Condition | RuleGroup)[];
+}
 export interface CustomConfig {
-  version: 1;
+  version: 1 | 2;
   symbols: string[];
   timeframe: 5 | 15;
-  side: 'LONG' | 'SHORT';
+  side: 'LONG' | 'SHORT' | 'BOTH';
   match: 'ALL' | 'ANY';
   conditions: Condition[];
+  longEntry?: RuleGroup;
+  shortEntry?: RuleGroup;
+  longExit?: RuleGroup;
+  shortExit?: RuleGroup;
   startTime: string;
   endTime: string;
   squareOffTime: string;
@@ -51,6 +59,39 @@ export const istDay = (at: number) =>
   new Date(at + 19800000).toISOString().slice(0, 10);
 export const istMinute = (at: number) =>
   new Date(at + 19800000).toISOString().slice(11, 16);
+export function completedCustomBars(
+  raw: any[],
+  timeframe: number,
+  now: number,
+): CustomBar[] {
+  const bars: CustomBar[] = raw.map((b) => ({
+    at: new Date(b.date).getTime(),
+    open: Number(b.open),
+    high: Number(b.high),
+    low: Number(b.low),
+    close: Number(b.close),
+    volume: Number(b.volume),
+  }));
+  if (
+    bars.some(
+      (b) =>
+        ![b.at, b.open, b.high, b.low, b.close, b.volume].every(
+          Number.isFinite,
+        ) ||
+        Math.min(b.open, b.high, b.low, b.close) <= 0 ||
+        b.high < Math.max(b.open, b.close, b.low) ||
+        b.low > Math.min(b.open, b.close, b.high) ||
+        b.volume < 0,
+    )
+  )
+    throw new Error('Invalid broker candle data');
+  const completed = bars
+    .filter((b) => b.at + timeframe * 60000 <= now)
+    .sort((a, b) => a.at - b.at);
+  if (new Set(completed.map((b) => b.at)).size !== completed.length)
+    throw new Error('Duplicate broker candles');
+  return completed;
+}
 const fields = [
   'OPEN',
   'HIGH',
@@ -65,6 +106,7 @@ const fields = [
   'NUMBER',
 ];
 export function validateCustomConfig(c: any): string[] {
+  if (c?.version === 2) return validateAdvancedConfig(c);
   const errors: string[] = [];
   if (!c || c.version !== 1) return ['Custom strategy version must be 1'];
   if (
@@ -157,6 +199,150 @@ export function validateCustomConfig(c: any): string[] {
   )
     errors.push('Use 09:15 ≤ start < entry cutoff < square-off ≤ 15:05 IST');
   return errors;
+}
+
+/** Bounded trees keep validation and evaluation predictable for every client. */
+export function validateAdvancedConfig(c: any): string[] {
+  const errors: string[] = [];
+  let count = 0;
+  const walk = (node: any, depth: number) => {
+    if (++count > 50 || depth > 3) {
+      errors.push('Rule trees allow at most 50 nodes and 3 group levels');
+      return;
+    }
+    if (!node || typeof node !== 'object' || Array.isArray(node)) {
+      errors.push('Invalid rule node');
+      return;
+    }
+    if ('rules' in node) {
+      if (
+        !['ALL', 'ANY'].includes(node.match) ||
+        !Array.isArray(node.rules) ||
+        node.rules.length < 1 ||
+        node.rules.length > 10
+      ) {
+        errors.push('Each group needs ALL/ANY and 1–10 rules');
+        return;
+      }
+      for (const child of node.rules)
+        walk(
+          child,
+          depth +
+            (child && typeof child === 'object' && 'rules' in child ? 1 : 0),
+        );
+    } else {
+      errors.push(
+        ...validateCustomConfig({
+          ...c,
+          version: 1,
+          side: 'SHORT',
+          match: 'ALL',
+          conditions: [node],
+        }),
+      );
+    }
+  };
+  // Validate common instrument/session/risk settings even when all trees are invalid.
+  errors.push(
+    ...validateCustomConfig({
+      ...c,
+      version: 1,
+      side: 'SHORT',
+      match: 'ALL',
+      conditions: [
+        {
+          left: { indicator: 'CLOSE' },
+          operator: 'GT',
+          right: { indicator: 'NUMBER', value: 0 },
+        },
+      ],
+    }),
+  );
+  if (!['LONG', 'SHORT', 'BOTH'].includes(c.side))
+    errors.push('Direction must be LONG, SHORT or BOTH');
+  for (const [key, required] of [
+    ['longEntry', c.side !== 'SHORT'],
+    ['shortEntry', c.side !== 'LONG'],
+    ['longExit', false],
+    ['shortExit', false],
+  ] as const) {
+    const tree = c[key];
+    if (!tree) {
+      if (required) errors.push(`${key} is required`);
+      continue;
+    }
+    if (!Array.isArray(tree.rules)) {
+      errors.push(`${key} must be a condition group`);
+      continue;
+    }
+    walk(tree, 1);
+  }
+  return [...new Set(errors)];
+}
+
+export function evaluateRuleGroup(bars: CustomBar[], group: RuleGroup) {
+  const conditions: ReturnType<typeof evaluateCustomRules>['conditions'] = [];
+  const walk = (
+    node: Condition | RuleGroup,
+  ): { matched: boolean; ready: boolean } => {
+    if ('rules' in node) {
+      const children = node.rules.map(walk);
+      const ready = children.length > 0 && children.every((c) => c.ready);
+      return {
+        ready,
+        matched:
+          ready &&
+          (node.match === 'ALL'
+            ? children.every((c) => c.matched)
+            : children.some((c) => c.matched)),
+      };
+    }
+    const result = evaluateCustomRules(bars, {
+      match: 'ALL',
+      conditions: [node],
+    } as CustomConfig);
+    conditions.push(...result.conditions);
+    return {
+      matched: result.matched,
+      ready: result.conditions.every((c) => c.ready),
+    };
+  };
+  const result = walk(group);
+  return { ...result, conditions };
+}
+
+export function evaluateCustomEntries(bars: CustomBar[], config: CustomConfig) {
+  if (config.version === 1) {
+    const result = evaluateCustomRules(bars, config);
+    return {
+      ...result,
+      side: result.matched ? (config.side as 'LONG' | 'SHORT') : null,
+      conflict: false,
+    };
+  }
+  const long =
+    config.side !== 'SHORT' && config.longEntry
+      ? evaluateRuleGroup(bars, config.longEntry)
+      : null;
+  const short =
+    config.side !== 'LONG' && config.shortEntry
+      ? evaluateRuleGroup(bars, config.shortEntry)
+      : null;
+  const conflict = !!(long?.matched && short?.matched);
+  return {
+    matched: !conflict && !!(long?.matched || short?.matched),
+    side: conflict
+      ? null
+      : long?.matched
+        ? ('LONG' as const)
+        : short?.matched
+          ? ('SHORT' as const)
+          : null,
+    conflict,
+    long,
+    short,
+    conditions: [...(long?.conditions ?? []), ...(short?.conditions ?? [])],
+  };
 }
 
 export function operandValue(

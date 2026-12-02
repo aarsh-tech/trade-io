@@ -1,10 +1,11 @@
-# Custom Strategy V1
+# Custom Strategies V1 and V2
 
 Web builder: `/custom-strategy`; edit with `?edit=<strategy-id>`.
+Advanced builder: `/custom-strategy/advanced`, also with `?edit=<strategy-id>`.
 Strategy type: existing `CUSTOM` enum. No database migration is needed.
 
 `custom-strategy.rules.ts` defines and validates the version-1 JSON configuration
-and evaluates indicator conditions. `custom-strategy.engine.ts` runs paper
+and evaluates indicator conditions. Both saved versions are supported. `custom-strategy.engine.ts` runs paper
 simulations through the existing strategy start/stop/status APIs, scheduler and
 kill-switch engine routing. It never submits a broker order. A connected broker
 is required for NSE equity instruments, candles and timestamped quotes.
@@ -33,12 +34,33 @@ is required for NSE equity instruments, candles and timestamped quotes.
 - Stop before editing. Editing/deleting with unresolved paper exposure is refused.
 - No live execution, options, nested groups, universe scanner or backtest in V1.
 
+## Advanced V2
+
+- `version: 2` adds `longEntry`, `shortEntry`, `longExit`, `shortExit` groups.
+  A group is `{ match: 'ALL' | 'ANY', rules: (Condition | Group)[] }`.
+- `side` can be `LONG`, `SHORT`, or `BOTH`. Enabled directions require their
+  entry group. Both matching at once is a conflict: do not pick an arbitrary side.
+- Trees permit three group levels, ten children per group, and fifty total nodes
+  across all entry/exit trees. Empty/malformed trees and invalid indicators fail
+  server validation. Missing operand history blocks even an ANY group.
+- Optional indicator exits only evaluate candles completed after the actual
+  paper entry. Stops, targets, session and risk exits take priority. After an exit,
+  another completed candle is required before entering that symbol again.
+- `POST /strategies/custom/preview` accepts serialized `config`, `brokerAccountId`
+  and a configured `symbol`. It checks broker ownership, reads candles only, and
+  returns current conditions plus matches in the last fifty completed candles.
+  It does not simulate trade eligibility, risk, fills or P&L and is not a backtest.
+- V1 upgrades are explicit saves from the advanced editor. Opening a V1 draft
+  preserves its original entry group and never edits a running strategy.
+- Live trading, multi-timeframe rules, options and universe scanning remain excluded.
+
 ## Checks
 
 From the repository root:
 
     pnpm --filter @algo-trade/auth-service build
     node --test apps/auth-service/test/custom-strategy.test.cjs
+    node --test apps/auth-service/test/custom-strategy-v2.test.cjs
     pnpm --filter web build
 
 The deployment script also runs the custom-strategy regressions before restarting
