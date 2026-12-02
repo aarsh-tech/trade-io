@@ -205,7 +205,7 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    // ── End-of-day summary to Telegram (15:35, once a day; late after a restart, but not after 22:00) ──
+    // ── Optional webhook summary (15:35, once a day; late after a restart, but not after 22:00) ──
     if (hhmm >= DAILY_SUMMARY_HHMM && hhmm < 22 * 60) {
       const dayStr = getIstDateStr(now);
       if (this.summarySentDay !== dayStr) {
@@ -220,7 +220,7 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
     const dir = path.join(process.cwd(), 'logs', 'daily-summary');
     const marker = path.join(dir, `${day}.sent`);
     if (fs.existsSync(marker)) return;
-    if (!process.env.TELEGRAM_BOT_TOKEN && !process.env.ALERT_WEBHOOK_URL) return; // nowhere to send it
+    if (!process.env.ALERT_WEBHOOK_URL) return; // nowhere to send it
     const runs = await this.prisma.strategyExecution.findMany({
       where: { startedAt: { gte: istDayStart() } },
       select: { strategy: { select: { id: true, name: true, isPaperTrade: true } } },

@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { sendAlert } from '../src/common/utils/alert';
 
-/** Telegram delivery: one retry on a timeout or a server error, none on a bad request. Nothing leaves the machine. */
+/** Webhook delivery: one retry on a timeout or a server error, none on a bad request. Nothing leaves the machine. */
 describe('sendAlert', () => {
   const realFetch = global.fetch;
   const env = { ...process.env };
@@ -9,9 +9,7 @@ describe('sendAlert', () => {
 
   beforeAll(() => Logger.overrideLogger(false));
   beforeEach(() => {
-    process.env.TELEGRAM_BOT_TOKEN = 'test-token';
-    process.env.TELEGRAM_CHAT_ID = '1';
-    delete process.env.ALERT_WEBHOOK_URL;
+    process.env.ALERT_WEBHOOK_URL = 'https://alerts.example.test/notify';
     fetchMock = jest.fn();
     global.fetch = fetchMock as any;
   });
@@ -20,11 +18,11 @@ describe('sendAlert', () => {
     process.env = env;
   });
 
-  it('sends once when Telegram answers', async () => {
+  it('sends once when the webhook answers', async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 200 });
     await sendAlert('hello');
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ chat_id: '1', text: 'hello' });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ text: 'hello' });
   });
 
   it('retries once after a timeout', async () => {

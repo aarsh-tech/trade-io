@@ -965,7 +965,7 @@ describe('alerts', () => {
     expect(alerted(/Prices for ABC are back/)).toBe(true);
   });
 
-  it('sends nothing to Telegram for a paper strategy', () => {
+  it('sends no external notification for a paper strategy', () => {
     const w = makeWorld();
     const s = makeState(w, { isPaperTrade: true });
     for (let i = 0; i < 8; i++) w.engine.tickFailed(s, new Error('x'));

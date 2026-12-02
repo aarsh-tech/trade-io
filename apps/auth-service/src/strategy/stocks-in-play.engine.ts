@@ -3794,7 +3794,7 @@ export class StocksInPlayEngine {
     this.logger.log(`[${state.executionId}] ${msg}`);
   }
 
-  /** Logs a problem that needs the user, and (live) sends it to the configured alert channels (Telegram). */
+  /** Logs a problem that needs the user, and (live) sends it to the optional webhook. */
   private alert(state: EngineState, msg: string) {
     this.log(state, msg);
     if (!state.isPaperTrade) void sendAlert(`Stocks-in-Play: ${msg}`);

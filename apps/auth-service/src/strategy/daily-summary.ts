@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 /**
- * End-of-day summary sent to the alert channels (Telegram) after the close: every trade with its result, how fast the
+ * End-of-day summary sent to the optional webhook after the close: every trade with its result, how fast the
  * entry went out, what the fill cost, and the 09:20 quote-vs-candle check. Built from the day's signal log
  * (logs/strategy-signals/YYYY-MM-DD.jsonl), so it needs no broker call. Gross P&L, before charges.
  */

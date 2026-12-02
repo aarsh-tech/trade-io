@@ -21,7 +21,7 @@ import { TokenException, toKiteError } from '../brokers/kite-errors';
  *
  * Needs a connected Zerodha account (quotes + daily history). One alert per stock, type and level a day.
  * Delivery: log, GET /market/move-alerts, and one message per scan to the configured alert channels
- * (webhook / Telegram, common/utils/alert.ts).
+ * (optional webhook, common/utils/alert.ts).
  */
 
 export type MoveAlertType = 'OPEN_DRIVE' | 'BREAKDOWN' | 'BREAKOUT';
