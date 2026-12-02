@@ -126,7 +126,7 @@ export function StatusBar({ onReconnect }: { onReconnect: () => void }) {
     <div
       role="status"
       aria-label="Market and account status"
-      className="flex items-center gap-x-5 h-8 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-3 sm:px-5 bg-surface border-b border-border text-[11px] sm:text-xs text-muted-foreground shrink-0">
+      className="flex items-center gap-x-6 h-9 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-3 sm:px-5 bg-surface border-b border-line-subtle text-[11px] sm:text-xs text-muted-foreground shrink-0">
       <span
         className="flex items-center gap-1.5 whitespace-nowrap"
         title="Live price feed">

@@ -23,7 +23,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden relative">
           <TopBar />
           <OfflineBanner />
-          <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none overflow-y-auto overflow-x-hidden px-3 py-3 sm:px-4 sm:py-4 lg:px-5 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] md:pb-6">
+          <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6 sm:py-6 lg:px-8 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] md:pb-6">
             <div className="mx-auto w-full max-w-[1600px]">{children}</div>
           </main>
           <MobileBottomNav />

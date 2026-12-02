@@ -32,7 +32,7 @@ export function TopBar() {
 
   return (
     <>
-      <header className="h-[52px] md:h-12 bg-popover border-b border-border flex items-center justify-between gap-2 px-3 sm:px-5 sticky top-0 z-30 shrink-0">
+      <header className="h-16 bg-popover border-b border-line-subtle flex items-center justify-between gap-2 px-3 sm:px-5 sticky top-0 z-30 shrink-0">
         {/* Left: brand on mobile, page title on desktop */}
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <Link href="/dashboard" className="flex items-center gap-2 md:hidden min-w-0" aria-label="Tradeio home">
@@ -44,7 +44,7 @@ export function TopBar() {
             </span>
           </Link>
           {title && (
-            <span className="hidden md:block text-[15px] font-semibold text-foreground truncate">{title}</span>
+            <span className="hidden md:block text-base font-semibold text-foreground truncate">{title}</span>
           )}
 
           {isKillActive ? (
@@ -61,7 +61,7 @@ export function TopBar() {
             <Link
               href="/strategies"
               title="Risk management system is active"
-              className="hidden lg:flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-border text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted whitespace-nowrap shrink-0 transition-colors"
+              className="hidden lg:flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted whitespace-nowrap shrink-0 transition-colors"
             >
               <ShieldCheck className="h-3.5 w-3.5 text-profit shrink-0" aria-hidden />
               RMS active

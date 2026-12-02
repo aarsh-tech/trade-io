@@ -9,7 +9,7 @@ const Card = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "bg-card text-card-foreground rounded-lg p-4 border border-border transition-colors",
+      "bg-card text-card-foreground rounded-xl p-4 border border-border shadow-sm transition-colors",
       glow === "blue" && "border-primary/30",
       glow === "green" && "border-profit/30",
       glow === "red" && "border-loss/30",

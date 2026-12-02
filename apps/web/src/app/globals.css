@@ -100,7 +100,7 @@
     --accent-foreground: 216.1 85.4% 40.4%;
     --destructive: 352.2 64% 46.9%;
     --destructive-foreground: 0 0% 100%;
-    --border: 213.3 20.9% 83.1%;
+    --border: 214 24% 88%;
     --input: 213.1 12.3% 53.9%;
     --ring: 216.1 85.4% 40.4%;
     --radius: 0.5rem;
@@ -256,8 +256,8 @@
     color: hsl(var(--foreground));
     font-family: var(--font-sans);
     font-feature-settings: "tnum" 1, "rlig" 1, "calt" 1;
-    font-size: 13px;
-    line-height: 20px;
+    font-size: 14px;
+    line-height: 22px;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }

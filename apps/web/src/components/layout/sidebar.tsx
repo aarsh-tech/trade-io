@@ -13,14 +13,14 @@ import { openRiskDisclosure } from "@/components/shared/risk-disclosure-modal";
 import { ADMIN_NAV, NAV_GROUPS, isActivePath, type NavItem } from "@/components/layout/nav-config";
 
 function NavLink({ item, active, collapsed }: { item: NavItem; active: boolean; collapsed: boolean }) {
-  const { href, label, icon: Icon, live } = item;
+  const { href, label, icon: Icon } = item;
   return (
     <Link
       href={href}
       aria-current={active ? "page" : undefined}
       title={collapsed ? label : undefined}
       className={cn(
-        "group relative flex items-center gap-3 rounded-md px-2.5 h-9 text-[13px] font-medium transition-colors",
+        "group relative flex items-center gap-3 rounded-md px-3 h-10 text-sm font-medium transition-colors",
         active
           ? "bg-accent text-accent-foreground"
           : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -30,12 +30,7 @@ function NavLink({ item, active, collapsed }: { item: NavItem; active: boolean; 
       {active && <span className="absolute -left-3 top-1.5 bottom-1.5 w-[3px] rounded-r bg-primary" aria-hidden />}
       <Icon className="h-4 w-4 shrink-0" strokeWidth={active ? 2.25 : 1.9} aria-hidden />
       {!collapsed && <span className="truncate">{label}</span>}
-      {!collapsed && live && (
-        <span className="ml-auto flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-profit">
-          <span className="h-1.5 w-1.5 rounded-full bg-profit" aria-hidden />
-          Live
-        </span>
-      )}
+
     </Link>
   );
 }
@@ -61,12 +56,12 @@ export function Sidebar() {
       <aside
         aria-label="Main navigation"
         className={cn(
-          "hidden md:flex flex-col h-screen bg-popover border-r border-border transition-[width] duration-200 ease-out relative shrink-0",
-          sidebarCollapsed ? "w-[60px]" : "w-[220px]"
+          "hidden md:flex flex-col h-screen bg-popover border-r border-line-subtle transition-[width] duration-200 ease-out relative shrink-0",
+          sidebarCollapsed ? "w-[60px]" : "w-[232px]"
         )}
       >
         {/* Brand */}
-        <div className={cn("flex items-center h-12 border-b border-border shrink-0", sidebarCollapsed ? "justify-center" : "px-4")}>
+        <div className={cn("flex items-center h-16 border-b border-line-subtle shrink-0", sidebarCollapsed ? "justify-center" : "px-4")}>
           <Link href="/dashboard" className="flex items-center gap-2.5 min-w-0" aria-label="Tradeio home">
             <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary shrink-0">
               <Zap className="h-4 w-4 text-primary-foreground" strokeWidth={2.5} aria-hidden />
@@ -82,7 +77,7 @@ export function Sidebar() {
         {/* Navigation */}
         <nav className={cn("flex-1 overflow-y-auto py-3", sidebarCollapsed ? "px-2" : "px-3")}>
           {NAV_GROUPS.map((group, gi) => (
-            <div key={group.title} className={cn(gi > 0 && "mt-4")}>
+            <div key={group.title} className={cn(gi > 0 && "mt-6")}>
               {sidebarCollapsed ? (
                 gi > 0 && <div className="mx-2 mb-3 border-t border-border" aria-hidden />
               ) : (
@@ -140,7 +135,7 @@ export function Sidebar() {
             onClick={openRiskDisclosure}
             title={sidebarCollapsed ? "SEBI Risk Disclosure" : undefined}
             className={cn(
-              "flex w-full items-center gap-3 rounded-md px-2.5 h-9 text-[13px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer",
+              "flex w-full items-center gap-3 rounded-md px-3 h-10 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer",
               sidebarCollapsed && "justify-center px-0"
             )}
           >
@@ -153,7 +148,7 @@ export function Sidebar() {
             onClick={() => setShowLogoutConfirm(true)}
             title={sidebarCollapsed ? "Logout" : undefined}
             className={cn(
-              "flex w-full items-center gap-3 rounded-md px-2.5 h-9 text-[13px] font-medium text-muted-foreground hover:bg-loss/10 hover:text-loss transition-colors cursor-pointer",
+              "flex w-full items-center gap-3 rounded-md px-3 h-10 text-sm font-medium text-muted-foreground hover:bg-loss/10 hover:text-loss transition-colors cursor-pointer",
               sidebarCollapsed && "justify-center px-0"
             )}
           >
@@ -167,7 +162,7 @@ export function Sidebar() {
             aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
             title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
             className={cn(
-              "flex w-full items-center gap-3 rounded-md px-2.5 h-9 text-[13px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer",
+              "flex w-full items-center gap-3 rounded-md px-3 h-10 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer",
               sidebarCollapsed && "justify-center px-0"
             )}
           >

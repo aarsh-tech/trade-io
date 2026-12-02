@@ -4,7 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-[13px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
   {
     variants: {
       variant: {
@@ -13,7 +13,7 @@ const buttonVariants = cva(
         destructive:
           "bg-destructive text-destructive-foreground hover:bg-destructive/90",
         outline:
-          "border border-input bg-transparent hover:bg-muted text-foreground",
+          "border border-border bg-card hover:bg-muted text-foreground",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost:
@@ -27,11 +27,11 @@ const buttonVariants = cva(
         sell: "bg-sell text-on-loss hover:bg-sell/90",
       },
       size: {
-        default: "h-11 px-4 md:h-8",
-        sm: "h-9 rounded-md px-3 text-xs md:h-7",
+        default: "h-11 px-4 md:h-9",
+        sm: "h-11 rounded-lg px-3 text-xs md:h-8",
         lg: "h-12 rounded-md px-6 text-sm md:h-10",
-        icon: "h-11 w-11 md:h-8 md:w-8",
-        "icon-sm": "h-9 w-9 rounded-md md:h-7 md:w-7",
+        icon: "h-11 w-11 md:h-9 md:w-9",
+        "icon-sm": "h-11 w-11 rounded-lg md:h-8 md:w-8",
       },
     },
     defaultVariants: {
