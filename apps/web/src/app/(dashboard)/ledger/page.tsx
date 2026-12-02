@@ -774,7 +774,7 @@ export default function MonthlyLedgerPage() {
                 Round-Trip Closed Trades Journal ({pagination.total})
               </CardTitle>
               <p className="text-[11px] text-muted-foreground">
-                Detailed lifecycle execution matching: Entry price, Exit price, timestamps, and realized P&L
+                Partial fills combined by entry and exit order, with weighted prices and net P&L
               </p>
             </div>
           </div>

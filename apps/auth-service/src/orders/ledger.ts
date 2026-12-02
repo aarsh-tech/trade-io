@@ -84,7 +84,21 @@ function legCost(fill: Fill, qty: number): { amount: number; exact: boolean } {
 export function matchFills(fills: Fill[]): ClosedTrade[] {
   const sorted = [...fills].sort((a, b) => a.at.getTime() - b.at.getTime());
   const books = new Map<string, Lot[]>();
-  const closed: ClosedTrade[] = [];
+  // One journal row per entry/exit order pair, not per FIFO fragment. Brokers can
+  // fill one order at several prices; matching those fills must not inflate trade counts.
+  const closed = new Map<string, {
+    id: string;
+    entry: Fill;
+    exchange: string;
+    qty: number;
+    entryValue: number;
+    exitValue: number;
+    gross: number;
+    charges: number;
+    chargesExact: boolean;
+    entryAt: Date;
+    exitAt: Date;
+  }>();
 
   for (const fill of sorted) {
     if (fill.qty <= 0 || !(fill.price > 0)) continue;
@@ -107,37 +121,66 @@ export function matchFills(fills: Fill[]): ClosedTrade[] {
       const buyCost = legCost(buy, matched);
       const sellCost = legCost(sell, matched);
       const charges = buyCost.amount + sellCost.amount;
-      const net = gross - charges;
       const entry = lot.fill;
 
-      closed.push({
-        id: `${entry.orderId}_${fill.orderId}_${closed.length}`,
-        symbol: fill.symbol,
-        exchange: fill.exchange,
-        product: fill.product,
-        side: isLong ? 'LONG' : 'SHORT',
-        qty: matched,
-        entryPrice: round2(entry.price),
-        exitPrice: round2(fill.price),
-        entryTime: entry.at.toISOString(),
-        exitTime: fill.at.toISOString(),
-        date: istDate(fill.at),
-        holdingDuration: holding(entry.at, fill.at),
-        grossPnl: round2(gross),
-        charges: round2(charges),
-        chargesExact: buyCost.exact && sellCost.exact,
-        realizedPnl: round2(net),
-        pnlPct: round2(((isLong ? fill.price - entry.price : entry.price - fill.price) / entry.price) * 100),
-        status: tradeStatus(net),
-        source: entry.algo ? 'ALGO' : 'MANUAL',
-        strategyName: entry.algo ? entry.strategyName || 'Intraday Algo' : 'Manual',
-      });
-
+      const groupKey = JSON.stringify([
+        fill.accountId, fill.exchange, fill.symbol, fill.product,
+        entry.owner, entry.orderId, fill.orderId, istDate(fill.at),
+      ]);
+      let trade = closed.get(groupKey);
+      if (!trade) {
+        trade = {
+          id: groupKey,
+          entry,
+          exchange: fill.exchange,
+          qty: 0,
+          entryValue: 0,
+          exitValue: 0,
+          gross: 0,
+          charges: 0,
+          chargesExact: true,
+          entryAt: entry.at,
+          exitAt: fill.at,
+        };
+        closed.set(groupKey, trade);
+      }
+      trade.qty += matched;
+      trade.entryValue += entry.price * matched;
+      trade.exitValue += fill.price * matched;
+      trade.gross += gross;
+      trade.charges += charges;
+      trade.chargesExact &&= buyCost.exact && sellCost.exact;
+      if (entry.at < trade.entryAt) trade.entryAt = entry.at;
+      if (fill.at > trade.exitAt) trade.exitAt = fill.at;
       lot.remaining -= matched;
       remaining -= matched;
       if (lot.remaining <= 0) lots.splice(index, 1);
     }
     if (remaining > 0) lots.push({ fill, remaining });
   }
-  return closed;
+  return Array.from(closed.values(), (trade): ClosedTrade => {
+    const net = trade.gross - trade.charges;
+    return {
+      id: trade.id,
+      symbol: trade.entry.symbol,
+      exchange: trade.exchange,
+      product: trade.entry.product,
+      side: trade.entry.side === 'BUY' ? 'LONG' : 'SHORT',
+      qty: trade.qty,
+      entryPrice: round2(trade.entryValue / trade.qty),
+      exitPrice: round2(trade.exitValue / trade.qty),
+      entryTime: trade.entryAt.toISOString(),
+      exitTime: trade.exitAt.toISOString(),
+      date: istDate(trade.exitAt),
+      holdingDuration: holding(trade.entryAt, trade.exitAt),
+      grossPnl: round2(trade.gross),
+      charges: round2(trade.charges),
+      chargesExact: trade.chargesExact,
+      realizedPnl: round2(net),
+      pnlPct: round2(trade.gross / trade.entryValue * 100),
+      status: tradeStatus(net),
+      source: trade.entry.algo ? 'ALGO' : 'MANUAL',
+      strategyName: trade.entry.algo ? trade.entry.strategyName || 'Intraday Algo' : 'Manual',
+    };
+  });
 }
