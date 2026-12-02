@@ -4,6 +4,7 @@ import { useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Eye, EyeOff, ArrowLeft } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { AuthLayout } from "@/components/auth/AuthLayout";
@@ -38,37 +39,38 @@ function ResetPasswordForm() {
     return (
       <div className="text-center py-4 space-y-4">
         <h2 className="text-base font-medium text-foreground">Invalid link</h2>
-        <p className="text-xs text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           This password reset link is invalid or has expired.
         </p>
-        <Link href="/forgot-password" className="block pt-2">
-          <Button className="w-full bg-primary hover:bg-brand-hover text-primary-foreground text-xs font-medium rounded-[3px] h-[40px]">
-            Request new link
-          </Button>
-        </Link>
+        <Button asChild className="h-12 w-full rounded-lg md:h-12">
+          <Link href="/forgot-password">Request new link</Link>
+        </Button>
       </div>
     );
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      {/* New Password */}
+      <label htmlFor="password" className="block text-sm font-medium">
+        New password
+      </label>
       <div className="relative">
-        <input
+        <Input
           id="password"
+          name="password"
+          autoComplete="new-password"
           type={showPass ? "text" : "password"}
           placeholder="New password (min 8 characters)"
           value={form.password}
           onChange={(e) => setForm({ ...form, password: e.target.value })}
           required
           minLength={8}
-          className="w-full h-[46px] px-3.5 pr-10 text-sm bg-card text-foreground border border-input rounded-[3px] focus:outline-none focus:border-primary transition-colors placeholder:text-muted-foreground"
+          className="h-12 bg-background pr-12 md:h-12 md:text-sm"
         />
         <button
           type="button"
           onClick={() => setShowPass((v) => !v)}
-          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground/80 p-1 cursor-pointer"
-          tabIndex={-1}
+          className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-md text-muted-foreground hover:text-foreground"
           aria-label={showPass ? "Hide password" : "Show password"}
         >
           {showPass ? (
@@ -79,27 +81,34 @@ function ResetPasswordForm() {
         </button>
       </div>
 
-      {/* Confirm Password */}
+      <label htmlFor="confirm" className="block text-sm font-medium">
+        Confirm new password
+      </label>
       <div className="relative">
-        <input
+        <Input
           id="confirm"
+          name="confirm"
+          autoComplete="new-password"
           type="password"
           placeholder="Repeat new password"
           value={form.confirm}
           onChange={(e) => setForm({ ...form, confirm: e.target.value })}
           required
-          className="w-full h-[46px] px-3.5 text-sm bg-card text-foreground border border-input rounded-[3px] focus:outline-none focus:border-primary transition-colors placeholder:text-muted-foreground"
+          className="h-12 bg-background md:h-12 md:text-sm"
         />
         {form.confirm && form.password !== form.confirm && (
-          <p className="text-xs text-loss font-normal pt-1">Passwords do not match</p>
+          <p className="text-xs text-loss font-normal pt-1">
+            Passwords do not match
+          </p>
         )}
       </div>
 
       {/* Submit */}
       <Button
         type="submit"
-        className="w-full h-[42px] bg-primary hover:bg-brand-hover active:bg-brand-hover text-primary-foreground text-sm font-medium rounded-[3px] shadow-none cursor-pointer transition-colors mt-2"
-        disabled={loading || (!!form.confirm && form.password !== form.confirm)}
+        className="h-12 w-full rounded-lg text-sm md:h-12"
+        loading={loading}
+        disabled={!!form.confirm && form.password !== form.confirm}
       >
         {loading ? "Updating..." : "Update password"}
       </Button>
@@ -107,7 +116,7 @@ function ResetPasswordForm() {
       <div className="pt-2 text-center">
         <Link
           href="/login"
-          className="inline-flex items-center justify-center gap-1.5 text-xs text-muted-foreground hover:text-accent-foreground transition-colors"
+          className="inline-flex items-center justify-center gap-1.5 text-sm text-muted-foreground hover:text-accent-foreground transition-colors"
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Back to login
         </Link>
@@ -127,7 +136,11 @@ export default function ResetPasswordPage() {
       }}
     >
       <Suspense
-        fallback={<div className="text-center py-6 text-xs text-muted-foreground">Loading...</div>}
+        fallback={
+          <div className="text-center py-6 text-sm text-muted-foreground">
+            Loading...
+          </div>
+        }
       >
         <ResetPasswordForm />
       </Suspense>

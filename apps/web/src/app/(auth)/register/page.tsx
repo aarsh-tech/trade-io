@@ -21,19 +21,15 @@ export default function RegisterPage() {
             Invite-Only Platform
           </h2>
           <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed max-w-xs mx-auto">
-            Public signups are currently disabled. Accounts can only be provisioned directly by the platform administrator.
+            Public signups are currently disabled. Accounts can only be
+            provisioned directly by the platform administrator.
           </p>
         </div>
 
         <div className="pt-2">
-          <Link href="/login" className="block w-full">
-            <Button
-              type="button"
-              className="w-full h-[42px] bg-primary hover:bg-brand-hover active:bg-brand-hover text-primary-foreground text-sm font-medium rounded-[3px] shadow-none cursor-pointer transition-colors"
-            >
-              Return to Login
-            </Button>
-          </Link>
+          <Button asChild className="h-12 w-full rounded-lg text-sm md:h-12">
+            <Link href="/login">Return to sign in</Link>
+          </Button>
         </div>
       </div>
     </AuthLayout>
