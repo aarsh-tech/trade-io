@@ -20,13 +20,13 @@ interface StrategyRow {
 function Tile({ icon, label, children, footer }: { icon: React.ReactNode; label: string; children: React.ReactNode; footer?: React.ReactNode }) {
   return (
     <Card className="p-0">
-      <CardContent className="p-4">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+      <CardContent className="p-5">
+        <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
           {icon}
           {label}
         </div>
-        <div className="mt-1">{children}</div>
-        {footer && <div className="mt-3 pt-3 border-t border-border text-xs text-muted-foreground">{footer}</div>}
+        <div className="mt-3">{children}</div>
+        {footer && <div className="mt-3 pt-3 border-t border-line-subtle text-xs text-muted-foreground">{footer}</div>}
       </CardContent>
     </Card>
   );
@@ -64,10 +64,10 @@ export function TodaySummary({ marginAvailable, marginsUsed }: TodaySummaryProps
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4" aria-label="Today's summary">
       <Tile
-        icon={<IndianRupee className="h-3 w-3" aria-hidden />}
+        icon={<IndianRupee className="h-4 w-4" aria-hidden />}
         label="Day P&L (net)"
         footer={
-          <div className="space-y-0.5">
+          <div className="space-y-1.5">
             <Row label="Realised" value={realised ? formatINR(realised.realizedPnl, { signed: true }) : EMPTY} className={realised ? pnlClass(realised.realizedPnl) : undefined} />
             <Row label="Unrealised" value={unrealized !== undefined ? formatINR(unrealized, { signed: true }) : EMPTY} className={unrealized !== undefined ? pnlClass(unrealized) : undefined} />
             <Row label="Charges paid" value={realised ? formatINR(realised.charges) : EMPTY} />
@@ -75,17 +75,17 @@ export function TodaySummary({ marginAvailable, marginsUsed }: TodaySummaryProps
           </div>
         }
       >
-        <div className={cn("text-[22px] leading-7 font-semibold num tracking-tight", total === undefined ? "text-muted-foreground" : pnlClass(total))}>
+        <div className={cn("text-3xl leading-9 font-semibold num tracking-tight", total === undefined ? "text-muted-foreground" : pnlClass(total))}>
           {total === undefined ? EMPTY : formatINR(total, { signed: true })}
         </div>
       </Tile>
 
       <Tile
-        icon={<Gauge className="h-3 w-3" aria-hidden />}
-        label="Daily loss limit"
+        icon={<Gauge className="h-4 w-4" aria-hidden />}
+        label="Daily loss limit used"
         footer={
           risk ? (
-            <div className="space-y-0.5">
+            <div className="space-y-1.5">
               <Row label="Limit" value={formatINR(risk.maxDailyLoss, { decimals: 0 })} />
               <Row label="Kill switch" value={risk.killSwitchActive ? "ACTIVE" : "Off"} className={risk.killSwitchActive ? "text-loss" : undefined} />
             </div>
@@ -93,7 +93,7 @@ export function TodaySummary({ marginAvailable, marginsUsed }: TodaySummaryProps
         }
       >
         <div className="flex items-baseline gap-2">
-          <span className="text-[22px] leading-7 font-semibold num tracking-tight text-foreground">{risk ? `${lossPct.toFixed(0)}%` : EMPTY}</span>
+          <span className="text-3xl leading-9 font-semibold num tracking-tight text-foreground">{risk ? `${lossPct.toFixed(0)}%` : EMPTY}</span>
           {risk && <span className="text-[11px] font-semibold text-muted-foreground">{level}</span>}
           {risk?.killSwitchActive && <AlertOctagon className="h-4 w-4 text-loss" aria-label="Kill switch active" />}
         </div>
@@ -110,21 +110,21 @@ export function TodaySummary({ marginAvailable, marginsUsed }: TodaySummaryProps
       </Tile>
 
       <Tile
-        icon={<Wallet className="h-3 w-3" aria-hidden />}
-        label="Equity funds"
+        icon={<Wallet className="h-4 w-4" aria-hidden />}
+        label="Available equity funds"
         footer={<Row label="Used" value={marginsUsed !== undefined ? formatINR(marginsUsed) : EMPTY} />}
       >
-        <div className="text-[22px] leading-7 font-semibold num tracking-tight text-foreground">
+        <div className="text-3xl leading-9 font-semibold num tracking-tight text-foreground">
           {marginAvailable !== undefined ? formatINR(marginAvailable) : EMPTY}
         </div>
       </Tile>
 
       <Tile
-        icon={<Bot className="h-3 w-3" aria-hidden />}
+        icon={<Bot className="h-4 w-4" aria-hidden />}
         label="Running strategies"
         footer={
           running.length > 0 ? (
-            <ul className="space-y-0.5">
+            <ul className="space-y-1.5">
               {running.slice(0, 3).map((s) => (
                 <li key={s.id} className="flex items-center justify-between gap-2">
                   <Link href={`/strategies/${s.id}`} className="truncate text-foreground hover:underline">
@@ -142,7 +142,7 @@ export function TodaySummary({ marginAvailable, marginsUsed }: TodaySummaryProps
           )
         }
       >
-        <div className="text-[22px] leading-7 font-semibold num tracking-tight text-foreground">{strategies ? running.length : EMPTY}</div>
+        <div className="text-3xl leading-9 font-semibold num tracking-tight text-foreground">{strategies ? running.length : EMPTY}</div>
       </Tile>
     </div>
   );

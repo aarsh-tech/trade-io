@@ -10,7 +10,6 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { useBrokers } from "@/hooks/useBrokers";
 import { useDashboard } from "@/hooks/useDashboard";
-import { FeedStatusBadge } from "@/components/dashboard/FeedStatusBadge";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
@@ -92,23 +91,23 @@ function FundsCard({
 }) {
   return (
     <Card className="p-0 overflow-hidden">
-      <CardHeader className="mb-0 py-2.5 px-4 border-b border-border flex flex-row items-center justify-between gap-2">
+      <CardHeader className="mb-0 py-4 px-5 border-b border-line-subtle flex flex-row items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-muted-foreground">
           {icon}
-          <CardTitle className="text-[13px] font-semibold">{title}</CardTitle>
+          <CardTitle className="text-sm font-semibold">{title}</CardTitle>
         </div>
         <Link href={href} className="text-xs font-medium text-primary hover:underline inline-flex items-center gap-0.5">
           {linkLabel}
           <ChevronRight className="h-3 w-3" aria-hidden />
         </Link>
       </CardHeader>
-      <CardContent className="p-4">
-        <span className="text-[11px] text-muted-foreground">{primaryLabel}</span>
-        <div className="text-xl font-semibold num tracking-tight text-foreground mt-0.5">{primary}</div>
-        <dl className="mt-3 pt-3 border-t border-border grid grid-cols-2 gap-3">
+      <CardContent className="p-5">
+        <span className="text-xs text-muted-foreground">{primaryLabel}</span>
+        <div className="text-2xl font-semibold num tracking-tight text-foreground mt-0.5">{primary}</div>
+        <dl className="mt-3 pt-3 border-t border-line-subtle grid grid-cols-2 gap-3">
           {rows.map((r) => (
             <div key={r.label}>
-              <dt className="text-[11px] text-muted-foreground">{r.label}</dt>
+              <dt className="text-xs text-muted-foreground">{r.label}</dt>
               <dd className="text-[13px] font-medium num text-foreground mt-0.5">{r.value}</dd>
             </div>
           ))}
@@ -120,7 +119,7 @@ function FundsCard({
 
 export default function DashboardPage() {
   const { user } = useAuthStore();
-  const { movers, feed, isLoading: isDashboardLoading, refresh: refreshDashboard } = useDashboard();
+  const { movers, isLoading: isDashboardLoading, refresh: refreshDashboard } = useDashboard();
   const { brokers } = useBrokers();
 
   const [showRenewModal, setShowRenewModal] = useState(false);
@@ -317,26 +316,25 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="space-y-3 sm:space-y-4 pb-8">
+    <div className="space-y-6 pb-8">
       {/* ── 1. Header ── */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-lg sm:text-xl font-semibold tracking-tight text-foreground">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
             {firstName ? `Hi, ${firstName}` : "Dashboard"}
           </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">{today} · Funds, live algo positions and market movers</p>
+          <p className="text-sm text-muted-foreground mt-2">{today} · Funds, live algo positions and market movers</p>
         </div>
 
         <div className="flex items-center flex-wrap gap-2">
-          <FeedStatusBadge feed={feed} />
           {activeBroker && (
-            <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={() => setShowRenewModal(true)}>
+            <Button variant="outline" size="sm" className="h-11 gap-2 md:h-9" onClick={() => setShowRenewModal(true)}>
               <Zap className="h-3.5 w-3.5 text-warn" aria-hidden /> Daily login
             </Button>
           )}
           <Button
             size="sm"
-            className="h-8 gap-1.5"
+            className="h-11 gap-2 md:h-9"
             onClick={() => setOrderState({ isOpen: true, type: "BUY", symbol: "", ltp: 0 })}
           >
             <ShoppingCart className="h-3.5 w-3.5" aria-hidden /> Place order
