@@ -80,6 +80,18 @@ function targetText(ctx: DetailCtx): string {
 export function ConfigTab({ ctx }: { ctx: DetailCtx }) {
   const { id, strategy, activeTab, cfg, is15Min, isEmaVwap } = ctx;
   if (activeTab !== "CONFIG") return null;
+  if (strategy.type === "CUSTOM") {
+    const operand = (o: any) => `${o.indicator === "NUMBER" ? o.value : o.indicator}${o.period && ["EMA", "SMA", "RSI", "VOLUME_SMA"].includes(o.indicator) ? `(${o.period})` : ""}${o.offset ? ` [${o.offset} candle(s) ago]` : ""}${o.multiplier && o.multiplier !== 1 ? ` × ${o.multiplier}` : ""}`;
+    const comparisons: Record<string, string> = { GT: "above", LT: "below", GTE: "at least", LTE: "at most", CROSS_ABOVE: "crosses above", CROSS_BELOW: "crosses below" };
+    return <div className="space-y-4">
+      <Button asChild variant="outline"><Link href={`/custom-strategy?edit=${id}`}>Edit custom strategy</Link></Button>
+      <SectionCard title="Custom strategy V1 · Paper only" icon={<SlidersHorizontal className="h-4 w-4" />}>
+        <Rows rows={[{ label: "Stocks", value: cfg.symbols?.join(", ") }, { label: "Timeframe", value: `${cfg.timeframe} minutes · completed candles` }, { label: "Direction", value: cfg.side }, { label: "Session (IST)", value: `${cfg.startTime}–${cfg.endTime}; square-off ${cfg.squareOffTime}` }]} />
+      </SectionCard>
+      <SectionCard title={`Entry: ${cfg.match} conditions`} icon={<Zap className="h-4 w-4" />}><Rows rows={(cfg.conditions ?? []).map((r: any, i: number) => ({ label: `Condition ${i + 1}`, value: `${operand(r.left)} ${comparisons[r.operator]} ${operand(r.right)}` }))} /></SectionCard>
+      <SectionCard title="Paper risk & exits" icon={<Shield className="h-4 w-4" />}><Rows rows={[{ label: "Risk per trade", value: rs(cfg.riskPerTrade) }, { label: "Capital cap", value: rs(cfg.maxCapital) }, { label: "Stop", value: `${cfg.stopPct}%` }, { label: "Target", value: `${cfg.targetR}R` }, { label: "Trades per day", value: String(cfg.maxTradesPerDay) }, { label: "Daily loss limit", value: rs(cfg.dailyMaxLossRs) }]} /></SectionCard>
+    </div>;
+  }
 
   const instrument: Row[] = [
     { label: "Strategy type", value: typeLabel(strategy.type) },

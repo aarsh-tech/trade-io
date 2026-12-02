@@ -23,6 +23,7 @@ export function isInPosition(liveState: any): boolean {
 }
 
 const TYPE_LABELS: Record<string, string> = {
+  CUSTOM: "Custom rules · Paper V1",
   BREAKOUT_15MIN: "15-Min Breakout",
   EMA_VWAP_CROSSOVER: "15-EMA & VWAP",
   STOCKS_IN_PLAY: "Stocks-in-Play",

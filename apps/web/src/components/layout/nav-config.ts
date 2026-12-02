@@ -45,6 +45,7 @@ export const NAV_GROUPS: NavGroup[] = [
     title: "Automate",
     items: [
       { href: "/strategies", label: "Strategies", icon: TrendingUp },
+      { href: "/custom-strategy", label: "Custom Strategy", icon: Settings },
       { href: "/brokers", label: "Brokers", icon: Plug },
     ],
   },

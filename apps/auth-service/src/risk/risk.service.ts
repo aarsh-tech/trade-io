@@ -12,6 +12,7 @@ import { PositionFlattener } from '../order-gateway/position-flattener.service';
 import { Breakout15MinEngine } from '../strategy/breakout15min.engine';
 import { EmaVwapCrossoverEngine } from '../strategy/emavwap.engine';
 import { StocksInPlayEngine } from '../strategy/stocks-in-play.engine';
+import { CustomStrategyEngine } from '../strategy/custom-strategy.engine';
 import { UpdateRiskSettingsDto } from './dto/risk.dto';
 import { OrderStatus } from '@prisma/client';
 import { isKiteAuthError } from '../common/utils/kite-errors';
@@ -33,6 +34,8 @@ export class RiskService {
     private readonly emaVwapEngine: EmaVwapCrossoverEngine,
     @Inject(forwardRef(() => StocksInPlayEngine))
     private readonly stocksInPlayEngine: StocksInPlayEngine,
+    @Inject(forwardRef(() => CustomStrategyEngine))
+    private readonly customEngine: CustomStrategyEngine,
   ) {}
 
   /**
@@ -393,6 +396,7 @@ export class RiskService {
 
   // ── Engine Helper ─────────────────────────────────────────────────────────
   private getEngine(type: string) {
+    if (type === 'CUSTOM') return this.customEngine;
     if (type === 'BREAKOUT_15MIN') return this.breakoutEngine;
     if (type === 'EMA_VWAP_CROSSOVER') return this.emaVwapEngine;
     if (type === 'STOCKS_IN_PLAY') return this.stocksInPlayEngine;

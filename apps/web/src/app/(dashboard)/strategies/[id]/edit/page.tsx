@@ -46,6 +46,7 @@ export default function EditStrategyPage() {
       ]);
       if (!alive.current) return;
       const strategy = stratRes.data.data;
+      if (strategy.type === "CUSTOM") { router.replace(`/custom-strategy?edit=${id}`); return; }
       setBrokers(brokerRes?.data?.data ?? []);
       setLoaded({
         form: strategyToForm(strategy),
@@ -58,7 +59,7 @@ export default function EditStrategyPage() {
     } finally {
       if (alive.current) setLoading(false);
     }
-  }, [id]);
+  }, [id, router]);
 
   useEffect(() => {
     alive.current = true;

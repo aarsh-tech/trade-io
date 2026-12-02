@@ -465,6 +465,11 @@ export default function StrategiesPage() {
           />
         ))}
 
+        <Link href="/custom-strategy" className="rounded-xl border border-primary/25 bg-brand-subtle/30 p-6 hover:bg-brand-subtle/60">
+          <h3 className="text-lg font-semibold">Build a custom strategy</h3>
+          <p className="mt-2 text-sm text-muted-foreground">Combine indicators and conditions, set your risk, and test in paper mode.</p>
+          <span className="mt-4 inline-block text-sm font-medium text-primary">Open rule builder →</span>
+        </Link>
         {/* Add Strategy Dashed Card */}
         <Link href="/strategies/new" className="h-full">
           <div className="h-full min-h-[260px] rounded-lg border-2 border-dashed border-border/70 hover:border-primary/60 bg-card/30 hover:bg-primary/[0.03] transition-all flex flex-col items-center justify-center p-6 text-center group cursor-pointer">
@@ -696,7 +701,7 @@ function StrategyCard({
         <Link href={`/strategies/${s.id}`} prefetch={false} className="block min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm">
           <CardTitle className="truncate text-base font-semibold leading-tight text-foreground">{s.name}</CardTitle>
           <p className="mt-1 truncate text-xs text-muted-foreground">
-            {typeLabel(s.type)} · <span className="font-semibold text-foreground">{cfg.symbol || "AUTO"}</span> · {cfg.exchange || "NSE"}
+            {typeLabel(s.type)} · <span className="font-semibold text-foreground">{cfg.symbol || cfg.symbols?.join(", ") || "AUTO"}</span> · {cfg.exchange || "NSE"}
           </p>
         </Link>
       </CardHeader>

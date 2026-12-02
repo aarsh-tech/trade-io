@@ -19,6 +19,16 @@ export function LiveTab({ ctx }: { ctx: DetailCtx }) {
           <MetricCards ctx={ctx} />
           <PositionHero ctx={ctx} />
           <EngineConsole ctx={ctx} />
+          {strategy.type === "CUSTOM" && <Card className="space-y-4 p-5">
+            <h2 className="text-base font-semibold">Custom condition results</h2>
+            <p className="text-sm text-muted-foreground">Results from the last completed candle. A passing group can still be blocked by session, sizing or daily risk limits. See the console for execution details.</p>
+            {!Object.keys(liveState?.evaluations ?? {}).length && <p className="text-sm text-muted-foreground">Waiting for a new completed candle after the engine starts.</p>}
+            {Object.entries((liveState?.evaluations ?? {}) as Record<string, { candle: string; matched: boolean; conditions: { left: number | null; right: number | null; passed: boolean; ready: boolean }[] }>).map(([symbol, result]) => <div key={symbol} className="rounded-lg border border-border p-4">
+              <div className="flex flex-wrap justify-between gap-2 text-sm"><strong>{symbol}</strong><span className={result.matched ? "text-profit" : "text-muted-foreground"}>{result.matched ? "Entry conditions matched" : "Waiting for conditions"}</span></div>
+              <p className="mt-1 text-xs text-muted-foreground">Candle opened {new Date(result.candle).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST</p>
+              <ul className="mt-3 space-y-2 text-sm">{result.conditions.map((condition, i) => <li key={i} className="flex flex-wrap justify-between gap-2"><span>Condition {i + 1}: {condition.ready ? `${condition.left?.toFixed(2)} vs ${condition.right?.toFixed(2)}` : "Insufficient history"}</span><span className={condition.passed ? "text-profit" : "text-muted-foreground"}>{!condition.ready ? "Warming up" : condition.passed ? "Passed" : "Not met"}</span></li>)}</ul>
+            </div>)}
+          </Card>}
 
           {/* Supporting detail: signal status and this run's orders */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -35,7 +45,7 @@ export function LiveTab({ ctx }: { ctx: DetailCtx }) {
                     <div className="flex justify-between items-center py-1 border-b border-border/40">
                       <span className="text-muted-foreground">Target Instrument</span>
                       <span className="font-semibold text-foreground">
-                        {liveState.futureSymbol || strategy.config.symbol || "Resolving..."}
+                        {liveState.futureSymbol || strategy.config.symbol || strategy.config.symbols?.join(", ") || "Resolving..."}
                       </span>
                     </div>
 

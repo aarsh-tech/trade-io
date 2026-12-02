@@ -120,6 +120,7 @@ export class StrategyService {
   }
 
   async create(userId: string, dto: CreateStrategyDto) {
+    if (dto.type === 'CUSTOM' && dto.isPaperTrade === false) throw new ForbiddenException('Custom V1 is paper-only');
     assertValidStrategyConfig(dto.type, dto.config);
     let validBrokerAccountId: string | null = null;
     if (dto.brokerAccountId) {
@@ -146,6 +147,12 @@ export class StrategyService {
 
   async update(userId: string, id: string, dto: UpdateStrategyDto) {
     const existing = await this.assertOwner(userId, id);
+    if (existing.type === 'CUSTOM' || dto.type === 'CUSTOM') {
+      if (existing.isActive) throw new ForbiddenException('Stop the custom strategy before editing');
+      await this.assertNoCustomExposure(id);
+      if (dto.isPaperTrade === false || dto.type && dto.type !== existing.type) throw new ForbiddenException('Custom V1 is paper-only; strategy type cannot be changed');
+      assertValidStrategyConfig('CUSTOM', dto.config ?? existing.config);
+    }
     if (dto.config) assertValidStrategyConfig(dto.type ?? existing.type, dto.config);
     let validBrokerAccountId: string | null | undefined = undefined;
     if (dto.brokerAccountId !== undefined) {
@@ -176,7 +183,11 @@ export class StrategyService {
   }
 
   async delete(userId: string, id: string) {
-    await this.assertOwner(userId, id);
+    const existing = await this.assertOwner(userId, id);
+    if (existing.type === 'CUSTOM') {
+      if (existing.isActive) throw new ForbiddenException('Stop the custom strategy before deleting it');
+      await this.assertNoCustomExposure(id);
+    }
     await this.prisma.strategy.delete({ where: { id } });
     return { success: true };
   }
@@ -228,6 +239,13 @@ export class StrategyService {
     if (!s) throw new NotFoundException('Strategy not found');
     if (s.userId !== userId) throw new ForbiddenException();
     return s;
+  }
+
+  private async assertNoCustomExposure(id: string) {
+    const orders = await this.prisma.order.findMany({ where: { strategyId: id, isPaperTrade: true, status: 'COMPLETE' }, select: { symbol: true, side: true, filledQty: true } });
+    const positions = new Map<string, number>();
+    for (const o of orders) positions.set(o.symbol, (positions.get(o.symbol) ?? 0) + o.filledQty * (o.side === 'BUY' ? 1 : -1));
+    if ([...positions.values()].some(qty => qty !== 0)) throw new ForbiddenException('Close the custom paper position before editing or deleting this strategy');
   }
 
   private parseConfig(raw: string) {
