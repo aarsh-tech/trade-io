@@ -98,6 +98,40 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   private eodRunning = false;
   private lastEodSyncDate: string | null = null;
   private accountOwners = new Map<string, string>();
+  private ledgerCache = new Map<string, { trades: ClosedTrade[]; monthKeys?: string[]; expiresAt: number }>();
+
+  private invalidateLedgerCache(userId: string) {
+    const prefix = `${userId}:`;
+    for (const key of this.ledgerCache.keys()) {
+      if (key.startsWith(prefix)) this.ledgerCache.delete(key);
+    }
+  }
+
+  private async getMatchedTradesCached(
+    userId: string,
+    before: Date,
+    withMonths = false,
+  ): Promise<{ trades: ClosedTrade[]; monthKeys: string[] }> {
+    const cacheKey = `${userId}:${before.getTime()}`;
+    const now = Date.now();
+    const hit = this.ledgerCache?.get(cacheKey);
+    if (hit && hit.expiresAt > now && (!withMonths || hit.monthKeys !== undefined)) {
+      return { trades: hit.trades, monthKeys: hit.monthKeys ?? [] };
+    }
+    const [fills, monthKeys] = await Promise.all([
+      this.loadFills(userId, before),
+      withMonths ? this.fillMonths(userId) : Promise.resolve(hit?.monthKeys),
+    ]);
+    const trades = matchFills(fills);
+    if (this.ledgerCache) {
+      if (this.ledgerCache.size >= 100) {
+        const oldest = this.ledgerCache.keys().next().value;
+        if (oldest) this.ledgerCache.delete(oldest);
+      }
+      this.ledgerCache.set(cacheKey, { trades, monthKeys, expiresAt: now + 15_000 });
+    }
+    return { trades, monthKeys: monthKeys ?? [] };
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -255,6 +289,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       tag: u.tag,
       orderTime: u.exchangeTs,
     });
+    this.invalidateLedgerCache(userId);
   }
 
   /** Pulls today's fills from Kite `/trades` into the `trades` table (idempotent on tradeId). */
@@ -399,6 +434,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    this.invalidateLedgerCache(userId);
+
     return {
       syncedCount: totalSynced,
       tradesSynced,
@@ -451,9 +488,10 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Retrieves all orders for the user, triggering a sync if not synced recently
+   * Retrieves orders for the user (bounded by `limit`, default 500), triggering a sync if not synced recently.
+   * Excludes heavy `execution.logs` blobs; only strategy name is included.
    */
-  async getUserOrders(userId: string) {
+  async getUserOrders(userId: string, limit = 500) {
     const lastSync = this.lastSyncByUser.get(userId) || 0;
     // Auto-sync from broker with a 2.5s race timeout so first load has fresh broker orders
     if (Date.now() - lastSync > 60_000) {
@@ -464,15 +502,19 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       ]);
     }
 
+    const take = Math.min(Math.max(Number(limit) || 500, 1), 2000);
+
     // Return all orders for the user (both Live and Paper), so algo trades started from mobile are ALWAYS visible on desktop
     return this.prisma.order.findMany({
       where: {
         userId,
       },
       orderBy: { createdAt: 'desc' },
+      take,
       include: {
         execution: {
-          include: {
+          select: {
+            id: true,
             strategy: {
               select: {
                 name: true,
@@ -613,7 +655,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   async getDayRealizedPnl(userId: string) {
     const today = istDate(new Date());
     const tomorrowStartIst = new Date(new Date(`${today}T00:00:00+05:30`).getTime() + 24 * 3600_000);
-    const trades = matchFills(await this.loadFills(userId, tomorrowStartIst)).filter((t) => t.date === today);
+    const { trades: allTrades } = await this.getMatchedTradesCached(userId, tomorrowStartIst, false);
+    const trades = allTrades.filter((t) => t.date === today);
     const sum = (list: ClosedTrade[]) => round2(list.reduce((a, t) => a + t.realizedPnl, 0));
     return {
       date: today,
@@ -643,8 +686,12 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       `${selectedMonth === 12 ? selectedYear + 1 : selectedYear}-${String(selectedMonth === 12 ? 1 : selectedMonth + 1).padStart(2, '0')}-01T00:00:00+05:30`,
     );
 
-    const [fills, monthKeys] = await Promise.all([this.loadFills(userId, nextMonthStartIst), this.fillMonths(userId)]);
-    const monthTrades = matchFills(fills).filter((t) => t.source === 'ALGO' && t.date.startsWith(monthKey));
+    const { trades: matched, monthKeys } = this.ledgerCache
+      ? await this.getMatchedTradesCached(userId, nextMonthStartIst, true)
+      : await Promise.all([this.loadFills(userId, nextMonthStartIst), this.fillMonths(userId)]).then(
+          ([fills, mk]) => ({ trades: matchFills(fills), monthKeys: mk }),
+        );
+    const monthTrades = matched.filter((t) => t.source === 'ALGO' && t.date.startsWith(monthKey));
 
     const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     const labelled = new Set([...monthKeys, `${currentYear}-${String(currentMonth).padStart(2, '0')}`, monthKey]);

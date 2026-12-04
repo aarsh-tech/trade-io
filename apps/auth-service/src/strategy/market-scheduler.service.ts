@@ -29,6 +29,7 @@ const DAILY_SUMMARY_HHMM = 15 * 60 + 35;
 export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(MarketSchedulerService.name);
   private timer: NodeJS.Timeout | null = null;
+  private destroyed = false;
 
   /**
    * Tracks the IST date string (e.g. "Mon Apr 28 2026") of the last
@@ -87,12 +88,33 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     this.logger.log('Market Scheduler initialised — will auto-start strategies at 09:15:01 IST sharp');
     // Mid-session restarts are handled by reconcileOnBoot() once the process has settled
-    // High-precision 1-second check loop
-    this.timer = setInterval(() => this.checkAndAct().catch((e) => this.logger.error(e)), 1_000);
+    this.scheduleNextTick(1_000);
   }
 
   onModuleDestroy() {
-    if (this.timer) clearInterval(this.timer);
+    this.destroyed = true;
+    if (this.timer) clearTimeout(this.timer);
+  }
+
+  private scheduleNextTick(delayMs: number) {
+    if (this.destroyed) return;
+    this.timer = setTimeout(() => {
+      this.checkAndAct()
+        .catch((e) => this.logger.error(e))
+        .finally(() => this.scheduleNextTick(this.nextDelayMs()));
+    }, delayMs);
+  }
+
+  /** Run every 1s during active trading windows (and boot recovery); back off to 30s overnight/holidays. */
+  private nextDelayMs(): number {
+    if (!this.bootReconciled) return 1_000;
+    const now = new Date();
+    if (!isTradingDay(now)) return 30_000;
+    const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
+    const ist = new Date(utcMs + 330 * 60000);
+    const hhmm = ist.getHours() * 60 + ist.getMinutes();
+    if (hhmm >= 8 * 60 + 28 && hhmm <= 15 * 60 + 40) return 1_000;
+    return 30_000;
   }
 
   /**
@@ -260,17 +282,28 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
       const strategies = await this.prisma.strategy.findMany({
         select: { id: true, type: true, name: true, isActive: true },
       });
+      const deadIds: string[] = [];
+      const deadActiveIds: string[] = [];
       for (const strategy of strategies) {
         const engine = this.getEngine(strategy.type as string);
         if (engine?.isRunning(strategy.id)) continue;
-        await this.prisma.strategyExecution.updateMany({
-          where: { strategyId: strategy.id, status: 'RUNNING' },
-          data: { status: 'STOPPED', stoppedAt: new Date() },
-        });
+        deadIds.push(strategy.id);
         if (strategy.isActive) {
-          await this.prisma.strategy.update({ where: { id: strategy.id }, data: { isActive: false } });
+          deadActiveIds.push(strategy.id);
           this.logger.warn(`Boot recovery: "${strategy.name}" could not be resumed — marked inactive`);
         }
+      }
+      if (deadIds.length > 0) {
+        await this.prisma.strategyExecution.updateMany({
+          where: { strategyId: { in: deadIds }, status: 'RUNNING' },
+          data: { status: 'STOPPED', stoppedAt: new Date() },
+        });
+      }
+      if (deadActiveIds.length > 0) {
+        await this.prisma.strategy.updateMany({
+          where: { id: { in: deadActiveIds } },
+          data: { isActive: false },
+        });
       }
     } catch (err: any) {
       this.logger.error(`Boot recovery error: ${err?.message}`);

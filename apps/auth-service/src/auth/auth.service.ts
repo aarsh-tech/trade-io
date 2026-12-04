@@ -174,7 +174,7 @@ export class AuthService {
   }
 
   async validateAccessToken(payload: { sub: string }) {
-    const user = await this.users.findById(payload.sub);
+    const user = await this.users.findAuthUserById(payload.sub);
     if (!user || user.isActive === false) {
       throw new UnauthorizedException('Account has been deactivated or not found');
     }

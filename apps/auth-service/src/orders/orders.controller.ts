@@ -11,9 +11,14 @@ export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Get all orders for the current user' })
-  async list(@Request() req) {
-    const orders = await this.ordersService.getUserOrders(req.user.id);
+  @ApiOperation({ summary: 'Get recent orders for the current user' })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  async list(@Request() req, @Query('limit') limit?: string) {
+    const parsedLimit = limit ? parseInt(limit, 10) : undefined;
+    const orders = await this.ordersService.getUserOrders(
+      req.user.id,
+      Number.isFinite(parsedLimit) ? parsedLimit : undefined,
+    );
     return { success: true, data: orders };
   }
 

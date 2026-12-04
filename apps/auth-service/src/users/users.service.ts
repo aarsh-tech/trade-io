@@ -2,8 +2,17 @@ import { Injectable, ConflictException, NotFoundException } from '@nestjs/common
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 
+const AUTH_USER_CACHE_TTL_MS = 30_000;
+const AUTH_USER_CACHE_MAX = 1000;
+
 @Injectable()
 export class UsersService {
+  private static authCache = new Map<string, { user: any; expiresAt: number }>();
+
+  static invalidateAuthCache(userId: string): void {
+    UsersService.authCache.delete(userId);
+  }
+
   constructor(private prisma: PrismaService) {}
 
   async create(data: { email: string; name: string; password: string }) {
@@ -37,7 +46,28 @@ export class UsersService {
     });
   }
 
+  /** Cached auth projection for JwtStrategy (30s TTL, invalidated on profile/status/password changes). */
+  async findAuthUserById(id: string) {
+    const now = Date.now();
+    const cached = UsersService.authCache.get(id);
+    if (cached && cached.expiresAt > now) {
+      return cached.user;
+    }
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, name: true, role: true, isActive: true, twoFaEnabled: true, createdAt: true },
+    });
+    if (!user) throw new NotFoundException('User not found');
+    if (UsersService.authCache.size >= AUTH_USER_CACHE_MAX) {
+      const oldest = UsersService.authCache.keys().next().value;
+      if (oldest) UsersService.authCache.delete(oldest);
+    }
+    UsersService.authCache.set(id, { user, expiresAt: now + AUTH_USER_CACHE_TTL_MS });
+    return user;
+  }
+
   async enableTwoFa(userId: string) {
+    UsersService.invalidateAuthCache(userId);
     return this.prisma.user.update({
       where: { id: userId },
       data: { twoFaEnabled: true },
@@ -46,6 +76,7 @@ export class UsersService {
   }
 
   async disableTwoFa(userId: string) {
+    UsersService.invalidateAuthCache(userId);
     return this.prisma.user.update({
       where: { id: userId },
       data: { twoFaEnabled: false, totpSecret: null },
@@ -59,6 +90,7 @@ export class UsersService {
       if (exists && exists.id !== id) throw new ConflictException('Email already in use');
     }
 
+    UsersService.invalidateAuthCache(id);
     return this.prisma.user.update({
       where: { id },
       data,
@@ -78,6 +110,7 @@ export class UsersService {
       where: { id: userId },
       data: { passwordHash },
     });
+    UsersService.invalidateAuthCache(userId);
 
     return { success: true };
   }

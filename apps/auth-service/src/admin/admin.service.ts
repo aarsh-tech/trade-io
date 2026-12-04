@@ -9,6 +9,7 @@ import { CreateUserDto } from './dto/admin.dto';
 import { Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
+import { UsersService } from '../users/users.service';
 
 @Injectable()
 export class AdminService {
@@ -140,6 +141,7 @@ export class AdminService {
       data: { isActive },
       select: { id: true, email: true, name: true, role: true, isActive: true },
     });
+    UsersService.invalidateAuthCache(userId);
 
     return updated;
   }
@@ -159,6 +161,7 @@ export class AdminService {
       data: { role },
       select: { id: true, email: true, name: true, role: true, isActive: true },
     });
+    UsersService.invalidateAuthCache(userId);
 
     return updated;
   }

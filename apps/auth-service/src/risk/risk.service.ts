@@ -20,9 +20,12 @@ import { DEFAULT_MAX_ORDER_QTY, appliesQtyLimits, getFreezeLimit } from '../orde
 
 const IST_DATE_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
 
+const RISK_STATUS_CACHE_TTL_MS = 4_000;
+
 @Injectable()
 export class RiskService {
   private readonly logger = new Logger(RiskService.name);
+  private readonly riskStatusCache = new Map<string, { data: any; expiresAt: number }>();
   constructor(
     private readonly prisma: PrismaService,
     private readonly factory: BrokerClientFactory,
@@ -63,6 +66,12 @@ export class RiskService {
    * ── LIVE P&L MONITORING & RISK STATUS ────────────────────────────────────
    */
   async getRiskStatus(userId: string) {
+    const now = Date.now();
+    const cached = this.riskStatusCache.get(userId);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -146,7 +155,7 @@ export class RiskService {
         ? Math.min(100, parseFloat(((Math.abs(totalDailyPnl) / maxDailyLoss) * 100).toFixed(1)))
         : 0;
 
-    return {
+    const payload = {
       userId,
       killSwitchActive: user.killSwitchActive,
       killSwitchTriggeredAt: user.killSwitchTriggeredAt,
@@ -159,6 +168,8 @@ export class RiskService {
       lossUsagePct,
       isLossLimitBreached: totalDailyPnl <= -Math.abs(maxDailyLoss),
     };
+    this.riskStatusCache.set(userId, { data: payload, expiresAt: Date.now() + RISK_STATUS_CACHE_TTL_MS });
+    return payload;
   }
 
   /**
@@ -187,6 +198,7 @@ export class RiskService {
    * 4. Marks killSwitchActive = true in DB to block new orders today
    */
   async triggerKillSwitch(userId: string, reason: string = 'Manual emergency shutdown') {
+    this.riskStatusCache.delete(userId);
     this.logger.warn(`🛑 [KILL SWITCH INITIATED] For User: ${userId} | Reason: ${reason}`);
 
     // 1. Flag in database immediately
@@ -251,6 +263,7 @@ export class RiskService {
    * Resets the Kill Switch so trading can be manually resumed
    */
   async resetKillSwitch(userId: string) {
+    this.riskStatusCache.delete(userId);
     await this.prisma.user.update({
       where: { id: userId },
       data: {
@@ -272,6 +285,7 @@ export class RiskService {
    * Update User Risk Settings
    */
   async updateRiskSettings(userId: string, dto: UpdateRiskSettingsDto) {
+    this.riskStatusCache.delete(userId);
     const updated = await this.prisma.user.update({
       where: { id: userId },
       data: {
