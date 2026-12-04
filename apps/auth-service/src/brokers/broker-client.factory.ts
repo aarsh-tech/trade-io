@@ -34,22 +34,27 @@ axios.defaults.httpAgent = keepAliveHttpAgent;
 
 @Injectable()
 export class BrokerClientFactory {
-  private clientCache = new Map<string, { client: IBrokerClient; accessToken: string | null; keyEnc: string }>();
+  private clientCache = new Map<
+    string,
+    { client: IBrokerClient; accessTokenEnc: string | null; keyEnc: string; broker: BrokerType }
+  >();
 
   createClient(account: BrokerAccount): IBrokerClient {
     const cacheKey = account.id;
     const cached = this.clientCache.get(cacheKey);
+    const accessTokenEnc = account.accessToken ?? null;
 
     if (
       cached &&
-      cached.accessToken === account.accessToken &&
-      cached.keyEnc === account.apiKeyEnc
+      cached.accessTokenEnc === accessTokenEnc &&
+      cached.keyEnc === account.apiKeyEnc &&
+      cached.broker === account.broker
     ) {
       return cached.client;
     }
 
     const apiKey = decrypt(account.apiKeyEnc);
-    const accessToken = account.accessToken ? decrypt(account.accessToken) : null;
+    const accessToken = accessTokenEnc ? decrypt(accessTokenEnc) : null;
 
     let client: IBrokerClient;
     switch (account.broker) {
@@ -62,8 +67,9 @@ export class BrokerClientFactory {
 
     this.clientCache.set(cacheKey, {
       client,
-      accessToken,
+      accessTokenEnc,
       keyEnc: account.apiKeyEnc,
+      broker: account.broker,
     });
 
     return client;
