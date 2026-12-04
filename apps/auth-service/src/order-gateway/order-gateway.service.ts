@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BrokerClientFactory } from '../brokers/broker-client.factory';
 import { IBrokerClient, OrderIntent, OrderParams } from '../brokers/interfaces/broker-client.interface';
 import { withKiteRetry } from '../brokers/kite-errors';
+import { getCachedLtp } from '../common/utils/ltp-cache';
 import {
   DEFAULT_MAX_ORDER_QTY,
   appliesQtyLimits,
@@ -303,12 +304,15 @@ export class OrderGateway {
     let price =
       Number(params.price) || Number(params.triggerPrice) || Number(estimatedPrice) || 0;
     if (price <= 0) {
-      // MARKET entry without a price: look one up rather than skip the fat-finger guard.
+      // MARKET entry without a price: prefer fresh websocket tick LTP before falling back to REST getLTP.
       const key = `${params.exchange}:${params.symbol}`;
-      try {
-        price = Number((await client.getLTP([key]))[key]) || 0;
-      } catch {
-        price = 0;
+      price = getCachedLtp(key, 5_000) || 0;
+      if (price <= 0) {
+        try {
+          price = Number((await client.getLTP([key]))[key]) || 0;
+        } catch {
+          price = 0;
+        }
       }
       if (price <= 0) {
         throw this.reject(

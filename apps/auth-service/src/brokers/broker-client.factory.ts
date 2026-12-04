@@ -88,6 +88,8 @@ class ZerodhaClient implements IBrokerClient {
   private apiKey: string;
   private accessToken: string | null;
   private limiter: KiteRateLimiter;
+  private positionsCache: { data: Position[]; expiresAt: number } | null = null;
+  private positionsInflight: Promise<Position[]> | null = null;
 
   constructor(apiKey: string, accessToken: string | null) {
     this.apiKey = apiKey;
@@ -145,6 +147,25 @@ class ZerodhaClient implements IBrokerClient {
   }
 
   async getPositions(): Promise<Position[]> {
+    const now = Date.now();
+    if (this.positionsCache && this.positionsCache.expiresAt > now) {
+      return this.positionsCache.data;
+    }
+    if (this.positionsInflight) {
+      return this.positionsInflight;
+    }
+    this.positionsInflight = this.fetchPositionsUncached()
+      .then((data) => {
+        this.positionsCache = { data, expiresAt: Date.now() + 2_000 };
+        return data;
+      })
+      .finally(() => {
+        this.positionsInflight = null;
+      });
+    return this.positionsInflight;
+  }
+
+  private async fetchPositionsUncached(): Promise<Position[]> {
     try {
       let positions: any = null;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -362,6 +383,7 @@ class ZerodhaClient implements IBrokerClient {
       }
 
       const response = await this.kite.placeOrder(variety, orderPayload);
+      this.positionsCache = null;
 
       console.log('Zerodha Order Success:', response.order_id);
       return response.order_id;

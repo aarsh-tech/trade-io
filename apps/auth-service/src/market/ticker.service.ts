@@ -7,6 +7,7 @@ import { canonicalKey, INDEX_INSTRUMENTS, InstrumentStore } from '../brokers/ins
 import { TokenException, toKiteError } from '../brokers/kite-errors';
 import { clearObservedClosed, isMarketWindow, isTradingDay, istParts, markObservedClosed } from './market-calendar';
 import { CLOSED_FEED, FeedState, FeedStatus, MarketTick, OrderUpdateEvent } from './market-tick';
+import { setCachedLtp } from '../common/utils/ltp-cache';
 
 /** Kite allows at most 3000 instruments per websocket connection. */
 const MAX_TOKENS_PER_TICKER = 3000;
@@ -683,13 +684,16 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
           const info = lookupTokenInfo(tick.instrument_token);
           if (!info || !tick.last_price) continue;
 
+          const key = `${info.exchange}:${info.symbol}`;
+          setCachedLtp(key, tick.last_price, now);
+
           if (tick.exchange_timestamp instanceof Date) {
             state.lastExchangeTs = tick.exchange_timestamp.toISOString();
           }
 
           if (legacy) {
             legacy[info.symbol] = tick.last_price;
-            legacy[`${info.exchange}:${info.symbol}`] = tick.last_price;
+            legacy[key] = tick.last_price;
           }
 
           if (quotes) {
@@ -697,7 +701,7 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
             const change = close ? tick.last_price - close : null;
             const exchangeTs = tick.exchange_timestamp instanceof Date ? tick.exchange_timestamp.toISOString() : null;
             quotes.push({
-              key: `${info.exchange}:${info.symbol}`,
+              key,
               symbol: info.symbol,
               exchange: info.exchange,
               ltp: tick.last_price,

@@ -262,7 +262,15 @@ export class MarketService {
 
   // ── F&O Stocks List with Official Lot Sizes & Prices ──────────────────────
 
+  private foStocksCache = new Map<string, { data: any[]; timestamp: number }>();
+  private nfoLotSizeMap: { data: Map<string, number>; count: number } | null = null;
+
   async getFoStocks(userId: string) {
+    const cachedFo = this.foStocksCache.get(userId);
+    if (cachedFo && Date.now() - cachedFo.timestamp < 30_000) {
+      return cachedFo.data;
+    }
+
     const account = await this.prisma.brokerAccount.findFirst({
       where: { userId, isActive: true, accessToken: { not: null } },
     });
@@ -318,12 +326,16 @@ export class MarketService {
         // Lot sizes come from the shared daily instrument master (one string exchange, cached).
         try {
           const nfoInstruments = await client.getInstruments('NFO');
-          const lotBySymbol = new Map<string, number>();
-          for (const inst of nfoInstruments) {
-            if (!(inst.lot_size > 0)) continue;
-            if (inst.name && !lotBySymbol.has(inst.name)) lotBySymbol.set(inst.name, inst.lot_size);
-            if (!lotBySymbol.has(inst.tradingsymbol)) lotBySymbol.set(inst.tradingsymbol, inst.lot_size);
+          if (!this.nfoLotSizeMap || this.nfoLotSizeMap.count !== nfoInstruments.length) {
+            const lotBySymbol = new Map<string, number>();
+            for (const inst of nfoInstruments) {
+              if (!(inst.lot_size > 0)) continue;
+              if (inst.name && !lotBySymbol.has(inst.name)) lotBySymbol.set(inst.name, inst.lot_size);
+              if (!lotBySymbol.has(inst.tradingsymbol)) lotBySymbol.set(inst.tradingsymbol, inst.lot_size);
+            }
+            this.nfoLotSizeMap = { data: lotBySymbol, count: nfoInstruments.length };
           }
+          const lotBySymbol = this.nfoLotSizeMap.data;
           foStocks.forEach(stock => {
             const lot = lotBySymbol.get(stock.symbol);
             if (lot) stock.lotSize = lot;
@@ -331,6 +343,7 @@ export class MarketService {
         } catch (e: any) {
           this.logger.warn(`F&O lot sizes not refreshed: ${e?.message || e}`);
         }
+        this.foStocksCache.set(userId, { data: foStocks, timestamp: Date.now() });
       } catch (e: any) {
         this.logger.warn(`Failed to fetch live quotes for F&O stocks: ${e instanceof Error ? e.message : e}`);
       }
