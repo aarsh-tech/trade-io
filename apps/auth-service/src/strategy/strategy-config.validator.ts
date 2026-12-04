@@ -52,6 +52,10 @@ const RANGES: [string, string, number, number, boolean][] = [
   ['minRvol', 'Volume multiple (RVOL)', 0.5, 100, false],
   ['stopAtrFraction', 'Stop (x ATR)', 0.05, 1, false],
   ['stopPct', 'Stop distance (%)', 0.3, 5, false],
+  ['stopAtrMult', 'Stop multiplier (x ATR%)', 0, 2, false],
+  ['stopMinPct', 'Min stop distance (%)', 0.3, 5, false],
+  ['stopMaxPct', 'Max stop distance (%)', 0.3, 6, false],
+  ['maxGapPct', 'Max opening gap (%)', 0, 50, false],
   ['targetR', 'Target (x stop)', 0, 20, false],
   ['breakevenAtR', 'Stop to entry at (x stop)', 0, 20, false],
   ['breakevenLockR', 'Profit locked at that step (x stop)', 0, 20, false],
@@ -140,6 +144,7 @@ export function validateStrategyConfig(type: string, config: Cfg): string[] {
   pair('minPremium', 'maxPremium', 'Min premium must not exceed max premium');
   pair('minPremiumNifty', 'maxPremiumNifty', 'Min NIFTY premium must not exceed max NIFTY premium');
   pair('minPremiumSensex', 'maxPremiumSensex', 'Min SENSEX premium must not exceed max SENSEX premium');
+  pair('stopMinPct', 'stopMaxPct', 'Min stop distance (%) must not exceed max stop distance (%)');
   if (isSet(config.target1RR) && isSet(config.target2RR) && num(config.target2RR) <= num(config.target1RR)) {
     errors.push('Target 2 R-multiple must be greater than Target 1');
   }

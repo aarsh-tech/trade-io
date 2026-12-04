@@ -248,8 +248,13 @@ interface OiState {
 
 interface ResolvedConfig {
   setup: Setup;
-  /** FADE: stop distance as % of the fill. */
+  /** FADE: fixed stop distance as % of the fill (used directly when stopAtrMult is 0 or baseline unavailable). */
   stopPct: number;
+  /** FADE: volatility-scaled SL% = clamp(stopAtrMult * (ATR / prevClose * 100), stopMinPct, stopMaxPct); 0 = off. */
+  stopAtrMult: number;
+  stopMinPct: number;
+  stopMaxPct: number;
+  maxGapPct: number;
   /** FADE: when the day's high (short) / low (long) is beyond the stopPct stop but within this % of the price, the stop goes just past it (0 = off). See WICK_STOP_BUFFER_PCT. */
   wickStopMaxPct: number;
   /** FADE: target at this multiple of the stop distance (0 = no target). */
@@ -546,6 +551,18 @@ export function wickStop(c: Pick<Candidate, 'side' | 'first' | 'candles' | 'seen
   return { sl, dist, extreme, pct };
 }
 
+/** Resolves a stock's FADE stop distance %: ATR-scaled & clamped when stopAtrMult > 0, else fixed stopPct. */
+export function fadeStopPct(
+  cfg: { stopPct: number; stopAtrMult: number; stopMinPct: number; stopMaxPct: number },
+  baseline?: Pick<Baseline, 'atr' | 'prevClose'> | null,
+): number {
+  if (cfg.stopAtrMult > 0 && baseline && baseline.atr > 0 && baseline.prevClose > 0) {
+    const atrPct = (baseline.atr / baseline.prevClose) * 100;
+    return Math.min(cfg.stopMaxPct, Math.max(cfg.stopMinPct, atrPct * cfg.stopAtrMult));
+  }
+  return cfg.stopPct;
+}
+
 /** TREND: from the price to the day low/high, at least TREND_MIN_STOP_PCT away. */
 const trendStopDistance = (c: { stopLevel: number; side: Side }, px: number) => Math.max((px * TREND_MIN_STOP_PCT) / 100, (px - c.stopLevel) * (c.side === 'LONG' ? 1 : -1));
 /** IST minutes since midnight as HH:MM. */
@@ -718,8 +735,14 @@ export class StocksInPlayEngine {
       this.log(state, `▶ OI build-up live (${sides}) started | ${mode}`);
       this.log(state, `⚙ Every minute ${hhmmText(OI_LIVE_FIRST_HHMM)}–${hhmmText(OI_LIVE_LAST_HHMM)} from the live OI board (every F&O stock): ${config.allowShorts ? `SHORT when the price is >= ${OI_LIVE_MIN_PRICE_PCT}% below yesterday's close and futures OI is >= ${OI_LIVE_MIN_OI_PCT}% above yesterday's` : ''}${config.allowShorts && config.allowLongs ? ' | ' : ''}${config.allowLongs ? `BUY when the price is >= ${OI_LIVE_MIN_PRICE_PCT}% above yesterday's close and futures OI is >= ${OI_LIVE_MIN_OI_PCT}% above yesterday's` : ''} | The first stock to qualify takes the day (biggest OI rise if several in one minute); stocks at their price band are skipped | Stop ${config.stopPct}% at Zerodha | Target ${config.targetR > 0 ? `${config.targetR}R (${(config.stopPct * config.targetR).toFixed(2)}%)` : 'none'} | Max loss/trade ₹${config.stopLossRs} | 1 trade/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
     } else if (config.setup === 'FADE') {
+      const stopDesc = config.stopAtrMult > 0
+        ? `${config.stopAtrMult}x ATR% (${config.stopMinPct}%–${config.stopMaxPct}%)`
+        : `${config.stopPct}%`;
+      const targetDesc = config.targetR > 0
+        ? (config.stopAtrMult > 0 ? `${config.targetR}R` : `${config.targetR}R (${(config.stopPct * config.targetR).toFixed(2)}%)`)
+        : 'none';
       this.log(state, `▶ In-play Fade (${config.allowLongs ? 'short + long' : 'short'}) started | ${mode}`);
-      this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close and whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to 09:45 where MFI, Stochastic, Bollinger or CMF turns down from overbought | Stop ${config.stopPct}%${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${config.targetR > 0 ? `${config.targetR}R (${(config.stopPct * config.targetR).toFixed(2)}%)` : 'none'} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${config.profitLock ? ' | Profit lock: +0.5R at +1.5R, +1.5R at +2.5R' : ''}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ₹${config.stopLossRs} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
+      this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close${config.maxGapPct > 0 ? ` (gap <= ${config.maxGapPct}%)` : ''} and whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to 09:45 where MFI, Stochastic, Bollinger or CMF turns down from overbought | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${config.profitLock ? ' | Profit lock: +0.5R at +1.5R, +1.5R at +2.5R' : ''}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ₹${config.stopLossRs} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
       if (config.pickerFallback) this.log(state, `⚙ No candidate at 09:20 → your Intraday Stock Picker (EMA-VWAP) runs for the rest of the day instead (still 1 trade/day: the fade has none that day)`);
       if (config.allowLongs) this.log(state, `⚙ Longs: stocks that opened BELOW yesterday's close with the same volume | on an oversold turn-up (MFI, Stochastic, Bollinger or CMF) from 09:20 to 09:45, BUY only when price breaks the first 5m candle's high within 30 min | same stop, target and stop ladder | ${config.maxPositions} trade(s) a day over both sides: the first entry, short or long, takes it`);
       if (config.runShort) this.log(state, `⚙ Run-up short add-on: any liquid stock up >= ${RUN_MIN_UP_PCT}% from today's open with >= ${RUN_MIN_VOL_X}x its usual volume so far | SHORT on the same overbought rollover on a 5m close from 09:30 to 10:15 | same stop, target and stop ladder | ${RUN_MAX_TRADES} extra trade a day, on top of the fade's ${config.maxPositions}`);
@@ -800,9 +823,15 @@ export class StocksInPlayEngine {
     const perSideTrades = oi || oiLive ? 1 : Math.min(5, Math.floor(num(raw.maxPositions, fade || trend ? 1 : 2)));
     // OI_LIVE: no breakeven step and no target by default (hold to 15:05, as tested on 23 Nov 2026).
     const breakevenAtR = Math.min(20, numOrZero(raw.breakevenAtR, oiLive ? 0 : 1));
+    const stopMinPct = Math.min(5, Math.max(0.3, num(raw.stopMinPct, 1.0)));
+    const stopMaxPct = Math.min(6, Math.max(stopMinPct, num(raw.stopMaxPct, 2.5)));
     return {
       setup,
       stopPct: Math.min(5, Math.max(0.3, num(raw.stopPct, oi ? 1 : oiLive ? 1.8 : 1.2))),
+      stopAtrMult: fade ? Math.min(2, numOrZero(raw.stopAtrMult, 0)) : 0,
+      stopMinPct,
+      stopMaxPct,
+      maxGapPct: fade ? Math.min(50, numOrZero(raw.maxGapPct, 0)) : 0,
       targetR: Math.min(20, numOrZero(raw.targetR, oiLive ? 0 : 3)),
       breakevenAtR,
       breakevenLockR: Math.min(numOrZero(raw.breakevenLockR, 0.2), breakevenAtR * 0.8),
@@ -826,6 +855,18 @@ export class StocksInPlayEngine {
       watchCount: Math.min(10, Math.floor(num(raw.watchCount, 1))),
       withGapOnly: raw.withGapOnly !== false,
     };
+  }
+
+  private baselineForRecovery(state: EngineState, symbol: string): Baseline | null {
+    const day = getIstDateStr(new Date());
+    const cached = state.baselines?.get(symbol) ?? (this.sharedBaselines?.day === day ? this.sharedBaselines.data.get(symbol) : undefined);
+    if (cached) return cached;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.baselineFile(day), 'utf8')) as Record<string, Baseline>;
+      return raw[symbol] ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /** Re-adopts every stock position this strategy opened today (LIVE: broker, PAPER: saved orders). */
@@ -857,10 +898,13 @@ export class StocksInPlayEngine {
       const sign = pos.side === 'LONG' ? -1 : 1;
       // Without a saved SL, cap the loss at the configured max loss for the quantity held.
       const sl = pos.slPrice && pos.slPrice > 0 ? pos.slPrice : roundTo(pos.avgPrice + sign * state.config.stopLossRs / pos.qty, tick, pos.side === 'LONG' ? 'down' : 'up');
-      // FADE, OI and OI_LIVE: the target and breakeven come from the fixed % stop, so they are rebuilt from the fill alone.
+      // FADE, OI and OI_LIVE: the target and breakeven come from the stop %, so they are rebuilt from the fill (plus today's cached ATR baseline when ATR-scaled).
       const fade = state.config.setup === 'FADE';
       const pctStop = fade || state.config.setup === 'OI' || state.config.setup === 'OI_LIVE';
-      const pctDist = (pos.avgPrice * state.config.stopPct) / 100;
+      const baseline = fade && state.config.stopAtrMult > 0 ? this.baselineForRecovery(state, pos.symbol) : null;
+      const pctDist = fade && state.config.stopAtrMult > 0 && !baseline && pos.slPrice && pos.slPrice > 0 && (sl - pos.avgPrice) * sign > 0
+        ? Math.abs(pos.avgPrice - sl)
+        : (pos.avgPrice * (fade ? fadeStopPct(state.config, baseline) : state.config.stopPct)) / 100;
       // FADE wick stop: a saved stop still on the loss side and wider than the % stop is the original stop, so it is 1R. Once a profit lock has moved it, the original distance is not known and the % distance is used (later lock steps then come sooner).
       const wickDist = fade && state.config.wickStopMaxPct > 0 && (sl - pos.avgPrice) * sign > pctDist ? Math.abs(pos.avgPrice - sl) : null;
       const stopDist = wickDist !== null ? wickDist : pctStop ? pctDist : Math.abs(pos.avgPrice - sl);
@@ -1378,6 +1422,7 @@ export class StocksInPlayEngine {
     }
 
     const list: Candidate[] = [];
+    const gapSkipped: string[] = [];
     for (const [sym, b] of eligible) {
       const f = firsts.get(sym);
       if (!f || !(f.v > 0)) continue;
@@ -1393,6 +1438,11 @@ export class StocksInPlayEngine {
         // Gap up -> short, gap down -> long (fadeLongs only); any first-candle colour.
         const side: Side | null = f.o > b.prevClose ? 'SHORT' : f.o < b.prevClose && cfg.allowLongs ? 'LONG' : null;
         if (!side || state.tradedSymbols.has(sym)) continue;
+        const signedGapPct = (f.o / b.prevClose - 1) * 100;
+        if (cfg.maxGapPct > 0 && Math.abs(signedGapPct) > cfg.maxGapPct) {
+          gapSkipped.push(`${sym} (${signedGapPct >= 0 ? '+' : ''}${signedGapPct.toFixed(1)}%, ${rvol.toFixed(1)}x)`);
+          continue;
+        }
         list.push({ symbol: sym, side, level: side === 'SHORT' ? f.c : f.h, stopDist: 0, rvol, tick: b.tick || 0.05, first: f, ltp: null, ltpAt: 0, done: false, candles: histories.get(sym)?.candles ?? null, candlesAt: histories.get(sym)?.at ?? 0, checkedThrough: 0, armedUntil: 0, stopLevel: 0, crossSeen: new Set() });
         continue;
       }
@@ -1405,6 +1455,9 @@ export class StocksInPlayEngine {
       list.push({ symbol: sym, side, level: side === 'SHORT' ? f.l : f.h, stopDist: Math.max(tick * 4, cfg.stopAtrFraction * b.atr), rvol, tick, first: f, ltp: null, ltpAt: 0, done: false, candles: null, candlesAt: 0, checkedThrough: 0, armedUntil: 0, stopLevel: 0, crossSeen: new Set() });
     }
     // NSE surveillance (ASM/GSM) stocks are never traded: dropped before ranking so they take no candidate slot.
+    if (gapSkipped.length > 0) {
+      this.log(state, `⏭ Skipped (> ${cfg.maxGapPct}% max gap): ${gapSkipped.slice(0, 8).join(', ')}${gapSkipped.length > 8 ? ` and ${gapSkipped.length - 8} more` : ''}`);
+    }
     const surv = await this.surveillanceFor(state, 500);
     const restricted = surv ? list.filter((c) => surv.bySymbol.has(c.symbol)).sort((a, b) => b.rvol - a.rvol) : [];
     if (restricted.length > 0) {
@@ -2724,13 +2777,14 @@ export class StocksInPlayEngine {
     const trend = cfg.setup === 'TREND';
     // TREND: from the price to the day low/high (at least TREND_MIN_STOP_PCT), re-based on the real fill below.
     const trendStopDist = (px: number) => trendStopDistance(c, px);
-    // ORB: a fixed ₹ distance from the ATR. FADE: a fixed % of the price (re-based on the real fill below).
+    // ORB: a fixed ₹ distance from the ATR. FADE: ATR-scaled or fixed % of the price (re-based on the real fill below).
     const dayOpenMs = new Date(`${getIstDateStr(now)}T09:15:00.000+05:30`).getTime();
-    // FADE wick stop: past the day's high/low when that is beyond the % stop but within wickStopMaxPct. It then is the stop distance (1R) for the size, the room check and the exits.
-    const wick = fade ? wickStop(c, ltp, cfg.stopPct, cfg.wickStopMaxPct, dayOpenMs) : null;
+    const baseStopPct = fade ? fadeStopPct(cfg, state.baselines?.get(c.symbol)) : cfg.stopPct;
+    // FADE wick stop: past the day's high/low when that is beyond the base stop but within wickStopMaxPct. It then is the stop distance (1R) for the size, the room check and the exits.
+    const wick = fade ? wickStop(c, ltp, baseStopPct, cfg.wickStopMaxPct, dayOpenMs) : null;
     c.wickSl = wick ? wick.sl : null;
     const oiLive = cfg.setup === 'OI_LIVE';
-    const stopDist = wick ? wick.dist : fade || oiLive ? (ltp * cfg.stopPct) / 100 : trend ? trendStopDist(ltp) : c.stopDist;
+    const stopDist = wick ? wick.dist : fade || oiLive ? (ltp * baseStopPct) / 100 : trend ? trendStopDist(ltp) : c.stopDist;
     // Zerodha refuses a stop order outside the day's price band; checked on the SL-limit price, a little beyond the trigger. The % stop is used then.
     if (wick) {
       const lim = wick.sl * (c.side === 'SHORT' ? 1.005 : 0.995);
@@ -2738,10 +2792,10 @@ export class StocksInPlayEngine {
         this.log(state, `⏭ ${c.symbol} skipped: the stop past the day's ${c.side === 'SHORT' ? 'high' : 'low'} ₹${wick.sl.toFixed(2)} is at or past the ${c.side === 'SHORT' ? 'upper' : 'lower'} circuit ₹${(c.side === 'SHORT' ? c.upperCircuit : c.lowerCircuit)!.toFixed(2)} (Zerodha would refuse the stop order).`);
         return;
       }
-      this.log(state, `📐 ${c.symbol} stop ₹${wick.sl.toFixed(2)}: just past the day's ${c.side === 'SHORT' ? 'high' : 'low'} ₹${wick.extreme.toFixed(2)} (${wick.pct.toFixed(2)}% from ₹${ltp.toFixed(2)}, instead of ${cfg.stopPct}%).`);
+      this.log(state, `📐 ${c.symbol} stop ₹${wick.sl.toFixed(2)}: just past the day's ${c.side === 'SHORT' ? 'high' : 'low'} ₹${wick.extreme.toFixed(2)} (${wick.pct.toFixed(2)}% from ₹${ltp.toFixed(2)}, instead of ${baseStopPct.toFixed(2)}%).`);
     } else if (fade && cfg.wickStopMaxPct > 0) {
       const far = wickStop(c, ltp, 0, 100, dayOpenMs);
-      this.log(state, `📐 ${c.symbol} stop stays at ${cfg.stopPct}%: the day's ${c.side === 'SHORT' ? 'high' : 'low'} ₹${far ? far.extreme.toFixed(2) : '—'} is ${far ? `${far.pct.toFixed(2)}% away` : 'unknown'} (${far && far.pct > cfg.wickStopMaxPct ? `more than ${cfg.wickStopMaxPct}%` : 'inside the % stop'}).`);
+      this.log(state, `📐 ${c.symbol} stop stays at ${baseStopPct.toFixed(2)}%: the day's ${c.side === 'SHORT' ? 'high' : 'low'} ₹${far ? far.extreme.toFixed(2) : '—'} is ${far ? `${far.pct.toFixed(2)}% away` : 'unknown'} (${far && far.pct > cfg.wickStopMaxPct ? `more than ${cfg.wickStopMaxPct}%` : 'inside the % stop'}).`);
     }
 
     // ORB and the FADE long enter on a level break and must not chase it; the FADE short and TREND enter at market on the candle close by design.
@@ -2863,7 +2917,8 @@ export class StocksInPlayEngine {
     // FADE wick stop: the price chosen when the order was sized stays the stop (the quantity was sized to it); 1R is its distance from the real fill.
     const wickSl = fade && c.wickSl != null && (fill.price - c.wickSl) * sign > 0 ? c.wickSl : null;
     const oiLive = cfg.setup === 'OI_LIVE';
-    const fillStopDist = wickSl !== null ? Math.abs(fill.price - wickSl) : fade || oiLive ? (fill.price * cfg.stopPct) / 100 : trend ? trendStopDistance(c, fill.price) : c.stopDist;
+    const baseStopPct = fade ? fadeStopPct(cfg, state.baselines?.get(c.symbol)) : cfg.stopPct;
+    const fillStopDist = wickSl !== null ? Math.abs(fill.price - wickSl) : fade || oiLive ? (fill.price * baseStopPct) / 100 : trend ? trendStopDistance(c, fill.price) : c.stopDist;
     const sl = wickSl !== null ? wickSl : roundTo(fill.price - sign * fillStopDist, c.tick, c.side === 'LONG' ? 'down' : 'up');
     // Target rounded toward the entry, so it is never further than targetR x the stop.
     const target = (fade || oiLive) && cfg.targetR > 0 ? roundTo(fill.price + sign * cfg.targetR * fillStopDist, c.tick, c.side === 'LONG' ? 'down' : 'up') : null;
@@ -2899,8 +2954,8 @@ export class StocksInPlayEngine {
         srText = '';
       }
     }
-    this.log(state, `📋 Placed Trade: NSE:${c.symbol} — ${c.side} Entry: ₹${fill.price.toFixed(2)} | Qty: ${fill.qty} | SL: ₹${sl.toFixed(2)} (risk ₹${(Math.abs(fill.price - sl) * fill.qty).toFixed(2)}) | ${exitPlan} | ${c.run ? `Run-up add-on trade (${RUN_MAX_TRADES} extra a day)` : `Trade ${this.fadeTrades(state)}/${cfg.maxPositions}${this.fadeTrades(state) > cfg.maxPositions ? ` (re-entry ${state.reentriesToday}/${cfg.fadeReentries})` : ''}`} | Order ${fill.orderId}${srText}`);
-    logSignal('ENTRY', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: cfg.setup, symbol: c.symbol, side: c.side, level: c.level, entry: fill.price, sl, target, qty: fill.qty, rvol: c.rvol, ...(fade ? { stopMode: wickSl !== null ? 'WICK' : 'PERCENT', stopPctOfFill: Number(((Math.abs(fill.price - sl) / fill.price) * 100).toFixed(3)) } : {}), ...(srZones ? { srZones } : {}), isPaper: state.isPaperTrade });
+    this.log(state, `📋 Placed Trade: NSE:${c.symbol} — ${c.side} Entry: ₹${fill.price.toFixed(2)} | Qty: ${fill.qty} | SL: ₹${sl.toFixed(2)} (risk ₹${(Math.abs(fill.price - sl) * fill.qty).toFixed(2)}${fade ? `, ${((Math.abs(fill.price - sl) / fill.price) * 100).toFixed(2)}%${wickSl === null && cfg.stopAtrMult > 0 ? ' ATR' : ''}` : ''}) | ${exitPlan} | ${c.run ? `Run-up add-on trade (${RUN_MAX_TRADES} extra a day)` : `Trade ${this.fadeTrades(state)}/${cfg.maxPositions}${this.fadeTrades(state) > cfg.maxPositions ? ` (re-entry ${state.reentriesToday}/${cfg.fadeReentries})` : ''}`} | Order ${fill.orderId}${srText}`);
+    logSignal('ENTRY', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: cfg.setup, symbol: c.symbol, side: c.side, level: c.level, entry: fill.price, sl, target, qty: fill.qty, rvol: c.rvol, ...(fade ? { stopMode: wickSl !== null ? 'WICK' : cfg.stopAtrMult > 0 ? 'ATR_PCT' : 'PERCENT', stopPctOfFill: Number(((Math.abs(fill.price - sl) / fill.price) * 100).toFixed(3)) } : {}), ...(srZones ? { srZones } : {}), isPaper: state.isPaperTrade });
 
     if (state.isPaperTrade) {
       await this.recordPaperOrder(state, c.symbol, entrySide === 'BUY' ? 'SELL' : 'BUY', p.qty, sl, `${fill.orderId}_SL`, 'SL', 'OPEN', sl);

@@ -48,8 +48,12 @@ export interface StrategyFormState {
   sipWatchCount: string;
   /** TREND: never short a gap-up stock or buy a gap-down one. */
   sipWithGapOnly: boolean;
-  /** FADE: stop as % of the fill, target in multiples of the stop, stop to entry at this multiple ("0" = off). */
+  /** FADE: fixed stop % (when ATR mult is 0), ATR-scaled SL% multiplier (0 = off) & min/max %, target & breakeven in R. */
   sipStopPct: string;
+  sipStopAtrMult: string;
+  sipStopMinPct: string;
+  sipStopMaxPct: string;
+  sipMaxGapPct: string;
   sipTargetR: string;
   sipBreakevenAtR: string;
   /** FADE: profit locked by that first stop move, in x stop (0 = the entry). */

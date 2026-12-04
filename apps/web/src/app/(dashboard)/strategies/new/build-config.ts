@@ -27,6 +27,10 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
       }),
       ...(fade && {
         stopPct: Number(form.sipStopPct || 1.2),
+        stopAtrMult: orZero(form.sipStopAtrMult, 0),
+        stopMinPct: Number(form.sipStopMinPct || 1.0),
+        stopMaxPct: Number(form.sipStopMaxPct || 2.5),
+        maxGapPct: orZero(form.sipMaxGapPct, 0),
         targetR: orZero(form.sipTargetR, 3),
         breakevenAtR: orZero(form.sipBreakevenAtR, 1),
         breakevenLockR: orZero(form.sipBreakevenLockR, 0.2),

@@ -445,7 +445,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
             <p className="text-xs font-semibold text-foreground">How a trade is managed</p>
             <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
               <li>Entry is a market SHORT right after the 5-minute close that gave the signal.</li>
-              <li>The stop-loss is placed on the exchange at once, the stop distance below above the fill.</li>
+              <li>The stop-loss is placed on the exchange at once: {Number(form.sipStopAtrMult || 0) > 0 ? `${form.sipStopAtrMult}x each stock's 14-day ATR% (clamped ${form.sipStopMinPct || 1.0}%–${form.sipStopMaxPct || 2.5}%)` : `${form.sipStopPct || 1.2}%`} from the fill.</li>
               <li>The target is watched by the strategy; when price reaches it the short is covered at market.</li>
               <li>Once the trade is in profit by the breakeven step, the exchange stop is moved to the entry price.</li>
               {form.sipProfitLock !== false && <li>Profit lock: at +1.5x the stop the exchange stop moves to lock +0.5x; at +2.5x it locks +1.5x.</li>}
@@ -457,16 +457,16 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
           </div>
           <div className="mb-4 flex flex-wrap gap-2">
             {([
-              { label: "Recommended: ride to 15:05 + re-entry", stop: "1.2", tgt: "0", at: "0", lock: "0", pl: false, re: "2", text: "No target, no stop move, up to 2 re-entries. Backtest +₹105.9k / 2 years, worst month −₹3.3k, worst day −₹1.5k" },
-              { label: "Target 3x + breakeven (≈63% wins)", stop: "1.2", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "Backtest +₹51.1k / 2 years, worst month −₹1.8k" },
-              { label: "Highest win rate (≈72% wins)", stop: "1.8", tgt: "3", at: "0.5", lock: "0.2", pl: true, re: "0", text: "Backtest +₹5.5k / 2 years: wins often but earns almost nothing" },
+              { label: "Recommended: ATR-scaled SL + max 6% gap + 3x + BE", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "6", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "0.40x ATR% (1.0%–2.5%), max gap 6%, 3x target, BE at +1R -> +0.2R. Backtest: +₹79.3k, Max DD ₹3,081, Worst mo −₹1,155, PF 1.93" },
+              { label: "ATR-scaled SL (no gap cap)", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "0", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "0.40x ATR% (1.0%–2.5%), 3x target, BE at +1R -> +0.2R. Backtest: +₹84.1k, Max DD ₹3,303, PF 1.98" },
+              { label: "Fixed 1.2%: ride to 15:05 + re-entry", stop: "1.2", atr: "0", minP: "1.0", maxP: "2.5", gap: "0", tgt: "0", at: "0", lock: "0", pl: false, re: "2", text: "Fixed 1.2% SL, no target, up to 2 re-entries. Backtest +₹105.9k / 2 years, worst month −₹3.3k" },
             ] as const).map((p) => {
-              const active = form.sipStopPct === p.stop && form.sipTargetR === p.tgt && form.sipBreakevenAtR === p.at && (form.sipBreakevenLockR || "0") === p.lock && (form.sipProfitLock !== false) === p.pl && (form.sipFadeReentries || "0") === p.re;
+              const active = (form.sipStopAtrMult || "0") === p.atr && form.sipStopPct === p.stop && (form.sipMaxGapPct || "0") === p.gap && form.sipTargetR === p.tgt && form.sipBreakevenAtR === p.at && (form.sipBreakevenLockR || "0") === p.lock && (form.sipProfitLock !== false) === p.pl && (form.sipFadeReentries || "0") === p.re && (p.atr === "0" || ((form.sipStopMinPct || "1.0") === p.minP && (form.sipStopMaxPct || "2.5") === p.maxP));
               return (
                 <button
                   key={p.label}
                   type="button"
-                  onClick={() => { set("sipStopPct", p.stop); set("sipTargetR", p.tgt); set("sipBreakevenAtR", p.at); set("sipBreakevenLockR", p.lock); set("sipProfitLock", p.pl); set("sipFadeReentries", p.re); }}
+                  onClick={() => { set("sipStopPct", p.stop); set("sipStopAtrMult", p.atr); set("sipStopMinPct", p.minP); set("sipStopMaxPct", p.maxP); set("sipMaxGapPct", p.gap); set("sipTargetR", p.tgt); set("sipBreakevenAtR", p.at); set("sipBreakevenLockR", p.lock); set("sipProfitLock", p.pl); set("sipFadeReentries", p.re); }}
                   className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors hover:bg-muted ${active ? "border-primary bg-muted" : "border-border bg-card"}`}
                 >
                   <span className="block font-semibold text-foreground">{p.label}</span>
@@ -477,13 +477,49 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <NumberField
-              label="Stop distance"
+              label="ATR stop multiplier"
+              suffix="x ATR%"
+              decimal
+              min={0}
+              value={form.sipStopAtrMult}
+              onChange={(v) => set("sipStopAtrMult", v)}
+              hint="0.40 = 0.40x each stock's 14-day ATR% (clamped below). Set 0 to use the fixed % stop."
+            />
+            <NumberField
+              label="Min ATR stop"
+              suffix="% of entry"
+              decimal
+              min={0.3}
+              value={form.sipStopMinPct}
+              onChange={(v) => set("sipStopMinPct", v)}
+              hint="Floor when ATR multiplier > 0 (1.0% backtested)."
+            />
+            <NumberField
+              label="Max ATR stop"
+              suffix="% of entry"
+              decimal
+              min={0.3}
+              value={form.sipStopMaxPct}
+              onChange={(v) => set("sipStopMaxPct", v)}
+              hint="Cap when ATR multiplier > 0 (2.5% backtested)."
+            />
+            <NumberField
+              label="Max opening gap"
+              suffix="% (0 = off)"
+              decimal
+              min={0}
+              value={form.sipMaxGapPct}
+              onChange={(v) => set("sipMaxGapPct", v)}
+              hint="Skips extreme news-spike gaps above this % (6% cuts Max DD & worst month)."
+            />
+            <NumberField
+              label={Number(form.sipStopAtrMult || 0) > 0 ? "Fallback fixed stop" : "Stop distance"}
               suffix="% of entry"
               decimal
               min={0.3}
               value={form.sipStopPct}
               onChange={(v) => set("sipStopPct", v)}
-              hint="1.2% was backtested. 0.8% to 1.6% were also positive."
+              hint={Number(form.sipStopAtrMult || 0) > 0 ? "Used only if ATR mult is 0 or a stock has no ATR baseline." : "1.2% was backtested. 0.8% to 1.6% were also positive."}
             />
             <NumberField
               label="Target"
@@ -492,7 +528,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipTargetR}
               onChange={(v) => set("sipTargetR", v)}
-              hint={`3 = ${((Number(form.sipStopPct) || 1.2) * 3).toFixed(1)}% below the entry. 2 and 1.5 hit more often and earned less. 0 = no target.`}
+              hint={Number(form.sipStopAtrMult || 0) > 0 ? "3 = 3x that stock's ATR stop distance. 0 = no target." : `3 = ${((Number(form.sipStopPct) || 1.2) * 3).toFixed(1)}% below the entry. 2 and 1.5 hit more often and earned less. 0 = no target.`}
             />
             <NumberField
               label="Stop to entry at"
