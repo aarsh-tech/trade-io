@@ -13,7 +13,11 @@ import { Logger } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { socketOriginCheck } from '../common/utils/socket-cors';
 import { authenticateSocket } from '../common/utils/socket-auth';
-import { strategyEvents } from '../common/events';
+import {
+  setStrategySubscriberCount,
+  strategyEvents,
+  syncEmittedLogCursor,
+} from '../common/events';
 import { PrismaService } from '../prisma/prisma.service';
 import { Breakout15MinEngine } from './breakout15min.engine';
 import { EmaVwapCrossoverEngine } from './emavwap.engine';
@@ -38,15 +42,23 @@ export class StrategyGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   // Map socketId -> strategyId subscription
   private socketSubscriptions = new Map<string, string>();
+  private roomCounts = new Map<string, number>();
 
   constructor(
     private readonly jwtService: JwtService,
     private readonly prisma: PrismaService,
     private readonly moduleRef: ModuleRef,
   ) {
-    strategyEvents.on('strategy.update', (data: { strategyId: string; logs: string[]; state: any; orders?: any[] }) => {
+    strategyEvents.on('strategy.update', (data: { strategyId: string; logs?: string[]; logsDelta?: string[]; state: any; orders?: any[] }) => {
       this.broadcastStrategyUpdate(data.strategyId, data);
     });
+  }
+
+  private adjustRoomCount(strategyId: string, delta: number) {
+    const next = Math.max(0, (this.roomCounts.get(strategyId) ?? 0) + delta);
+    if (next === 0) this.roomCounts.delete(strategyId);
+    else this.roomCounts.set(strategyId, next);
+    setStrategySubscriberCount(strategyId, next);
   }
 
   handleConnection(client: Socket) {
@@ -65,6 +77,7 @@ export class StrategyGateway implements OnGatewayConnection, OnGatewayDisconnect
     if (strategyId) {
       client.leave(strategyId);
       this.socketSubscriptions.delete(client.id);
+      this.adjustRoomCount(strategyId, -1);
     }
     this.logger.log(`Client ${client.id} disconnected from strategy gateway`);
   }
@@ -87,10 +100,16 @@ export class StrategyGateway implements OnGatewayConnection, OnGatewayDisconnect
 
       // Leave previous room if any
       const prev = this.socketSubscriptions.get(client.id);
-      if (prev) client.leave(prev);
+      if (prev && prev !== data.strategyId) {
+        client.leave(prev);
+        this.adjustRoomCount(prev, -1);
+      }
 
-      client.join(data.strategyId);
-      this.socketSubscriptions.set(client.id, data.strategyId);
+      if (prev !== data.strategyId) {
+        client.join(data.strategyId);
+        this.socketSubscriptions.set(client.id, data.strategyId);
+        this.adjustRoomCount(data.strategyId, 1);
+      }
       this.logger.log(`Client ${client.id} subscribed to strategy room: ${data.strategyId}`);
 
       // Instantly emit the current in-memory engine state & logs so the client doesn't wait
@@ -109,6 +128,7 @@ export class StrategyGateway implements OnGatewayConnection, OnGatewayDisconnect
           if (engine) {
             logs = engine.getLogs ? engine.getLogs(data.strategyId) : [];
             state = (engine as any).getState ? (engine as any).getState(data.strategyId) : null;
+            if (logs.length > 0) syncEmittedLogCursor(data.strategyId, logs);
           }
 
           const strategyService = this.moduleRef.get(StrategyService, { strict: false });
@@ -154,9 +174,10 @@ export class StrategyGateway implements OnGatewayConnection, OnGatewayDisconnect
     return null;
   }
 
-  broadcastStrategyUpdate(strategyId: string, payload: { logs: string[]; state: any; orders?: any[] }) {
-    if (this.server) {
-      this.server.to(strategyId).emit('strategy-event', payload);
+  broadcastStrategyUpdate(strategyId: string, payload: { logs?: string[]; logsDelta?: string[]; state: any; orders?: any[] }) {
+    if (this.server && (this.roomCounts.get(strategyId) ?? 0) > 0) {
+      const { strategyId: _omit, ...wirePayload } = payload as any;
+      this.server.to(strategyId).emit('strategy-event', wirePayload);
     }
   }
 }

@@ -6,8 +6,8 @@ import { Breakout15MinConfig } from './dto/strategy.dto';
 import { autoSelectStock, getInstrumentTickSize } from './smart-stock-picker';
 import { OrderGateway } from '../order-gateway/order-gateway.service';
 import { OrderParams } from '../brokers/interfaces/broker-client.interface';
-import { strategyEvents } from '../common/events';
-import { MAX_ENGINE_LOGS, loadResumableLogs, pushEngineLog } from '../common/utils/engine-log';
+import { emitStrategyUpdate } from '../common/events';
+import { MAX_ENGINE_LOGS, loadResumableLogs, persistExecutionLogs, pushEngineLog } from '../common/utils/engine-log';
 import { TickerService } from '../market/ticker.service';
 import { findOpenPosition, protectionNotice, PositionUnknownError, recoverTodaysTrades } from './position-recovery';
 import { getLiveBrokerPosition, isSafeToExit, safeCancelPendingOrders, getCompletedBrokerExitDetails } from './broker-position-guard';
@@ -435,6 +435,7 @@ export class Breakout15MinEngine {
         where: { id: state.executionId },
         data: { status, stoppedAt: new Date(), logs: JSON.stringify(state.logs.slice(-MAX_ENGINE_LOGS)) },
       });
+      emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
     }
     // A day's normal end (COMPLETED) keeps autoStart so the strategy runs again next session; any stop clears it.
     const data = status === 'COMPLETED' ? { isActive: false } : { isActive: false, autoStart: false };
@@ -1225,16 +1226,12 @@ export class Breakout15MinEngine {
             state.currentPnlPct = 0;
             state.isParabolicActive = false;
 
-            strategyEvents.emit('strategy.update', {
-              strategyId: state.strategyId,
-              logs: state.logs,
-              state: this.getState(state.strategyId),
-            });
-            await this.persistLogs(state);
+            emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
+            await this.persistLogs(state, true);
 
             if (shouldStop) {
               this.log(state, stopReason);
-              await this.persistLogs(state);
+              await this.persistLogs(state, true);
               await this.stopWithStatus(state.strategyId, 'COMPLETED', stopReason);
             }
             return;
@@ -1955,11 +1952,7 @@ export class Breakout15MinEngine {
       // ── Real-Time WebSocket State Broadcast (500ms throttle) ─────────────
       if (now - (state.lastEmitTime || 0) >= 500) {
         state.lastEmitTime = now;
-        strategyEvents.emit('strategy.update', {
-          strategyId: state.strategyId,
-          logs: state.logs,
-          state: this.getState(state.strategyId),
-        });
+        emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
       }
 
       // ── Throttled Live P&L Logging (every 15 seconds) ─────────────────────
@@ -2258,11 +2251,7 @@ export class Breakout15MinEngine {
     state.currentPnlPct = 0;
 
     this.stopRealtimeMonitor(state);
-    strategyEvents.emit('strategy.update', {
-      strategyId: state.strategyId,
-      logs: state.logs,
-      state: this.getState(state.strategyId),
-    });
+    emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
 
     // Check Daily P&L Target or Max Loss Lock (One-and-Done)
     const targetRs = config.targetRs && config.targetRs > 0 ? config.targetRs : 1500;
@@ -3195,17 +3184,10 @@ export class Breakout15MinEngine {
     pushEngineLog(state.logs, `[${ts}] ${msg}`);
     this.logger.log(`[${state.executionId}] ${msg}`);
   }
-  private async persistLogs(state: StrategyState) {
+  private async persistLogs(state: StrategyState, force = false) {
     try {
-      await this.prisma.strategyExecution.update({
-        where: { id: state.executionId },
-        data: { logs: JSON.stringify(state.logs.slice(-MAX_ENGINE_LOGS)) },
-      });
-      strategyEvents.emit('strategy.update', {
-        strategyId: state.strategyId,
-        logs: state.logs,
-        state: this.getState(state.strategyId),
-      });
+      await persistExecutionLogs(this.prisma, state.executionId, state.logs, force);
+      emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
     } catch { }
   }
 

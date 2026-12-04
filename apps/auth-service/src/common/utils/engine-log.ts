@@ -3,11 +3,44 @@
  * of monitor lines, so the console on the strategy page never loses the morning's history.
  */
 export const MAX_ENGINE_LOGS = 1500;
+const DB_LOG_DEBOUNCE_MS = 15_000;
+
+const logSeq = new WeakMap<string[], number>();
+const dbPersistState = new WeakMap<string[], { seq: number; at: number }>();
+
+/** Monotonic count of lines pushed into `logs`, used to skip redundant DB writes and compute WS deltas. */
+export function getEngineLogSeq(logs: string[]): number {
+  return logSeq.get(logs) ?? logs.length;
+}
 
 /** Appends a line and drops only the oldest lines beyond the cap (never a big chunk at once). */
 export function pushEngineLog(logs: string[], line: string): void {
   logs.push(line);
   if (logs.length > MAX_ENGINE_LOGS) logs.splice(0, logs.length - MAX_ENGINE_LOGS);
+  logSeq.set(logs, (logSeq.get(logs) ?? logs.length - 1) + 1);
+}
+
+/**
+ * Persists execution logs to Postgres at most once per debounce window (15s) and only when new lines
+ * were added since the last write. Pass `force = true` on state transitions or shutdown.
+ */
+export async function persistExecutionLogs(
+  prisma: { strategyExecution: { update: (args: any) => Promise<any> } },
+  executionId: string,
+  logs: string[],
+  force = false,
+): Promise<void> {
+  const seq = getEngineLogSeq(logs);
+  const now = Date.now();
+  const prev = dbPersistState.get(logs);
+  if (prev && prev.seq === seq) return;
+  if (!force && prev && now - prev.at < DB_LOG_DEBOUNCE_MS) return;
+
+  dbPersistState.set(logs, { seq, at: now });
+  await prisma.strategyExecution.update({
+    where: { id: executionId },
+    data: { logs: JSON.stringify(logs.slice(-MAX_ENGINE_LOGS)) },
+  });
 }
 
 /**
@@ -28,7 +61,10 @@ export async function loadResumableLogs(
   if (!stale?.logs) return [];
   try {
     const parsed = JSON.parse(stale.logs);
-    return Array.isArray(parsed) ? parsed.slice(-MAX_ENGINE_LOGS) : [];
+    const lines = Array.isArray(parsed) ? parsed.slice(-MAX_ENGINE_LOGS) : [];
+    logSeq.set(lines, lines.length);
+    dbPersistState.set(lines, { seq: lines.length, at: Date.now() });
+    return lines;
   } catch {
     return [];
   }

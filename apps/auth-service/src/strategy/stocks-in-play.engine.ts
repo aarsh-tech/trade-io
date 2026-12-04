@@ -5,9 +5,9 @@ import { ModuleRef } from '@nestjs/core';
 import { BrokerClientFactory } from '../brokers/broker-client.factory';
 import { OrderParams } from '../brokers/interfaces/broker-client.interface';
 import { getSharedInstruments } from '../brokers/instrument-store';
-import { strategyEvents } from '../common/events';
+import { emitStrategyUpdate } from '../common/events';
 import { sendAlert } from '../common/utils/alert';
-import { loadResumableLogs, MAX_ENGINE_LOGS, pushEngineLog } from '../common/utils/engine-log';
+import { loadResumableLogs, MAX_ENGINE_LOGS, persistExecutionLogs, pushEngineLog } from '../common/utils/engine-log';
 import { NIFTY_500_UNIVERSE } from '../market/market.constants';
 import { TickerService } from '../market/ticker.service';
 import { OrderGateway } from '../order-gateway/order-gateway.service';
@@ -978,7 +978,7 @@ export class StocksInPlayEngine {
         where: { id: state.executionId },
         data: { status, stoppedAt: new Date(), logs: JSON.stringify(state.logs.slice(-MAX_ENGINE_LOGS)) },
       }).catch(() => undefined);
-      strategyEvents.emit('strategy.update', { strategyId, logs: state.logs, state: this.snapshot(state) });
+      emitStrategyUpdate(strategyId, state.logs, () => this.snapshot(state));
     }
     // A day's normal end (COMPLETED) keeps autoStart so the strategy runs again next session; any stop clears it.
     const data = status === 'COMPLETED' ? { isActive: false } : { isActive: false, autoStart: false };
@@ -3748,7 +3748,7 @@ export class StocksInPlayEngine {
 
     state.positions = state.positions.filter((x) => x !== p);
     this.armFadeReentry(state, p, reason, pnl);
-    strategyEvents.emit('strategy.update', { strategyId: state.strategyId, logs: state.logs, state: this.snapshot(state) });
+    emitStrategyUpdate(state.strategyId, state.logs, () => this.snapshot(state));
   }
 
   /** FADE: after a full stop-out (the original stop, at a loss) watch the same stock for a re-entry, if any are left today. */
@@ -3901,16 +3901,10 @@ export class StocksInPlayEngine {
     }
   }
 
-  private async persistLogs(state: EngineState) {
+  private async persistLogs(state: EngineState, force = false) {
     try {
-      const tail = state.logs[state.logs.length - 1];
-      const now = Date.now();
-      if (tail !== state.lastPersistedLogTail || now - (state.lastDbPersistTime || 0) >= 15_000) {
-        state.lastPersistedLogTail = tail;
-        state.lastDbPersistTime = now;
-        await this.prisma.strategyExecution.update({ where: { id: state.executionId }, data: { logs: JSON.stringify(state.logs.slice(-MAX_ENGINE_LOGS)) } });
-      }
-      strategyEvents.emit('strategy.update', { strategyId: state.strategyId, logs: state.logs, state: this.snapshot(state) });
+      await persistExecutionLogs(this.prisma, state.executionId, state.logs, force);
+      emitStrategyUpdate(state.strategyId, state.logs, () => this.snapshot(state));
     } catch { /* logging must not disturb trading */ }
   }
 }

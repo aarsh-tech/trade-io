@@ -3,8 +3,8 @@ import { BrokerClientFactory } from '../brokers/broker-client.factory';
 import { OrderParams } from '../brokers/interfaces/broker-client.interface';
 import { resolveIndex } from '../brokers/instrument-store';
 import { withKiteRetry } from '../brokers/kite-errors';
-import { strategyEvents } from '../common/events';
-import { loadResumableLogs, MAX_ENGINE_LOGS, pushEngineLog } from '../common/utils/engine-log';
+import { emitStrategyUpdate } from '../common/events';
+import { loadResumableLogs, MAX_ENGINE_LOGS, persistExecutionLogs, pushEngineLog } from '../common/utils/engine-log';
 import { TickerService } from '../market/ticker.service';
 import { OrderGateway } from '../order-gateway/order-gateway.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -600,13 +600,9 @@ export class EmaVwapCrossoverEngine {
 
       await this.prisma.strategyExecution.update({
         where: { id: state.executionId },
-        data: { status, stoppedAt: new Date(), logs: JSON.stringify(state.logs) },
+        data: { status, stoppedAt: new Date(), logs: JSON.stringify(state.logs.slice(-MAX_ENGINE_LOGS)) },
       });
-      strategyEvents.emit('strategy.update', {
-        strategyId: state.strategyId,
-        logs: state.logs,
-        state: this.getState(state.strategyId),
-      });
+      emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
     }
     // A day's normal end (COMPLETED) keeps autoStart so the strategy runs again next session; any stop clears it.
     const data = status === 'COMPLETED' ? { isActive: false } : { isActive: false, autoStart: false };
@@ -1180,12 +1176,8 @@ export class EmaVwapCrossoverEngine {
               state.profitLockStep = 0;
               state.slowTrail = false;
 
-              strategyEvents.emit('strategy.update', {
-                strategyId: state.strategyId,
-                logs: state.logs,
-                state: this.getState(state.strategyId),
-              });
-              await this.persistLogs(state);
+              emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
+              await this.persistLogs(state, true);
 
               if (shouldStopStrategy) {
                 await this.persistLogs(state);
@@ -2637,11 +2629,7 @@ export class EmaVwapCrossoverEngine {
       // ── Real-Time WebSocket State Broadcast (500ms throttle for UI live updates) ──
       if (now - (state.lastEmitTime || 0) >= 500) {
         state.lastEmitTime = now;
-        strategyEvents.emit('strategy.update', {
-          strategyId: state.strategyId,
-          logs: state.logs,
-          state: this.getState(state.strategyId),
-        });
+        emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
       }
 
       // ── Throttled Live P&L Logging (every 60 seconds) ───────────────────────
@@ -3474,14 +3462,10 @@ export class EmaVwapCrossoverEngine {
       state.isBookingPartial = false;
 
       this.stopRealtimeMonitor(state);
-      strategyEvents.emit('strategy.update', {
-        strategyId: state.strategyId,
-        logs: state.logs,
-        state: this.getState(state.strategyId),
-      });
+      emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
 
       if (shouldStopStrategy) {
-        await this.persistLogs(state);
+        await this.persistLogs(state, true);
         await this.stopWithStatus(state.strategyId, 'COMPLETED', stopReason);
       }
     } catch (e: any) {
@@ -3548,12 +3532,8 @@ export class EmaVwapCrossoverEngine {
               stopReason = `⛔ Max daily trade cap (${config.maxTradesPerDay}) reached. Auto-stopping strategy for today.`;
             }
 
-            strategyEvents.emit('strategy.update', {
-              strategyId: state.strategyId,
-              logs: state.logs,
-              state: this.getState(state.strategyId),
-            });
-            await this.persistLogs(state);
+            emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
+            await this.persistLogs(state, true);
             if (shouldStopStrategy) {
               await this.stopWithStatus(state.strategyId, 'COMPLETED', stopReason);
             }
@@ -4459,26 +4439,10 @@ export class EmaVwapCrossoverEngine {
     pushEngineLog(state.logs, `[${ts}] ${msg}`);
     this.logger.log(`[${state.executionId}] ${msg}`);
   }
-  private async persistLogs(state: StrategyState) {
+  private async persistLogs(state: StrategyState, force = false) {
     try {
-      const now = Date.now();
-      const logsChanged = state.logs.length !== (state.lastPersistedLogCount || 0);
-      const timeSinceDb = now - (state.lastDbPersistTime || 0);
-
-      if (logsChanged || timeSinceDb >= 15000) {
-        state.lastPersistedLogCount = state.logs.length;
-        state.lastDbPersistTime = now;
-        await this.prisma.strategyExecution.update({
-          where: { id: state.executionId },
-          data: { logs: JSON.stringify(state.logs.slice(-MAX_ENGINE_LOGS)) },
-        });
-      }
-
-      strategyEvents.emit('strategy.update', {
-        strategyId: state.strategyId,
-        logs: state.logs,
-        state: this.getState(state.strategyId),
-      });
+      await persistExecutionLogs(this.prisma, state.executionId, state.logs, force);
+      emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
     } catch { }
   }
   private getLatestCrossoverTodayDetails(idx: number, candles: Candle[], emas: (number | null)[], vwaps: (number | null)[], symbol?: string): { trend: 'LONG' | 'SHORT'; crossoverIdx: number; ema: number; vwap: number; crossoverTime: Date } | null {

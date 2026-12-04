@@ -206,8 +206,14 @@ export function useStrategyDetail(id: string) {
 
     socket.on(
       "strategy-event",
-      (payload: { logs?: string[]; state?: any; orders?: any[] }) => {
-        applyLogs(payload.logs);
+      (payload: { logs?: string[]; logsDelta?: string[]; state?: any; orders?: any[] }) => {
+        if (Array.isArray(payload.logsDelta)) {
+          if (payload.logsDelta.length > 0) {
+            setLiveLogs((prev) => [...prev, ...payload.logsDelta!].slice(-1500));
+          }
+        } else {
+          applyLogs(payload.logs);
+        }
         if (payload.state !== undefined) setLiveState(payload.state);
         if (payload.orders) {
           if (payload.orders.length > 0) {
