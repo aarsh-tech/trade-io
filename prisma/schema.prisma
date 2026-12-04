@@ -142,6 +142,7 @@ model StrategyExecution {
   strategy Strategy @relation(fields: [strategyId], references: [id], onDelete: Cascade)
   orders   Order[]
 
+  @@index([strategyId, startedAt])
   @@map("strategy_executions")
 }
 
@@ -188,6 +189,8 @@ model Order {
   @@unique([brokerAccountId, brokerOrderId])
   @@index([userId, createdAt])
   @@index([strategyId, createdAt])
+  @@index([userId, isPaperTrade, status, createdAt])
+  @@index([brokerAccountId, status, createdAt])
   @@map("orders")
 }
 
