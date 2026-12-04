@@ -62,6 +62,7 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
    */
   private dynamicSymbols = new Map<string, { day: string; symbols: Set<string> }>();
   private parsedStrategyConfigCache = new Map<string, { raw: string; symbols: string[] }>();
+  private lastOffHoursClearDay: string | null = null;
 
   private readonly istDayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
 
@@ -223,8 +224,9 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
 
   /** Aggregate each viewer's feed health across their accounts and push it to their sockets on change. */
   private publishFeedStatuses() {
-    this.verifyCalendarAgainstFeed();
     const marketOpen = this.isIndianMarketOpen();
+    if (!marketOpen && this.tickers.size === 0 && this.feedPublished.size === 0) return;
+    this.verifyCalendarAgainstFeed();
     const now = Date.now();
     const byUser = new Map<string, FeedStatus>();
     const rank: Record<FeedState, number> = { closed: 0, stale: 1, connected: 2 };
@@ -384,6 +386,29 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
    */
   async syncTickers() {
     try {
+      // OPTIMIZATION 1: Outside Indian market hours (09:00 - 15:35 IST) or on holidays/weekends,
+      // sleep immediately before querying the database.
+      if (!this.isIndianMarketOpen()) {
+        if (this.tickers.size > 0) {
+          this.logger.log('TickerService: Indian market is closed (outside 09:00 - 15:35 IST); entering sleep mode.');
+          this.tickers.forEach((ticker) => {
+            try { ticker.disconnect(); } catch (_) {}
+          });
+          this.tickers.clear();
+        }
+        const { date, minute } = istParts();
+        if (
+          InstrumentStore.size() > 0 &&
+          this.lastOffHoursClearDay !== date &&
+          (minute >= 15 * 60 + 40 || minute < 8 * 60 + 40)
+        ) {
+          this.lastOffHoursClearDay = date;
+          InstrumentStore.clear();
+          this.parsedStrategyConfigCache.clear();
+        }
+        return;
+      }
+
       // Find all active strategies to see which symbols we need to monitor
       const activeStrategies = await this.prisma.strategy.findMany({
         where: { isActive: true },
@@ -397,7 +422,7 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
       // Add symbols subscribed by active connected dashboard clients
       const viewerSymbols = this.marketGateway.getSubscribedSymbolsByUser();
 
-      // OPTIMIZATION 1: If NO active strategies AND NO dashboard clients watching, SLEEP.
+      // OPTIMIZATION 2: If NO active strategies AND NO dashboard clients watching, SLEEP.
       if (activeStrategies.length === 0 && viewerSymbols.size === 0) {
         if (this.tickers.size > 0) {
           this.logger.log('TickerService: No active strategies or dashboard clients; entering idle sleep mode.');
@@ -405,23 +430,6 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
             try { ticker.disconnect(); } catch (_) {}
           });
           this.tickers.clear();
-        }
-        return;
-      }
-
-      // OPTIMIZATION 2: Outside Indian market hours (09:00 - 15:35 IST), SLEEP immediately.
-      if (!this.isIndianMarketOpen()) {
-        if (this.tickers.size > 0) {
-          this.logger.log('TickerService: Indian market is closed (outside 09:00 - 15:35 IST); entering sleep mode.');
-          this.tickers.forEach((ticker) => {
-            try { ticker.disconnect(); } catch (_) {}
-          });
-          this.tickers.clear();
-        }
-        const { minute } = istParts();
-        if (InstrumentStore.size() > 0 && (minute >= 15 * 60 + 40 || minute < 8 * 60 + 40)) {
-          InstrumentStore.clear();
-          this.parsedStrategyConfigCache.clear();
         }
         return;
       }
