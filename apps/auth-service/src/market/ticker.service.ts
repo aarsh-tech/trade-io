@@ -60,6 +60,7 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
    * these are re-added to it; otherwise an engine keeps believing it is subscribed and never gets another tick.
    */
   private dynamicSymbols = new Map<string, { day: string; symbols: Set<string> }>();
+  private parsedStrategyConfigCache = new Map<string, { raw: string; symbols: string[] }>();
 
   private readonly istDayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
 
@@ -155,10 +156,6 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
             const matchExchange = match.exchange || match.segment || primaryExchange;
             tickerData.symbolToToken.set(symbol, token);
             tickerData.symbolToToken.set(`${matchExchange}:${symbol}`, token);
-            tickerData.symbolToToken.set(`BFO:${symbol}`, token);
-            tickerData.symbolToToken.set(`BSE:${symbol}`, token);
-            tickerData.symbolToToken.set(`NSE:${symbol}`, token);
-            tickerData.symbolToToken.set(`NFO:${symbol}`, token);
             tickerData.tokenToSymbol.set(token, { symbol, exchange: matchExchange });
           }
         }
@@ -343,7 +340,6 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
       this.failedAccounts.set(account.id, { timestamp: Date.now(), accessToken: account.accessToken });
       state.disconnect();
       if (this.tickers.get(account.id) === state) this.tickers.delete(account.id);
-      this.cleanKiteTickerCache();
       await this.prisma.brokerAccount
         .update({ where: { id: account.id }, data: { tokenHealth: 'EXPIRED' } })
         .catch(() => {});
@@ -380,18 +376,6 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
       try { ticker.disconnect(); } catch (_) {}
     });
     this.tickers.clear();
-    this.cleanKiteTickerCache();
-  }
-
-  private cleanKiteTickerCache() {
-    try {
-      const tickerPath = require.resolve('kiteconnect/dist/lib/ticker');
-      if (require.cache[tickerPath]) delete require.cache[tickerPath];
-    } catch (_) {}
-    try {
-      const kcPath = require.resolve('kiteconnect');
-      if (require.cache[kcPath]) delete require.cache[kcPath];
-    } catch (_) {}
   }
 
   /**
@@ -403,6 +387,7 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
       const activeStrategies = await this.prisma.strategy.findMany({
         where: { isActive: true },
         select: {
+          id: true,
           brokerAccountId: true,
           config: true,
         },
@@ -431,7 +416,11 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
             try { ticker.disconnect(); } catch (_) {}
           });
           this.tickers.clear();
-          this.cleanKiteTickerCache();
+        }
+        const { minute } = istParts();
+        if (InstrumentStore.size() > 0 && (minute >= 15 * 60 + 40 || minute < 8 * 60 + 40)) {
+          InstrumentStore.clear();
+          this.parsedStrategyConfigCache.clear();
         }
         return;
       }
@@ -444,18 +433,23 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
           symbolsByAccount.set(s.brokerAccountId, new Set());
         }
 
-        try {
-          const config = JSON.parse(s.config as string);
-          if (config.symbol) {
-            symbolsByAccount.get(s.brokerAccountId).add(config.symbol);
+        const rawCfg = s.config as string;
+        let cached = this.parsedStrategyConfigCache.get(s.id);
+        if (!cached || cached.raw !== rawCfg) {
+          const syms: string[] = [];
+          try {
+            const config = JSON.parse(rawCfg);
+            if (config.symbol) syms.push(config.symbol);
+            if (config.futureSymbol) syms.push(config.futureSymbol);
+          } catch (e) {
+            const message = e instanceof Error ? e.message : String(e);
+            this.logger.error(`Error parsing strategy config for ticker: ${message}`);
           }
-          if (config.futureSymbol) {
-            symbolsByAccount.get(s.brokerAccountId).add(config.futureSymbol);
-          }
-        } catch (e) {
-          const message = e instanceof Error ? e.message : String(e);
-          this.logger.error(`Error parsing strategy config for ticker: ${message}`);
+          cached = { raw: rawCfg, symbols: syms };
+          this.parsedStrategyConfigCache.set(s.id, cached);
         }
+        const target = symbolsByAccount.get(s.brokerAccountId);
+        cached.symbols.forEach((sym) => target.add(sym));
       });
 
       // Each viewer streams on their OWN broker account; a viewer without a live account gets no ticks
@@ -503,7 +497,6 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
           try { existing.disconnect(); } catch (_) {}
         }
         this.tickers.delete(accountId);
-        this.cleanKiteTickerCache();
       }
       return;
     }
@@ -520,7 +513,6 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
           try { existing.disconnect(); } catch (_) {}
         }
         this.tickers.delete(accountId);
-        this.cleanKiteTickerCache();
       }
       return;
     }
@@ -574,7 +566,6 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
 
   private async setupZerodhaTicker(account: any, symbols: string[]) {
     try {
-      this.cleanKiteTickerCache();
       const { KiteTicker } = require('kiteconnect');
       const apiKey = require('../common/utils/crypto').decrypt(account.apiKeyEnc);
 
@@ -590,13 +581,13 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
       const exchanges = ['NSE', 'NFO'];
       if (hasBse) exchanges.push('BSE');
       if (hasBfo) exchanges.push('BFO');
-      const instrumentArrays = await Promise.all(exchanges.map((e) => client.getInstruments(e)));
-      const allInst = instrumentArrays.flat();
+      await Promise.all(exchanges.map((e) => client.getInstruments(e)));
+
+      // Per-ticker override maps hold only index aliases + dynamically resolved symbols; the bulk
+      // (~100k+ instruments) is served directly from the single shared InstrumentStore.
       const tokenToSymbol = new Map<number, { symbol: string; exchange: string }>();
       const symbolToToken = new Map<string, number>();
 
-      // Index rows: each token maps to ONE canonical {symbol, exchange}. Tokens come from the
-      // master; the fixed ones only claim the token first so the instrument dump can't overwrite them.
       const registerIndex = (idx: (typeof INDEX_INSTRUMENTS)[number], token: number) => {
         tokenToSymbol.set(token, { symbol: idx.tradingsymbol, exchange: idx.exchange });
         symbolToToken.set(idx.tradingsymbol, token);
@@ -608,43 +599,22 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
       };
       INDEX_INSTRUMENTS.forEach((idx) => idx.token && registerIndex(idx, idx.token));
 
-      allInst.forEach((i: any) => {
-        const sym = i.tradingsymbol;
-        const tok = Number(i.instrument_token);
-        if (!tok || isNaN(tok)) return;
-        const exch = i.exchange || 'NSE';
-        
-        // Only set tokenToSymbol if this token is NOT already claimed by an index entry
-        // (prevents instrument dump from overwriting hardcoded index tokens like SENSEX=265)
-        if (!tokenToSymbol.has(tok)) {
-          tokenToSymbol.set(tok, { symbol: sym, exchange: exch });
-        }
-        // The bare symbol keeps the FIRST exchange that lists it (NSE is loaded first), so a BSE listing of the same
-        // stock never takes over "RELIANCE" and hands engines BSE prices. Exchange-prefixed keys stay exact.
-        if (!symbolToToken.has(sym)) symbolToToken.set(sym, tok);
-        symbolToToken.set(`${exch}:${sym}`, tok);
-      });
-
-      // Indices without a fixed token (FINNIFTY, MIDCPNIFTY, ...) take theirs from the master; a
-      // master token that differs from a fixed one wins.
+      // Indices without a fixed token (or whose master token differs) take theirs from InstrumentStore.
       INDEX_INSTRUMENTS.forEach((idx) => {
-        const fromMaster = symbolToToken.get(`${idx.exchange}:${idx.tradingsymbol}`);
+        const fromMaster = InstrumentStore.resolveToken(`${idx.exchange}:${idx.tradingsymbol}`);
         if (fromMaster && fromMaster !== idx.token) registerIndex(idx, fromMaster);
       });
 
-      const resolveToken = (sym: string): number | undefined => {
-        if (symbolToToken.has(sym)) return symbolToToken.get(sym);
-        const withoutPrefix = sym.includes(':') ? sym.split(':')[1] : sym;
-        if (symbolToToken.has(withoutPrefix)) return symbolToToken.get(withoutPrefix);
-        const withNse = `NSE:${withoutPrefix}`;
-        if (symbolToToken.has(withNse)) return symbolToToken.get(withNse);
-        const withNfo = `NFO:${withoutPrefix}`;
-        if (symbolToToken.has(withNfo)) return symbolToToken.get(withNfo);
-        const withBse = `BSE:${withoutPrefix}`;
-        if (symbolToToken.has(withBse)) return symbolToToken.get(withBse);
-        const withBfo = `BFO:${withoutPrefix}`;
-        if (symbolToToken.has(withBfo)) return symbolToToken.get(withBfo);
-        return undefined;
+      const resolveToken = (sym: string): number | undefined =>
+        symbolToToken.get(sym) ??
+        (sym.includes(':') ? symbolToToken.get(sym.split(':')[1]) : undefined) ??
+        InstrumentStore.resolveToken(sym);
+
+      const lookupTokenInfo = (token: number): { symbol: string; exchange: string } | undefined => {
+        const override = tokenToSymbol.get(token);
+        if (override) return override;
+        const inst = InstrumentStore.findByToken(token);
+        return inst ? { symbol: inst.tradingsymbol, exchange: inst.exchange || 'NSE' } : undefined;
       };
 
       const tokensToSubscribe = symbols
@@ -670,6 +640,7 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
         disconnect: () => {
           state.retired = true;
           try { ticker.autoReconnect(false); } catch (_) {}
+          try { ticker.removeAllListeners?.(); } catch (_) {}
           try { ticker.disconnect(); } catch (_) {}
         },
         retired: false,
@@ -693,39 +664,57 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
         if (state.retired) return;
         const now = Date.now();
         state.lastMessageAt = now;
-        const legacy: Record<string, number> = {};
-        const quotes: MarketTick[] = [];
-        ticks.forEach((tick) => {
-          const info = tokenToSymbol.get(tick.instrument_token);
-          if (!info || !tick.last_price) return;
+        const needBrowser = this.marketGateway.hasSubscriptions();
+        const needEngines = this.listeners.size > 0;
+        if (!needBrowser && !needEngines) {
+          for (const tick of ticks) {
+            if (tick.instrument_token === state.clockToken && tick.exchange_timestamp instanceof Date) {
+              state.lastExchangeTs = tick.exchange_timestamp.toISOString();
+            }
+          }
+          return;
+        }
 
-          // Engine stream: raw symbol AND its exchange-prefixed form (never other exchanges' aliases,
-          // so BSE:SENSEX the index cannot pollute NFO:SENSEX options).
-          legacy[info.symbol] = tick.last_price;
-          legacy[`${info.exchange}:${info.symbol}`] = tick.last_price;
+        const legacy: Record<string, number> | null = needEngines ? {} : null;
+        const quotes: MarketTick[] | null = needBrowser ? [] : null;
+        const tsIso = needBrowser ? new Date(now).toISOString() : '';
 
-          // Browser stream. Change is measured against the previous close Kite sends (ohlc.close); with
-          // no close we send null rather than a fake 0%.
-          const close = tick.ohlc?.close > 0 ? Number(tick.ohlc.close) : null;
-          const change = close ? tick.last_price - close : null;
-          const exchangeTs = tick.exchange_timestamp instanceof Date ? tick.exchange_timestamp.toISOString() : null;
-          if (exchangeTs) state.lastExchangeTs = exchangeTs;
-          quotes.push({
-            key: `${info.exchange}:${info.symbol}`,
-            symbol: info.symbol,
-            exchange: info.exchange,
-            ltp: tick.last_price,
-            close,
-            change: change === null ? null : Number(change.toFixed(2)),
-            changePct: change === null ? null : Number(((change / close) * 100).toFixed(2)),
-            volume: typeof tick.volume_traded === 'number' ? tick.volume_traded : null,
-            exchangeTs,
-            ts: new Date(now).toISOString(),
-            source: 'ws',
-          });
-        });
-        if (quotes.length > 0) {
+        for (const tick of ticks) {
+          const info = lookupTokenInfo(tick.instrument_token);
+          if (!info || !tick.last_price) continue;
+
+          if (tick.exchange_timestamp instanceof Date) {
+            state.lastExchangeTs = tick.exchange_timestamp.toISOString();
+          }
+
+          if (legacy) {
+            legacy[info.symbol] = tick.last_price;
+            legacy[`${info.exchange}:${info.symbol}`] = tick.last_price;
+          }
+
+          if (quotes) {
+            const close = tick.ohlc?.close > 0 ? Number(tick.ohlc.close) : null;
+            const change = close ? tick.last_price - close : null;
+            const exchangeTs = tick.exchange_timestamp instanceof Date ? tick.exchange_timestamp.toISOString() : null;
+            quotes.push({
+              key: `${info.exchange}:${info.symbol}`,
+              symbol: info.symbol,
+              exchange: info.exchange,
+              ltp: tick.last_price,
+              close,
+              change: change === null ? null : Number(change.toFixed(2)),
+              changePct: change === null ? null : Number(((change / close) * 100).toFixed(2)),
+              volume: typeof tick.volume_traded === 'number' ? tick.volume_traded : null,
+              exchangeTs,
+              ts: tsIso,
+              source: 'ws',
+            });
+          }
+        }
+        if (quotes && quotes.length > 0) {
           this.marketGateway.broadcastTicks(state.userId, quotes);
+        }
+        if (legacy && Object.keys(legacy).length > 0) {
           this.listeners.forEach((cb) => {
             try { cb(legacy); } catch (e) { this.logger.error(e); }
           });
@@ -829,7 +818,6 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
           this.logger.error(`Zerodha Ticker for account ${account.clientId} still down after ${reconnectCount} reconnect attempts. Retiring it; a fresh connection opens on the next sync.`);
           state.disconnect();
           if (this.tickers.get(account.id) === state) this.tickers.delete(account.id);
-          this.cleanKiteTickerCache();
           return;
         }
         this.logger.log(`Zerodha Ticker reconnecting for account ${account.clientId}: attempt #${reconnectCount} (${reconnectInterval}ms interval)`);
@@ -839,7 +827,6 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
         this.logger.error(`Zerodha Ticker reconnection attempts exhausted for account ${account.clientId}. Cleaning up ticker instance.`);
         this.failedAccounts.set(account.id, { timestamp: Date.now(), accessToken: account.accessToken });
         if (this.tickers.get(account.id) === state) this.tickers.delete(account.id);
-        this.cleanKiteTickerCache();
       });
 
       // The clock index goes first so the token cap can never squeeze it out; being in `tokens` also makes

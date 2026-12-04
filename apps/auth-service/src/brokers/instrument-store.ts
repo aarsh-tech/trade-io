@@ -67,6 +67,7 @@ export function canonicalKey(symbol: string): string {
 interface Entry {
   data: Instrument[];
   byKey: Map<string, Instrument>;
+  byToken: Map<number, Instrument>;
   fetchedAt: number;
   retryAfter: number;
 }
@@ -113,8 +114,15 @@ export class InstrumentStore {
     try {
       const data = await fetch();
       const byKey = new Map<string, Instrument>();
-      for (const i of data) byKey.set(`${i.exchange || exchange}:${i.tradingsymbol}`, i);
-      this.entries.set(exchange, { data, byKey, fetchedAt: Date.now(), retryAfter: 0 });
+      const byToken = new Map<number, Instrument>();
+      for (const i of data) {
+        const exch = i.exchange || exchange;
+        byKey.set(`${exch}:${i.tradingsymbol}`, i);
+        if (i.instrument_token && !byToken.has(i.instrument_token)) {
+          byToken.set(i.instrument_token, i);
+        }
+      }
+      this.entries.set(exchange, { data, byKey, byToken, fetchedAt: Date.now(), retryAfter: 0 });
       console.log(`[InstrumentStore] Loaded ${data.length} ${exchange} instruments.`);
       return data;
     } catch (err) {
@@ -131,6 +139,44 @@ export class InstrumentStore {
   /** Synchronous lookup from an already-loaded exchange. */
   static find(exchange: string, tradingsymbol: string): Instrument | undefined {
     return this.entries.get(exchange)?.byKey.get(`${exchange}:${tradingsymbol}`);
+  }
+
+  /** Synchronous token lookup across loaded exchanges (NSE checked before BSE so bare stocks prefer NSE). */
+  static findByToken(token: number): Instrument | undefined {
+    for (const exch of ['NSE', 'NFO', 'BFO', 'BSE']) {
+      const hit = this.entries.get(exch)?.byToken.get(token);
+      if (hit) return hit;
+    }
+    for (const entry of this.entries.values()) {
+      const hit = entry.byToken.get(token);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+
+  /** Resolves `EXCH:SYMBOL` or a bare `SYMBOL` to an instrument token from loaded masters. */
+  static resolveToken(symbol: string): number | undefined {
+    if (!symbol) return undefined;
+    if (symbol.includes(':')) {
+      const [exch, bare] = symbol.split(':');
+      const exact = this.entries.get(exch)?.byKey.get(`${exch}:${bare}`);
+      if (exact?.instrument_token) return exact.instrument_token;
+    }
+    const bare = symbol.includes(':') ? symbol.split(':')[1] : symbol;
+    for (const exch of ['NSE', 'NFO', 'BSE', 'BFO']) {
+      const hit = this.entries.get(exch)?.byKey.get(`${exch}:${bare}`);
+      if (hit?.instrument_token) return hit.instrument_token;
+    }
+    return undefined;
+  }
+
+  static size(): number {
+    return this.entries.size;
+  }
+
+  /** Frees cached instrument masters (e.g. overnight) until next demand or 08:45 warm-up. */
+  static clear(): void {
+    this.entries.clear();
   }
 }
 

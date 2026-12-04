@@ -76,6 +76,11 @@ export class MarketGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
   }
 
+  /** True when at least one browser/mobile socket currently has an active symbol subscription. */
+  hasSubscriptions(): boolean {
+    return this.subscriptions.size > 0;
+  }
+
   /** Symbols each connected viewer is watching, so the ticker can stream them on that viewer's own account. */
   getSubscribedSymbolsByUser(): Map<string, string[]> {
     const byUser = new Map<string, Set<string>>();
