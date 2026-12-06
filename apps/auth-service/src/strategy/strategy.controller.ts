@@ -8,8 +8,6 @@ import { StrategyService } from './strategy.service';
 import { Breakout15MinEngine } from './breakout15min.engine';
 import { EmaVwapCrossoverEngine } from './emavwap.engine';
 import { StocksInPlayEngine } from './stocks-in-play.engine';
-import { CustomStrategyEngine } from './custom-strategy.engine';
-import { CustomStrategyPreviewService } from './custom-strategy-preview.service';
 import { MarketSchedulerService } from './market-scheduler.service';
 import { CreateStrategyDto, UpdateStrategyDto } from './dto/strategy.dto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -28,8 +26,6 @@ export class StrategyController {
     private readonly scheduler: MarketSchedulerService,
     private readonly prisma: PrismaService,
     private readonly ordersService: OrdersService,
-    private readonly customEngine: CustomStrategyEngine,
-    private readonly customPreview: CustomStrategyPreviewService,
   ) { }
 
   @Get()
@@ -49,12 +45,6 @@ export class StrategyController {
       }
     });
     return { success: true, data: enriched };
-  }
-
-  @Post('custom/preview')
-  @ApiOperation({ summary: 'Validate custom rules against completed candles without placing orders' })
-  async previewCustom(@Request() req, @Body() body: { config?: string; brokerAccountId?: string; symbol?: string }) {
-    return { success: true, data: await this.customPreview.preview(req.user.id, body) };
   }
 
   @Get(':id')
@@ -208,7 +198,6 @@ export class StrategyController {
   }
 
   private getEngine(type: any) {
-    if (type === 'CUSTOM') return this.customEngine;
     if (type === 'BREAKOUT_15MIN') return this.breakoutEngine;
     if (type === 'EMA_VWAP_CROSSOVER' || type === 'EMA_RSI_OPTIONS' || type === 'DAILY_SCALPER') return this.emaVwapEngine;
     if (type === 'STOCKS_IN_PLAY') return this.stocksInPlayEngine;

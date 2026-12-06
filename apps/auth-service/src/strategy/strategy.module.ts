@@ -5,8 +5,6 @@ import { StrategyGateway } from './strategy.gateway';
 import { Breakout15MinEngine } from './breakout15min.engine';
 import { EmaVwapCrossoverEngine } from './emavwap.engine';
 import { StocksInPlayEngine } from './stocks-in-play.engine';
-import { CustomStrategyEngine } from './custom-strategy.engine';
-import { CustomStrategyPreviewService } from './custom-strategy-preview.service';
 import { MarketSchedulerService } from './market-scheduler.service';
 import { BrokersModule } from '../brokers/brokers.module';
 import { PrismaModule } from '../prisma/prisma.module';
@@ -26,8 +24,6 @@ import { OrdersModule } from '../orders/orders.module';
   ],
   controllers: [StrategyController],
   providers: [
-    CustomStrategyPreviewService,
-    CustomStrategyEngine,
     StrategyService,
     StrategyGateway,
     Breakout15MinEngine,
@@ -36,7 +32,6 @@ import { OrdersModule } from '../orders/orders.module';
     MarketSchedulerService,
   ],
   exports: [
-    CustomStrategyEngine,
     StrategyService,
     StrategyGateway,
     Breakout15MinEngine,

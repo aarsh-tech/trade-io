@@ -7,7 +7,6 @@ export enum StrategyTypeEnum {
   STOCKS_IN_PLAY = 'STOCKS_IN_PLAY',
   EMA_RSI_OPTIONS = 'EMA_RSI_OPTIONS',
   DAILY_SCALPER = 'DAILY_SCALPER',
-  CUSTOM = 'CUSTOM',
 }
 
 // ─── Breakout 15-Min Config ────────────────────────────────────────────────────

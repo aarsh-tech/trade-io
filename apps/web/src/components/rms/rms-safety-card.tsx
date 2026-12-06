@@ -34,6 +34,9 @@ export interface RiskStatusData {
   realizedPnl: number;
   unrealizedPnl: number;
   totalDailyPnl: number;
+  algoRealizedPnl?: number;
+  algoUnrealizedPnl?: number;
+  algoDailyPnl?: number;
   lossUsagePct: number;
   isLossLimitBreached: boolean;
 }
@@ -333,7 +336,7 @@ export function RmsSafetyCard({ compact = false, className, onStatusChange }: Rm
 
             <div>
               <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
-                <span>Daily Loss Cap</span>
+                <span>Algo Daily Loss Cap</span>
                 <span className={cn("font-semibold font-mono", isDanger ? "text-loss" : "text-foreground/75")}>
                   {lossUsage}% used
                 </span>

@@ -129,7 +129,7 @@ export function HeaderBar({ ctx }: { ctx: DetailCtx }) {
         variant="destructive"
       />
 
-      <Dialog open={strategy.type !== "CUSTOM" && isTestModalOpen} onOpenChange={setIsTestModalOpen}>
+      <Dialog open={isTestModalOpen} onOpenChange={setIsTestModalOpen}>
             <DialogContent className="w-[calc(100%-2rem)] sm:max-w-[480px] p-5 sm:p-6 rounded-lg max-h-[90vh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle className="text-lg font-semibold flex items-center gap-2">
@@ -355,9 +355,9 @@ export function HeaderBar({ ctx }: { ctx: DetailCtx }) {
             <MenuItem icon={<RefreshCw className="h-4 w-4" />} disabled={busy} onClick={() => { close(); load(); }}>
               Refresh
             </MenuItem>
-            {strategy.type !== "CUSTOM" && <MenuItem icon={<Send className="h-4 w-4" />} onClick={() => { close(); setIsTestModalOpen(true); }}>
+            <MenuItem icon={<Send className="h-4 w-4" />} onClick={() => { close(); setIsTestModalOpen(true); }}>
               Send test order
-            </MenuItem>}
+            </MenuItem>
             <div className="my-1 h-px bg-border" role="separator" />
             <MenuItem icon={<Trash2 className="h-4 w-4" />} danger disabled={menuBusy} onClick={() => { close(); setConfirmDelete(true); }}>
               Delete

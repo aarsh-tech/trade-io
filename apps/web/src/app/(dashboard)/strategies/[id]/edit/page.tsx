@@ -46,7 +46,10 @@ export default function EditStrategyPage() {
       ]);
       if (!alive.current) return;
       const strategy = stratRes.data.data;
-      if (strategy.type === "CUSTOM") { router.replace(`/custom-strategy?edit=${id}`); return; }
+      if (strategy.type === "CUSTOM") {
+        setFailed("The custom strategy builder has been removed. Delete this strategy and create a supported one.");
+        return;
+      }
       setBrokers(brokerRes?.data?.data ?? []);
       setLoaded({
         form: strategyToForm(strategy),

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { OrderWindow } from "@/components/dashboard/OrderWindow";
 import { useMarketData } from "@/hooks/use-market-data";
+import { useRiskStatus } from "@/hooks/useRiskStatus";
 
 interface TradeSetup {
   symbol: string;
@@ -18,6 +19,31 @@ interface TradeSetup {
   isFnO?: boolean;
   lotSize?: number;
 }
+
+const MIS_LEVERAGE = 5;
+
+function calcRiskCappedQty(
+  r: { entryPrice: number; stopLoss: number; target1: number },
+  maxRiskRs: number,
+  maxMarginRs: number,
+  maxOrderValue?: number,
+) {
+  const entry = r.entryPrice || 0;
+  const riskPerShare = Math.abs(entry - (r.stopLoss || 0));
+  const rewardPerShare = Math.abs((r.target1 || 0) - entry);
+  const riskQty = riskPerShare > 0 && maxRiskRs > 0 ? Math.floor(maxRiskRs / riskPerShare) : 0;
+  const misNotionalCap = maxMarginRs > 0 ? maxMarginRs * MIS_LEVERAGE : Infinity;
+  const orderNotionalCap = maxOrderValue && maxOrderValue > 0 ? maxOrderValue : Infinity;
+  const effectiveCap = Math.min(misNotionalCap, orderNotionalCap);
+  const capQty = entry > 0 && Number.isFinite(effectiveCap) ? Math.floor(effectiveCap / entry) : riskQty;
+  const qty = Math.max(0, Math.min(riskQty, capQty));
+  const capital = qty * entry;
+  const misMargin = capital / MIS_LEVERAGE;
+  const stopLossAmount = qty * riskPerShare;
+  const expectedProfit = qty * rewardPerShare;
+  const cappedBy = qty === 0 ? "none" : riskQty <= capQty ? "risk" : "capital";
+  return { qty, capital, misMargin, stopLossAmount, expectedProfit, cappedBy };
+}
 import { swingApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
@@ -27,9 +53,10 @@ import {
   Loader2,
   Search,
   Share2,
-  Target,
+  Shield,
   TrendingDown,
   TrendingUp,
+  Wallet,
   Zap,
   Sparkles,
   RefreshCcw
@@ -82,12 +109,16 @@ function getDirection(r: ScanResult): "LONG" | "SHORT" {
 
 function PickCard({
   r,
-  targetRs,
+  maxRiskRs,
+  maxMarginRs,
+  maxOrderValue,
   livePrice,
   onQuickTrade,
 }: {
   r: ScanResult;
-  targetRs: number;
+  maxRiskRs: number;
+  maxMarginRs: number;
+  maxOrderValue?: number;
   livePrice?: number | null;
   onQuickTrade: (stock: TradeSetup) => void;
 }) {
@@ -97,10 +128,13 @@ function PickCard({
   const isLive = typeof livePrice === "number" && livePrice > 0;
   const currentPrice = isLive ? livePrice : r.currentPrice;
 
-  const profitPerShare = Math.abs(r.target1 - r.entryPrice);
-  const qty = profitPerShare > 0 ? Math.ceil(targetRs / profitPerShare) : r.suggestedQty;
-  const capital = qty * r.entryPrice;
-  const stopLossAmount = qty * Math.abs(r.entryPrice - r.stopLoss);
+  const { qty, capital, misMargin, stopLossAmount, expectedProfit, cappedBy } = calcRiskCappedQty(
+    r,
+    maxRiskRs,
+    maxMarginRs,
+    maxOrderValue,
+  );
+  const tooExpensiveForBudget = qty === 0;
 
   const handleShare = () => {
     const side = isLong ? "BUY (Long)" : "SELL (Short)";
@@ -176,21 +210,26 @@ _Powered by Tradeio.site Intelligence_`;
           </div>
         </div>
 
-        {/* Goal plan */}
-        <div className="flex items-center justify-between text-[11px]">
+        {/* Risk-Capped Plan */}
+        <div className="flex items-center justify-between text-[11px] gap-2 flex-wrap">
           <span className="text-muted-foreground">
             Qty <strong className="text-foreground font-mono">{qty}</strong>
+            {cappedBy === "capital" && <span className="ml-1 text-[10px] text-warn">(cap)</span>}
+          </span>
+          <span className="text-muted-foreground" title={`Notional ${formatINR(Math.round(capital), { decimals: 0 })}`}>
+            MIS Margin <strong className="text-foreground font-mono">{formatINR(Math.round(misMargin), { decimals: 0 })}</strong>
           </span>
           <span className="text-muted-foreground">
-            Capital <strong className="text-foreground font-mono">{formatINR(Math.round(capital), { decimals: 0 })}</strong>
+            Risk <strong className="text-loss font-mono">{formatINR(Math.round(stopLossAmount), { decimals: 0 })}</strong>
           </span>
           <span className="text-muted-foreground">
-            Max risk <strong className="text-loss font-mono">{formatINR(Math.round(stopLossAmount), { decimals: 0 })}</strong>
+            T1 <strong className="text-profit font-mono">+{formatINR(Math.round(expectedProfit), { decimals: 0 })}</strong>
           </span>
         </div>
 
         {/* One-Click Trade Button */}
         <Button
+          disabled={tooExpensiveForBudget}
           onClick={() =>
             onQuickTrade({
               symbol: r.symbol,
@@ -212,8 +251,10 @@ _Powered by Tradeio.site Intelligence_`;
               : "bg-loss hover:bg-loss/90 text-on-loss"
           )}
         >
-          <span className="truncate">{isLong ? "Buy" : "Short"} {r.symbol}</span>
-          <span className="hidden sm:inline text-[10px] opacity-80 shrink-0">(MIS)</span>
+          <span className="truncate">
+            {tooExpensiveForBudget ? `Exceeds risk/margin cap` : `${isLong ? "Buy" : "Short"} ${r.symbol}`}
+          </span>
+          {!tooExpensiveForBudget && <span className="hidden sm:inline text-[10px] opacity-80 shrink-0">(MIS)</span>}
         </Button>
 
         {/* Expand Notes */}
@@ -244,10 +285,13 @@ export default function IntradayPicksPage() {
   const [scan, setScan] = useState<ScanRun | null>(null);
   const [loading, setLoading] = useState(false);
   const [initialLoad, setInitialLoad] = useState(true);
-  const [targetRs, setTargetRs] = useState(500);
+  const [maxRiskRs, setMaxRiskRs] = useState(500);
+  const [maxMarginRs, setMaxMarginRs] = useState(15000);
   const [dirFilter, setDirFilter] = useState<"ALL" | "LONG" | "SHORT">("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [tradeStock, setTradeStock] = useState<TradeSetup | null>(null);
+  const { data: riskStatus } = useRiskStatus();
+  const maxOrderValue = (riskStatus as { maxOrderValue?: number } | undefined)?.maxOrderValue;
 
   const loadLast = useCallback(async () => {
     try {
@@ -314,7 +358,7 @@ export default function IntradayPicksPage() {
         type={tradeStock?.direction === "SHORT" ? "SELL" : "BUY"}
         ltp={tradeStock?.currentPrice ?? 0}
         lotSize={tradeStock?.lotSize}
-        targetRs={targetRs}
+        targetRs={maxRiskRs}
         bracket={tradeStock ? {
           entryPrice: tradeStock.entryPrice,
           stopLoss: tradeStock.stopLoss,
@@ -323,6 +367,7 @@ export default function IntradayPicksPage() {
           product: tradeStock.product,
           isFnO: tradeStock.isFnO,
           suggestedQty: tradeStock.suggestedQty,
+          lockSuggestedQty: true,
         } : undefined}
       />
 
@@ -402,19 +447,36 @@ export default function IntradayPicksPage() {
               ))}
             </div>
 
-            {/* Target Profit Selector & Search */}
+            {/* Max Risk, Margin Cap & Search */}
             <div className="flex items-center gap-3 flex-wrap">
-              {/* Daily Target Pill */}
               <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 bg-muted/50 text-xs">
-                <Target className="h-3.5 w-3.5 text-accent-foreground" />
-                <span className="text-[11px] font-semibold text-muted-foreground">Target Profit:</span>
+                <Shield className="h-3.5 w-3.5 text-loss" />
+                <span className="text-[11px] font-semibold text-muted-foreground">Max Risk:</span>
                 <div className="flex items-center gap-1">
                   <span className="font-mono font-semibold text-foreground">₹</span>
                   <input
                     type="number"
-                    value={targetRs}
-                    onChange={(e) => setTargetRs(Number(e.target.value))}
+                    min={50}
+                    step={50}
+                    value={maxRiskRs}
+                    onChange={(e) => setMaxRiskRs(Math.max(0, Number(e.target.value) || 0))}
                     className="w-16 bg-transparent font-mono font-semibold text-foreground focus:outline-none text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 bg-muted/50 text-xs" title="MIS margin cap (5x buying power)">
+                <Wallet className="h-3.5 w-3.5 text-accent-foreground" />
+                <span className="text-[11px] font-semibold text-muted-foreground">Margin Cap:</span>
+                <div className="flex items-center gap-1">
+                  <span className="font-mono font-semibold text-foreground">₹</span>
+                  <input
+                    type="number"
+                    min={1000}
+                    step={1000}
+                    value={maxMarginRs}
+                    onChange={(e) => setMaxMarginRs(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-20 bg-transparent font-mono font-semibold text-foreground focus:outline-none text-xs"
                   />
                 </div>
               </div>
@@ -465,7 +527,9 @@ export default function IntradayPicksPage() {
             <PickCard
               key={`${pick.symbol}-${pick.pattern}-${getDirection(pick)}`}
               r={pick}
-              targetRs={targetRs}
+              maxRiskRs={maxRiskRs}
+              maxMarginRs={maxMarginRs}
+              maxOrderValue={maxOrderValue}
               livePrice={getPrice(pick.symbol)}
               onQuickTrade={setTradeStock}
             />

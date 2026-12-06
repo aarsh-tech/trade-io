@@ -6,6 +6,9 @@ export interface RiskStatus {
   totalDailyPnl: number;
   realizedPnl: number;
   unrealizedPnl: number;
+  algoRealizedPnl?: number;
+  algoUnrealizedPnl?: number;
+  algoDailyPnl?: number;
   maxDailyLoss: number;
   lossUsagePct: number;
 }

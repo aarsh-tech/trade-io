@@ -186,7 +186,6 @@ export const userApi = {
 
 // ─── Strategies ───────────────────────────────────────────────────────────────
 export const strategyApi = {
-  customPreview: (data: unknown) => api.post('/strategies/custom/preview', data),
   list: () => api.get("/strategies"),
   get: (id: string) => api.get(`/strategies/${id}`),
   create: (data: unknown) => api.post("/strategies", data),

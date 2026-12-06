@@ -45,7 +45,6 @@ export const NAV_GROUPS: NavGroup[] = [
     title: "Automate",
     items: [
       { href: "/strategies", label: "Strategies", icon: TrendingUp },
-      { href: "/custom-strategy", label: "Custom Strategy", icon: Settings },
       { href: "/brokers", label: "Brokers", icon: Plug },
     ],
   },
@@ -79,7 +78,6 @@ export function isActivePath(pathname: string, href: string) {
 }
 
 const PAGE_TITLES: { prefix: string; title: string }[] = [
-  { prefix: "/custom-strategy/advanced", title: "Advanced Custom Strategy" },
   { prefix: "/strategies/new", title: "New Strategy" },
   { prefix: "/brokers/callback", title: "Broker Login" },
   ...NAV_GROUPS.flatMap((g) => g.items).map((i) => ({ prefix: i.href, title: i.label })),

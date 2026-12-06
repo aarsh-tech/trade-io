@@ -1,5 +1,4 @@
 import { BadRequestException } from '@nestjs/common';
-import { validateCustomConfig } from './custom-strategy.rules';
 
 /**
  * Server-side guard for the JSON `config` a strategy is saved with. The engines read these values
@@ -94,7 +93,7 @@ const REQUIRED_BY_TYPE: Record<string, string[]> = {
 const PRODUCTS = ['MIS', 'NRML', 'CNC'];
 
 export function validateStrategyConfig(type: string, config: Cfg): string[] {
-  if (type === 'CUSTOM') return validateCustomConfig(config);
+  if (type === 'CUSTOM') return ['Custom strategy builder has been removed'];
   const errors: string[] = [];
 
   for (const key of REQUIRED_BY_TYPE[type] ?? []) {

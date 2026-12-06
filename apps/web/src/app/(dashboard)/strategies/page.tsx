@@ -465,11 +465,6 @@ export default function StrategiesPage() {
           />
         ))}
 
-        <Link href="/custom-strategy" className="rounded-xl border border-primary/25 bg-brand-subtle/30 p-6 hover:bg-brand-subtle/60">
-          <h3 className="text-lg font-semibold">Build a custom strategy</h3>
-          <p className="mt-2 text-sm text-muted-foreground">Combine indicators and conditions, set your risk, and test in paper mode.</p>
-          <span className="mt-4 inline-block text-sm font-medium text-primary">Open rule builder →</span>
-        </Link>
         {/* Add Strategy Dashed Card */}
         <Link href="/strategies/new" className="h-full">
           <div className="h-full min-h-[260px] rounded-lg border-2 border-dashed border-border/70 hover:border-primary/60 bg-card/30 hover:bg-primary/[0.03] transition-all flex flex-col items-center justify-center p-6 text-center group cursor-pointer">
@@ -480,7 +475,7 @@ export default function StrategiesPage() {
               Create New Strategy
             </h4>
             <p className="text-xs text-muted-foreground mt-1 max-w-[200px]">
-              Set up custom indicators, risk rules, option scalpers or breakout engines.
+              Set up EMA-VWAP stock picker, Stocks-in-Play, or 15-min breakout strategies.
             </p>
           </div>
         </Link>
@@ -516,7 +511,7 @@ export default function StrategiesPage() {
           </div>
           <h3 className="text-base font-semibold text-foreground">No Trading Strategies Configured</h3>
           <p className="text-xs text-muted-foreground mt-1 max-w-sm mx-auto">
-            Get started by launching our recommended 1-click ₹500/day preset above, or build a custom strategy from scratch.
+            Get started by launching our recommended 1-click ₹500/day preset above, or create a new strategy.
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <Link href="/strategies/new">

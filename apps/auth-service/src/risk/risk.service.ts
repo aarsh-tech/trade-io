@@ -12,13 +12,13 @@ import { PositionFlattener } from '../order-gateway/position-flattener.service';
 import { Breakout15MinEngine } from '../strategy/breakout15min.engine';
 import { EmaVwapCrossoverEngine } from '../strategy/emavwap.engine';
 import { StocksInPlayEngine } from '../strategy/stocks-in-play.engine';
-import { CustomStrategyEngine } from '../strategy/custom-strategy.engine';
+import { OrdersService } from '../orders/orders.service';
 import { UpdateRiskSettingsDto } from './dto/risk.dto';
-import { OrderStatus } from '@prisma/client';
 import { isKiteAuthError } from '../common/utils/kite-errors';
 import { DEFAULT_MAX_ORDER_QTY, appliesQtyLimits, getFreezeLimit } from '../order-gateway/order-rules';
 
 const IST_DATE_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
+const ENGINE_TAG_RE = /^S[A-Za-z0-9]{1,8}[EXS]$/;
 
 const RISK_STATUS_CACHE_TTL_MS = 4_000;
 
@@ -31,14 +31,13 @@ export class RiskService {
     private readonly factory: BrokerClientFactory,
     private readonly gateway: OrderGateway,
     private readonly flattener: PositionFlattener,
+    private readonly ordersService: OrdersService,
     @Inject(forwardRef(() => Breakout15MinEngine))
     private readonly breakoutEngine: Breakout15MinEngine,
     @Inject(forwardRef(() => EmaVwapCrossoverEngine))
     private readonly emaVwapEngine: EmaVwapCrossoverEngine,
     @Inject(forwardRef(() => StocksInPlayEngine))
     private readonly stocksInPlayEngine: StocksInPlayEngine,
-    @Inject(forwardRef(() => CustomStrategyEngine))
-    private readonly customEngine: CustomStrategyEngine,
   ) {}
 
   /**
@@ -88,48 +87,46 @@ export class RiskService {
       throw new BadRequestException('User not found');
     }
 
-    // Today's (IST) realized P&L from fills, longs and shorts alike: a short sells first and buys back, and its
-    // loss must count toward the daily limit and the kill switch.
+    // Today's (IST) realized P&L from FIFO fills + charges (algo-only + account total).
     const today = IST_DATE_FMT.format(new Date());
-    const completedOrders = await this.prisma.order.findMany({
-      where: {
-        userId,
-        status: OrderStatus.COMPLETE,
-        createdAt: { gte: new Date(`${today}T00:00:00+05:30`) },
-        isPaperTrade: false,
-      },
-      orderBy: { createdAt: 'asc' },
-    });
+    const dayPnl = await this.ordersService.getDayRealizedPnl(userId);
+    const realizedPnl = dayPnl.realizedPnl;
+    const algoRealizedPnl = dayPnl.algoPnl;
 
-    let realizedPnl = 0;
-    const book = new Map<string, { pos: number; avg: number }>();
-    for (const ord of completedOrders) {
-      const price = ord.avgPrice || ord.price || 0;
-      const qty = ord.filledQty || ord.qty;
-      if (!(price > 0) || !(qty > 0)) continue;
-      const dir = ord.side === 'BUY' ? 1 : -1;
-      const cur = book.get(ord.symbol) ?? { pos: 0, avg: 0 };
-      if (cur.pos !== 0 && Math.sign(cur.pos) !== dir) {
-        const closed = Math.min(qty, Math.abs(cur.pos));
-        realizedPnl += closed * (price - cur.avg) * Math.sign(cur.pos);
-        cur.pos += dir * closed;
-        // An order larger than the open position flips it: the rest opens at this price.
-        if (qty > closed) cur.pos = dir * (qty - closed);
-        if (qty > closed || cur.pos === 0) cur.avg = cur.pos === 0 ? 0 : price;
-      } else {
-        cur.avg = (cur.avg * Math.abs(cur.pos) + price * qty) / (Math.abs(cur.pos) + qty);
-        cur.pos += dir * qty;
-      }
-      book.set(ord.symbol, cur);
-    }
-
-    // Calculate live unrealized P&L from active broker accounts
-    let unrealizedPnl = 0;
+    // Identify symbols with live algo orders today per broker account so manual positions
+    // and CNC holdings do not trigger the automated algo daily-loss kill switch.
     const brokerAccounts = await this.prisma.brokerAccount.findMany({
       where: { userId, isActive: true, accessToken: { not: null } },
     });
+    const accountIds = brokerAccounts.map((a) => a.id);
+    const algoSymbolsByAccount = new Map<string, Set<string>>();
+    if (accountIds.length > 0) {
+      const todaysAlgoOrders = await this.prisma.order.findMany({
+        where: {
+          brokerAccountId: { in: accountIds },
+          isPaperTrade: false,
+          createdAt: { gte: new Date(`${today}T00:00:00+05:30`) },
+        },
+        select: { brokerAccountId: true, symbol: true, strategyId: true, tag: true },
+      });
+      for (const ord of todaysAlgoOrders) {
+        if (!ord.brokerAccountId) continue;
+        if (!ord.strategyId && !ENGINE_TAG_RE.test(ord.tag ?? '')) continue;
+        let set = algoSymbolsByAccount.get(ord.brokerAccountId);
+        if (!set) {
+          set = new Set<string>();
+          algoSymbolsByAccount.set(ord.brokerAccountId, set);
+        }
+        set.add(ord.symbol);
+      }
+    }
+
+    // Calculate live unrealized P&L from active broker accounts (account-wide for status bar, algo-only for RMS cap)
+    let unrealizedPnl = 0;
+    let algoUnrealizedPnl = 0;
 
     for (const acc of brokerAccounts) {
+      const algoSymbols = algoSymbolsByAccount.get(acc.id);
       try {
         const client = this.factory.createClient(acc);
         const positions = await client.getPositions();
@@ -141,7 +138,11 @@ export class RiskService {
           if (qty === 0) continue;
           const avg = Number(pos.avgPrice || 0);
           const ltp = Number(pos.ltp || 0);
-          unrealizedPnl += avg > 0 && ltp > 0 ? (ltp - avg) * qty : Number(pos.pnl || 0);
+          const posUnrealized = avg > 0 && ltp > 0 ? (ltp - avg) * qty : Number(pos.pnl || 0);
+          unrealizedPnl += posUnrealized;
+          if (String(pos.product || '').toUpperCase() !== 'CNC' && algoSymbols?.has(pos.symbol)) {
+            algoUnrealizedPnl += posUnrealized;
+          }
         }
       } catch (err: any) {
         this.logger.debug(`Could not fetch live positions for account ${acc.id}: ${err.message}`);
@@ -149,10 +150,11 @@ export class RiskService {
     }
 
     const totalDailyPnl = Number((realizedPnl + unrealizedPnl).toFixed(2));
+    const algoDailyPnl = Number((algoRealizedPnl + algoUnrealizedPnl).toFixed(2));
     const maxDailyLoss = user.maxDailyLoss || 5000;
     const lossUsagePct =
-      totalDailyPnl < 0
-        ? Math.min(100, parseFloat(((Math.abs(totalDailyPnl) / maxDailyLoss) * 100).toFixed(1)))
+      algoDailyPnl < 0
+        ? Math.min(100, parseFloat(((Math.abs(algoDailyPnl) / maxDailyLoss) * 100).toFixed(1)))
         : 0;
 
     const payload = {
@@ -165,8 +167,11 @@ export class RiskService {
       realizedPnl: Number(realizedPnl.toFixed(2)),
       unrealizedPnl: Number(unrealizedPnl.toFixed(2)),
       totalDailyPnl,
+      algoRealizedPnl: Number(algoRealizedPnl.toFixed(2)),
+      algoUnrealizedPnl: Number(algoUnrealizedPnl.toFixed(2)),
+      algoDailyPnl,
       lossUsagePct,
-      isLossLimitBreached: totalDailyPnl <= -Math.abs(maxDailyLoss),
+      isLossLimitBreached: algoDailyPnl <= -Math.abs(maxDailyLoss),
     };
     this.riskStatusCache.set(userId, { data: payload, expiresAt: Date.now() + RISK_STATUS_CACHE_TTL_MS });
     return payload;
@@ -179,11 +184,11 @@ export class RiskService {
     const status = await this.getRiskStatus(userId);
     if (!status.killSwitchActive && status.isLossLimitBreached) {
       this.logger.warn(
-        `🚨 [RMS BREACH DETECTED] User ${userId} daily loss (₹${status.totalDailyPnl}) exceeded limit of ₹${status.maxDailyLoss}. Triggering automated Emergency Kill Switch!`,
+        `🚨 [RMS BREACH DETECTED] User ${userId} algo daily loss (₹${status.algoDailyPnl}) exceeded limit of ₹${status.maxDailyLoss}. Triggering automated Emergency Kill Switch!`,
       );
       await this.triggerKillSwitch(
         userId,
-        `Automated RMS: Daily loss limit ₹${status.maxDailyLoss} exceeded (Current P&L: ₹${status.totalDailyPnl})`,
+        `Automated RMS: Algo daily loss limit ₹${status.maxDailyLoss} exceeded (Algo P&L: ₹${status.algoDailyPnl})`,
       );
       return true;
     }
@@ -410,7 +415,6 @@ export class RiskService {
 
   // ── Engine Helper ─────────────────────────────────────────────────────────
   private getEngine(type: string) {
-    if (type === 'CUSTOM') return this.customEngine;
     if (type === 'BREAKOUT_15MIN') return this.breakoutEngine;
     if (type === 'EMA_VWAP_CROSSOVER') return this.emaVwapEngine;
     if (type === 'STOCKS_IN_PLAY') return this.stocksInPlayEngine;

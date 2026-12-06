@@ -12,7 +12,6 @@ export enum StrategyType {
   EMA_VWAP_CROSSOVER = 'EMA_VWAP_CROSSOVER',
   STOCKS_IN_PLAY = 'STOCKS_IN_PLAY',
   DAILY_SCALPER = 'DAILY_SCALPER',
-  CUSTOM = 'CUSTOM',
 }
 
 export enum ExecStatus {

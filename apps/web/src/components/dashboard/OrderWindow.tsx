@@ -65,8 +65,10 @@ export interface BracketPreset {
   target2: number;
   product?: ProductType;
   isFnO?: boolean;
-  /** Fallback quantity used only when entry and target1 are equal (zero profit-per-share). */
+  /** Fallback quantity used when entry and target1 are equal, or the primary quantity when lockSuggestedQty is true. */
   suggestedQty?: number;
+  /** When true, Bracket mode keeps `suggestedQty` (e.g. risk- and capital-capped) instead of sizing solely by targetRs. */
+  lockSuggestedQty?: boolean;
 }
 
 interface OrderWindowProps {
@@ -165,7 +167,7 @@ export function OrderWindow({
   // stable, value-based string (instead of the object reference) stops every tick from re-triggering
   // the snapshot/reset below — which otherwise wiped whatever the user had typed several times a second.
   const bracketKey = bracket
-    ? `${bracket.entryPrice}|${bracket.stopLoss}|${bracket.target1}|${bracket.target2}|${bracket.product ?? ""}|${bracket.isFnO ?? ""}|${bracket.suggestedQty ?? ""}`
+    ? `${bracket.entryPrice}|${bracket.stopLoss}|${bracket.target1}|${bracket.target2}|${bracket.product ?? ""}|${bracket.isFnO ?? ""}|${bracket.suggestedQty ?? ""}|${bracket.lockSuggestedQty ?? ""}`
     : "";
 
   // Snapshot the incoming props while open so a close animation never flashes empty content.
@@ -313,7 +315,11 @@ export function OrderWindow({
     if (!snap.bracket) return;
     const b = snap.bracket;
     const profitPerShare = Math.abs(b.target1 - b.entryPrice);
-    const calcQty = profitPerShare > 0 ? Math.ceil(snap.targetRs / profitPerShare) : (b.suggestedQty ?? 1);
+    const calcQty = b.lockSuggestedQty && b.suggestedQty !== undefined
+      ? Math.max(1, b.suggestedQty)
+      : profitPerShare > 0
+        ? Math.ceil(snap.targetRs / profitPerShare)
+        : (b.suggestedQty ?? 1);
 
     const isFnO = b.isFnO ?? false;
     const lot = snap.lotSize ?? 1;
