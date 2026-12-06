@@ -12,6 +12,8 @@ import { getCompletedBrokerExitDetails, getLiveBrokerPosition, isSafeToExit, nor
 import { EmaVwapCrossoverConfig } from './dto/strategy.dto';
 import { countTodaysTradesForEntry, findOpenPosition, PositionUnknownError, protectionNotice, recoverTodaysTrades } from './position-recovery';
 import { logSignal } from './signal-logger';
+import { getSurveillanceList, lastSurveillanceError, SurveillanceList } from './nse-surveillance';
+import { classifyMarginError, isTransientMarginError, MarginInfo, marginInfoFromRow, marginRequest, MarginRequest } from './sip-margin';
 import { registerSymbolHolder, symbolHeldByOther, unregisterSymbolHolder } from './symbol-claims';
 import { calculateEMA, calculateVWAP, Candle, filterClosedCandles, findLatestEmaVwapCrossToday, getIstDateStr, getIstHhmm, isInsideCandle } from './emavwap-signals';
 import { getInstrumentTickSize, getTopCandidateStocks, globalTickSizeMap, roundToInstrumentTick } from './smart-stock-picker';
@@ -151,6 +153,11 @@ interface StrategyState {
   activeScore?: number;
   /** Auto mode: setups in other stocks watched for their trigger next to the tracked one (best score first). */
   watchedSetups?: WatchedSetup[];
+  /** NSE ASM/GSM surveillance list cached once per day for auto scanner filtering. */
+  surveillance?: SurveillanceList;
+  survLogged?: boolean;
+  /** Per-symbol Zerodha MIS margin pre-check cached for the day (skips 1x / intraday-blocked stocks before arming). */
+  margins?: Map<string, MarginInfo>;
 }
 
 /** Live: price beyond the stop this long without the exchange SL filling → market exit (same as the options engine). */
@@ -220,6 +227,9 @@ const STOCK_PICKER_RULES: Partial<EmaVwapCrossoverConfig> = {
   stagnationMinutes: 0,
   maxStopPct: 1.2,
   minDayMovePct: DEFAULT_MIN_DAY_MOVE_PCT,
+  minStockPrice: 50,
+  minAvgValueCr: 10,
+  entryCutoffTime: '09:45',
   enableRvolVolumeFilter: true,
   enableDynamicVolume: true,
   minVolumeZ: 1.5,
@@ -706,9 +716,10 @@ export class EmaVwapCrossoverEngine {
     const kite = client['kite'];
 
     try {
-      if (state.config.symbol === 'AUTO') {
+      if (state.isAutoMode && state.config.symbol === 'AUTO') {
+        await this.ensureSurveillance(state);
         const excluded = this.excludedSymbols(state);
-        const candidates = await getTopCandidateStocks(kite, state.config.targetRs, state.config.stopLossRs, this.logger, (state.config as any).maxCapital, Math.max(25, this.getScanDepth(state.config)), excluded, (state.config as any).minStockPrice || 30, 'IN_PLAY');
+        const candidates = await getTopCandidateStocks(kite, state.config.targetRs, state.config.stopLossRs, this.logger, (state.config as any).maxCapital, Math.max(25, this.getScanDepth(state.config)), excluded, this.getMinStockPrice(state.config), 'IN_PLAY', this.getMinAvgValueCr(state.config));
         this.log(state, `🚀 Multi-Stock Momentum Scanner: Scanning top Zerodha liquid leaders for active setups...`);
 
         const activeSetups: Array<{ candidate: any; details: any }> = [];
@@ -1071,6 +1082,17 @@ export class EmaVwapCrossoverEngine {
         return;
       }
 
+      // ── Check Entry Cutoff (when no position is open) ───────────────────────
+      const cutoffHhmm = this.getEntryCutoffHhmm(config);
+      if (cutoffHhmm !== null && !state.entryTriggered && !state.isPlacingTrade && hhmm >= cutoffHhmm) {
+        state.waitingForConfirmation = null;
+        state.watchedSetups = [];
+        this.log(state, `⏱ Entry cutoff ${config.entryCutoffTime} IST reached with no open position — stopping new entries for today.`);
+        await this.persistLogs(state);
+        await this.stopWithStatus(strategyId, 'COMPLETED', `⏱ Auto-Stopped: Entry cutoff ${config.entryCutoffTime} IST reached`);
+        return;
+      }
+
       // ── Clean up expired cooldown symbols ──────────────────────────────────
       if (state.cooldownSymbols && state.cooldownSymbols.size > 0) {
         const nowMs = now.getTime();
@@ -1315,11 +1337,13 @@ export class EmaVwapCrossoverEngine {
         if (state.isAutoMode && !state.hasWarmedOpeningScan && now.getSeconds() >= 20) {
           state.hasWarmedOpeningScan = true;
           const warmStart = Date.now();
+          await this.ensureSurveillance(state);
           const excluded = this.excludedSymbols(state);
           const scanDepth = this.getScanDepth(config);
-          const warm = await getTopCandidateStocks(kite, config.targetRs, config.stopLossRs, this.logger, (config as any).maxCapital, Math.max(15, scanDepth), excluded, (config as any).minStockPrice || 30, 'IN_PLAY')
+          const warm = await getTopCandidateStocks(kite, config.targetRs, config.stopLossRs, this.logger, (config as any).maxCapital, Math.max(15, scanDepth), excluded, this.getMinStockPrice(config), 'IN_PLAY', this.getMinAvgValueCr(config))
             .catch((e: any) => { this.logger.debug?.(`Opening scan warm-up failed: ${e?.message}`); return []; });
           const shortlist = warm.slice(0, scanDepth);
+          await this.checkCandidateMargins(state, client, shortlist);
           // Whatever the budget leaves out is loaded by the first scans instead.
           for (let i = 0; i < shortlist.length && !isStale() && Date.now() - warmStart < SCAN_BUDGET_MS; i += SCAN_BATCH_SIZE) {
             await Promise.allSettled(shortlist.slice(i, i + SCAN_BATCH_SIZE).map(c => this.ensureVolumeBaseline(client, c.symbol, c.exchange, now, entryTf.interval)));
@@ -1343,9 +1367,12 @@ export class EmaVwapCrossoverEngine {
           && Math.floor(state.lastAutoScanTime / tfMs) !== Math.floor(nowMs / tfMs) && nowMs % tfMs >= 2_000;
         if (!state.lastAutoScanTime || (nowMs - state.lastAutoScanTime) >= 30_000 || isNewEntryCandle) {
           state.lastAutoScanTime = nowMs;
+          await this.ensureSurveillance(state);
           const excluded = this.excludedSymbols(state);
           const scanDepth = this.getScanDepth(config);
-          const candidates = await getTopCandidateStocks(kite, config.targetRs, config.stopLossRs, this.logger, (config as any).maxCapital, Math.max(15, scanDepth), excluded, (config as any).minStockPrice || 30, 'IN_PLAY');
+          const rawCandidates = await getTopCandidateStocks(kite, config.targetRs, config.stopLossRs, this.logger, (config as any).maxCapital, Math.max(15, scanDepth), excluded, this.getMinStockPrice(config), 'IN_PLAY', this.getMinAvgValueCr(config));
+          await this.checkCandidateMargins(state, client, rawCandidates.slice(0, scanDepth));
+          const candidates = rawCandidates.filter(c => state.margins?.get(c.symbol)?.kind !== 'BLOCKED');
           const activeSetups: Array<{ candidate: any; details: any }> = [];
 
           // Check the top `scanDepth` momentum leaders for a setup; the best-scoring one with a setup is traded. Closed candles are reused until the next candle closes, so
@@ -2666,7 +2693,7 @@ export class EmaVwapCrossoverEngine {
     return { exchange: state.config.exchange || 'NSE', product: (state.config as any).product ?? 'MIS' };
   }
 
-  /** Symbols the scanner must not pick: post-exit / expired-setup cooldowns and broker-refused stocks. */
+  /** Symbols the scanner must not pick: post-exit / expired-setup cooldowns, broker-refused stocks, ASM/GSM surveillance, and 1x/blocked MIS. */
   private excludedSymbols(state: StrategyState): Set<string> {
     const out = new Set<string>(state.cooldownSymbols?.keys() || []);
     const nowMs = Date.now();
@@ -2674,7 +2701,86 @@ export class EmaVwapCrossoverEngine {
       if (nowMs < until) out.add(sym);
       else state.rejectedSymbols!.delete(sym);
     }
+    if (state.surveillance?.day === getIstDateStr(new Date())) {
+      for (const sym of state.surveillance.bySymbol.keys()) out.add(sym);
+    }
+    for (const [sym, m] of state.margins ?? []) {
+      if (m.kind === 'BLOCKED') out.add(sym);
+    }
     return out;
+  }
+
+  private getMinStockPrice(config: EmaVwapCrossoverConfig): number {
+    const v = Number((config as any).minStockPrice);
+    return Number.isFinite(v) && v > 0 ? v : 30;
+  }
+
+  private getMinAvgValueCr(config: EmaVwapCrossoverConfig): number {
+    const v = Number((config as any).minAvgValueCr);
+    return Number.isFinite(v) && v >= 0 ? v : 0;
+  }
+
+  private getEntryCutoffHhmm(config: EmaVwapCrossoverConfig): number | null {
+    const raw = (config as any).entryCutoffTime;
+    if (!raw) return null;
+    const [h, m] = String(raw).split(':').map((x) => parseInt(x, 10));
+    if (!Number.isFinite(h)) return null;
+    return Math.min(15 * 60, h * 60 + (Number.isFinite(m) ? m : 0));
+  }
+
+  /** Loads today's NSE ASM/GSM surveillance list once per day (500ms budget; non-fatal on failure). */
+  private async ensureSurveillance(state: StrategyState): Promise<void> {
+    const day = getIstDateStr(new Date());
+    if (state.surveillance?.day === day) return;
+    const list = await Promise.race([
+      getSurveillanceList(day),
+      new Promise<undefined>((r) => setTimeout(() => r(undefined), 500)),
+    ]);
+    if (list) {
+      state.surveillance = list;
+      state.survLogged = false;
+      this.log(state, `🛡 NSE surveillance list for ${day}: ${list.asm} ASM + ${list.gsm} GSM stocks excluded from scanning.`);
+    } else if (list === null && !state.survLogged) {
+      state.survLogged = true;
+      this.log(state, `⚠ NSE ASM/GSM list unavailable (${lastSurveillanceError() || 'no answer'}) — Zerodha 1x margin check still filters restricted stocks.`);
+    }
+  }
+
+  /** Pre-checks Zerodha MIS intraday leverage once per candidate symbol per day so 1x / blocked stocks are never armed. */
+  private async checkCandidateMargins(state: StrategyState, client: any, candidates: { symbol: string; trend: 'LONG' | 'SHORT'; ltp: number }[]): Promise<void> {
+    if (!state.margins) state.margins = new Map();
+    const todo = candidates.filter((c) => c.ltp > 0 && !state.margins!.has(c.symbol));
+    if (todo.length === 0 || !client?.getOrderMargins) return;
+
+    const reqs: MarginRequest[] = todo.map((c) => marginRequest(c.symbol, c.trend === 'LONG' ? 'BUY' : 'SELL', c.ltp, getInstrumentTickSize(c.symbol, c.ltp)));
+    const ask = (rs: MarginRequest[]) => client.getOrderMargins(rs.map((r) => ({ symbol: r.symbol, exchange: 'NSE', side: r.side, product: 'MIS', orderType: 'LIMIT', qty: r.qty, price: r.price })));
+    try {
+      const rows = await ask(reqs);
+      reqs.forEach((r, k) => state.margins!.set(r.symbol, marginInfoFromRow(r, rows[k])));
+    } catch (batchErr: any) {
+      if (isTransientMarginError(batchErr)) {
+        for (const r of reqs) state.margins!.set(r.symbol, { kind: 'UNKNOWN', reason: String(batchErr?.message || batchErr) });
+        return;
+      }
+      const failed: { r: MarginRequest; e: any }[] = [];
+      await Promise.all(reqs.map(async (r) => {
+        try {
+          const [row] = await ask([r]);
+          state.margins!.set(r.symbol, marginInfoFromRow(r, row));
+        } catch (e: any) {
+          failed.push({ r, e });
+        }
+      }));
+      const otherAnswered = reqs.some((r) => state.margins!.has(r.symbol));
+      for (const { r, e } of failed) {
+        const reason = `${e?.name || 'Error'}: ${e?.message || e}`;
+        state.margins!.set(r.symbol, classifyMarginError(e, otherAnswered) === 'BLOCKED' ? { kind: 'BLOCKED', reason } : { kind: 'UNKNOWN', reason });
+      }
+    }
+    const blocked = reqs.filter((r) => state.margins!.get(r.symbol)?.kind === 'BLOCKED').map((r) => r.symbol);
+    if (blocked.length > 0) {
+      this.log(state, `⏭ Excluded 1x / MIS-blocked stocks: ${blocked.join(', ')}`);
+    }
   }
 
   /**
