@@ -200,8 +200,9 @@ export interface CandidateStock {
   distToPdhPct?: number;
   distToPdlPct?: number;
   rvol?: number; // true relative volume vs own 10-session average at the same clock time
-  /** In-play ranking only: the stock's daily ATR % and the old momentum score (for comparison logs). */
+  /** In-play ranking only: the stock's daily ATR %, 10-day avg daily traded value (₹ Cr), and the old momentum score. */
   atrPct?: number;
+  avgValueCr?: number;
   momentumScore?: number;
 }
 
@@ -243,6 +244,8 @@ interface VolumeProfile {
   sessionsBar: number[][];
   /** Average daily range of the same sessions, % of the open (the in-play ranking's yardstick). */
   atrPct?: number;
+  /** Average daily traded value (₹ Cr) over the same prior sessions. */
+  avgValueCr?: number;
   /** Previous session's high / low. */
   pdh?: number;
   pdl?: number;
@@ -262,6 +265,7 @@ async function loadVolumeProfile(kite: any, symbol: string, token: number, istDa
     if (!Array.isArray(candles) || candles.length === 0) { volumeProfileCache.set(symbol, null); return null; }
     const byDay = new Map<string, number[]>();
     const dayRange = new Map<string, { open: number; high: number; low: number }>();
+    const dayValue = new Map<string, number>();
     for (const c of candles) {
       const d = new Date(c.date);
       const ist = new Date(d.getTime() + 330 * 60000 + d.getTimezoneOffset() * 60000);
@@ -270,7 +274,9 @@ async function loadVolumeProfile(kite: any, symbol: string, token: number, istDa
       const idx = Math.floor((ist.getHours() * 60 + ist.getMinutes() - 555) / 5);
       if (idx < 0 || idx > 74) continue;
       if (!byDay.has(dayStr)) byDay.set(dayStr, new Array(75).fill(0));
-      byDay.get(dayStr)![idx] += Number(c.volume) || 0;
+      const barVol = Number(c.volume) || 0;
+      byDay.get(dayStr)![idx] += barVol;
+      dayValue.set(dayStr, (dayValue.get(dayStr) ?? 0) + (Number(c.close) || 0) * barVol);
       const r = dayRange.get(dayStr);
       if (!r) dayRange.set(dayStr, { open: Number(c.open), high: Number(c.high), low: Number(c.low) });
       else { r.high = Math.max(r.high, Number(c.high)); r.low = Math.min(r.low, Number(c.low)); }
@@ -280,9 +286,13 @@ async function loadVolumeProfile(kite: any, symbol: string, token: number, istDa
     const sessionsCum = sessionsBar.map(bars => { let run = 0; return bars.map(v => (run += v)); });
     const ranges = days.map(d => dayRange.get(d)!).filter(r => r.open > 0 && r.high >= r.low);
     const last = ranges[ranges.length - 1];
+    const avgValueCr = days.length >= 3
+      ? days.reduce((a, d) => a + (dayValue.get(d) ?? 0), 0) / days.length / 1e7
+      : undefined;
     const profile: VolumeProfile = {
       dateStr: istDateStr, sessionsCum, sessionsBar,
       atrPct: ranges.length >= 3 ? Math.max(IN_PLAY_MIN_ATR_PCT, ranges.reduce((a, r) => a + ((r.high - r.low) / r.open) * 100, 0) / ranges.length) : undefined,
+      avgValueCr,
       pdh: last?.high,
       pdl: last?.low,
     };
@@ -377,6 +387,7 @@ export async function getTopCandidateStocks(
   excludedSymbols?: Set<string>,
   minStockPrice: number = 30,
   ranking: ScannerRanking = 'MOMENTUM',
+  minAvgValueCr: number = 0,
 ): Promise<CandidateStock[]> {
   const result: CandidateStock[] = [];
   const inPlay = ranking === 'IN_PLAY';
@@ -460,11 +471,11 @@ export async function getTopCandidateStocks(
       const lowerCircuit = Number(quote.lower_circuit_limit);
       if (upperCircuit && upperCircuit > 0 && ltp > 0) {
         const distToUpperCircuitPct = ((upperCircuit - ltp) / ltp) * 100;
-        if (distToUpperCircuitPct <= 0.8) continue; // Skip if within 0.8% of upper circuit
+        if (distToUpperCircuitPct <= 2.5) continue; // Skip if within 2.5% of upper circuit
       }
       if (lowerCircuit && lowerCircuit > 0 && ltp > 0) {
         const distToLowerCircuitPct = ((ltp - lowerCircuit) / ltp) * 100;
-        if (distToLowerCircuitPct <= 0.8) continue; // Skip if within 0.8% of lower circuit
+        if (distToLowerCircuitPct <= 2.5) continue; // Skip if within 2.5% of lower circuit
       }
       if (absDayChange >= 19.0 || absChangeFromOpen >= 17.0) continue;
 
@@ -535,16 +546,21 @@ export async function getTopCandidateStocks(
   }
 
   if (inPlay) {
-    // History (RVOL, ATR, PDH/PDL) for the biggest movers, then the in-play score for every stock.
+    // History (RVOL, ATR, avg daily value, PDH/PDL) for the biggest movers, then the in-play score for every stock.
     result.sort((a, b) => Math.abs(b.dayChangePct) - Math.abs(a.dayChangePct));
     await applyTrueRvol(kite, result.slice(0, IN_PLAY_PROFILE_POOL), tokenMap, logger, true);
     const todayStr = new Date(Date.now() + 330 * 60000 + new Date().getTimezoneOffset() * 60000).toISOString().split('T')[0];
+    const filtered: CandidateStock[] = [];
     for (const c of result) {
       const profile = volumeProfileCache.get(c.symbol);
-      applyInPlayScore(c, profile && profile.dateStr === todayStr ? profile : null);
+      const p = profile && profile.dateStr === todayStr ? profile : null;
+      if (p?.avgValueCr !== undefined) c.avgValueCr = p.avgValueCr;
+      if (minAvgValueCr > 0 && p?.avgValueCr !== undefined && p.avgValueCr < minAvgValueCr) continue;
+      applyInPlayScore(c, p);
+      filtered.push(c);
     }
-    result.sort((a, b) => b.score - a.score);
-    return result.slice(0, limit);
+    filtered.sort((a, b) => b.score - a.score);
+    return filtered.slice(0, limit);
   }
 
   // Sort preliminary candidates descending by momentum score
