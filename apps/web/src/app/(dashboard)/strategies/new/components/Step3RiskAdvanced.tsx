@@ -22,23 +22,23 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
             <div className="flex items-center gap-2">
               <Zap className="h-4 w-4 text-accent-foreground" />
               <p className="text-xs font-semibold text-accent-foreground font-semibold">
-                Institutional Edge &amp; Systematic Profitability Engine Active
+                Systematic Risk &amp; Execution Controls
               </p>
             </div>
             <div className="text-xs text-foreground font-medium mt-2 space-y-1.5 leading-relaxed font-normal">
               <p>• <strong className="text-foreground font-semibold">Live Zerodha CPR Engine</strong>: Real-time settlement Pivot, TC, BC, R1/S1, R2/S2. Blocks breakouts running into immediate CPR walls; Wide CPR days restrict to Trap Reversals only.</p>
-              <p>• <strong className="text-foreground font-semibold">1-Loss &amp; Done Capital Shield</strong>: Halts strategy immediately after 1 stop-loss hit per day. Preserves monthly profit.</p>
-              <p>• <strong className="text-foreground font-semibold">The Banker &amp; The Runner Partial Booking</strong>: Locks 50% profit at +1.8R, moves SL to COST for a risk-free trade, and lets remaining 50% ride on EMA/VWAP.</p>
+              <p>• <strong className="text-foreground font-semibold">1-Loss &amp; Done Capital Shield</strong>: Halts strategy immediately after 1 stop-loss hit per day to cap daily drawdown.</p>
+              <p>• <strong className="text-foreground font-semibold">The Banker &amp; The Runner Partial Booking</strong>: Books 50% at +1.8R, moves the remaining stop-loss toward entry cost, and lets the remaining 50% trail on EMA/VWAP.</p>
               <p>• <strong className="text-foreground font-semibold">Midday Dead-Zone Filter (11:45 – 13:00 IST)</strong>: Skips entries during the low-liquidity midday chop zone, reserving capital for high-volume sessions.</p>
-              <p>• <strong className="text-foreground font-semibold">Structural Candle SL</strong>: Placed tightly at the entry candle extreme (45–80 pts on Bank Nifty) rather than the massive 200–350 pt range extreme, slashing initial risk by 75%.</p>
-              <p>• <strong className="text-foreground font-semibold">Early Breakeven (+0.7R)</strong>: Automatically moves SL to COST as soon as trade hits +0.7R profit, locking ₹0 risk before pullback retests.</p>
+              <p>• <strong className="text-foreground font-semibold">Structural Candle SL</strong>: Placed at the entry candle extreme (45–80 pts on Bank Nifty) rather than the full 200–350 pt opening range extreme.</p>
+              <p>• <strong className="text-foreground font-semibold">Early Breakeven (+0.7R)</strong>: Automatically moves SL toward entry cost when unrealized profit reaches +0.7R.</p>
             </div>
           </div>
 
-          {/* Institutional Edge Toggles */}
+          {/* Execution Filters */}
           <div className="p-4 rounded-lg border border-border bg-card space-y-3">
             <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Stop-Loss Elimination &amp; High-Conviction Filters
+              Execution Filters &amp; Exit Controls
             </p>
 
             {/* Live Zerodha CPR S/R & Regime Filter */}
@@ -80,11 +80,11 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                         Multi-Lot Partial Profit Booking (&ldquo;The Banker &amp; The Runner&rdquo;)
                       </p>
                       <Badge variant="outline" className="text-[10px] font-semibold py-0 px-1.5 border-warn/40 text-warn">
-                        Guaranteed Green Day
+                        2-Stage Exit
                       </Badge>
                     </div>
                     <p className="text-xs text-foreground font-medium mt-0.5 leading-relaxed">
-                      Secures day&apos;s profit at target milestone, sets Stop Loss to COST (₹0 risk-free trade), and lets the runner capture 100–300+ pt trends.
+                      Books the first batch at the target R-multiple, trails the remaining stop toward entry cost, and lets the runner follow the trailing exit.
                     </p>
                   </div>
                 </div>
@@ -225,7 +225,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                 <div>
                   <p className="text-xs font-semibold text-foreground">Early Breakeven Trailing (+0.7R -&gt; COST)</p>
                   <p className="text-xs text-foreground/75 font-medium mt-0.5">
-                    Locks ₹0 risk-free trade at +0.7R profit before normal pullback retests
+                    Moves SL toward entry cost when unrealized profit reaches +0.7R
                   </p>
                 </div>
               </div>
@@ -248,11 +248,11 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                         Dynamic EMA &amp; VWAP Trend Trailing (Uncapped Runner)
                       </p>
                       <Badge variant="outline" className="text-[10px] font-semibold py-0 px-1.5 border-profit/40 text-profit">
-                        Zero Greed
+                        Trend Trail
                       </Badge>
                     </div>
                     <p className="text-xs text-foreground font-medium mt-0.5 leading-relaxed">
-                      Once in profit, trails SL along dynamic EMA &amp; VWAP support curve. Rides multi-hundred point runners until candle exhaustion.
+                      Once in profit, trails SL along the selected EMA &amp; VWAP baseline until candle-close reversal.
                     </p>
                   </div>
                 </div>
@@ -301,10 +301,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                 <div>
                   <div className="flex items-center gap-1.5">
                     <p className="text-xs font-semibold text-signal font-semibold">
-                      ⚡ Institutional Liquidity Sweep Trap Trading (Turtle Soup / 2B)
+                      Liquidity Sweep Trap Reversal (Turtle Soup / 2B)
                     </p>
                     <Badge variant="outline" className="text-[10px] font-semibold py-0 px-1.5 border-signal/40 text-signal">
-                      High Win-Rate
+                      Reversal
                     </Badge>
                   </div>
                   <p className="text-xs text-foreground font-medium mt-0.5 leading-relaxed">
@@ -452,14 +452,13 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               {Number(form.sipWickStopMaxPct || 0) > 0 && <li>Wider stop: when the day&apos;s high so far (long: low) is beyond the % stop but within {form.sipWickStopMaxPct}% of the price, the stop goes just past it and the quantity is cut to keep the same max loss.</li>}
               {(form.sipFadeReentries || "0") !== "0" && <li>Re-entry: after a stop-out, the same stock is entered again on a 5-minute close back below VWAP (long: above), until the 11:30 close, up to {form.sipFadeReentries} times a day.</li>}
               <li>Otherwise the position is squared off at 15:05.</li>
-              <li>Backtest (Aug 2024 to Nov 2026, ₹500 risk, 1.2% stop, no target, held to 15:05): +₹91.2k, about 47% of trades win (average win ₹907, average loss ₹455), 22 of 27 months green, worst month −₹2.8k. Live fills have been about 0.1% worse than the backtest, worth about −₹16k over 2 years.</li>
             </ul>
           </div>
           <div className="mb-4 flex flex-wrap gap-2">
             {([
-              { label: "Recommended: ATR-scaled SL + max 6% gap + 3x + BE", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "6", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "0.40x ATR% (1.0%–2.5%), max gap 6%, 3x target, BE at +1R -> +0.2R. Backtest: +₹79.3k, Max DD ₹3,081, Worst mo −₹1,155, PF 1.93" },
-              { label: "ATR-scaled SL (no gap cap)", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "0", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "0.40x ATR% (1.0%–2.5%), 3x target, BE at +1R -> +0.2R. Backtest: +₹84.1k, Max DD ₹3,303, PF 1.98" },
-              { label: "Fixed 1.2%: ride to 15:05 + re-entry", stop: "1.2", atr: "0", minP: "1.0", maxP: "2.5", gap: "0", tgt: "0", at: "0", lock: "0", pl: false, re: "2", text: "Fixed 1.2% SL, no target, up to 2 re-entries. Backtest +₹105.9k / 2 years, worst month −₹3.3k" },
+              { label: "Recommended: ATR-scaled SL + max 6% gap + 3x + BE", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "6", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "0.40x ATR% (1.0%–2.5%), max gap 6%, 3x target, BE at +1R (+0.2R lock)" },
+              { label: "ATR-scaled SL (no gap cap)", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "0", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "0.40x ATR% (1.0%–2.5%), no gap cap, 3x target, BE at +1R (+0.2R lock)" },
+              { label: "Fixed 1.2%: ride to 15:05 + re-entry", stop: "1.2", atr: "0", minP: "1.0", maxP: "2.5", gap: "0", tgt: "0", at: "0", lock: "0", pl: false, re: "2", text: "Fixed 1.2% SL, held to 15:05 square-off, up to 2 re-entries" },
             ] as const).map((p) => {
               const active = (form.sipStopAtrMult || "0") === p.atr && form.sipStopPct === p.stop && (form.sipMaxGapPct || "0") === p.gap && form.sipTargetR === p.tgt && form.sipBreakevenAtR === p.at && (form.sipBreakevenLockR || "0") === p.lock && (form.sipProfitLock !== false) === p.pl && (form.sipFadeReentries || "0") === p.re && (p.atr === "0" || ((form.sipStopMinPct || "1.0") === p.minP && (form.sipStopMaxPct || "2.5") === p.maxP));
               return (
@@ -492,7 +491,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0.3}
               value={form.sipStopMinPct}
               onChange={(v) => set("sipStopMinPct", v)}
-              hint="Floor when ATR multiplier > 0 (1.0% backtested)."
+              hint="Floor when ATR multiplier > 0 (default: 1.0%)."
             />
             <NumberField
               label="Max ATR stop"
@@ -501,7 +500,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0.3}
               value={form.sipStopMaxPct}
               onChange={(v) => set("sipStopMaxPct", v)}
-              hint="Cap when ATR multiplier > 0 (2.5% backtested)."
+              hint="Cap when ATR multiplier > 0 (default: 2.5%)."
             />
             <NumberField
               label="Max opening gap"
@@ -510,7 +509,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipMaxGapPct}
               onChange={(v) => set("sipMaxGapPct", v)}
-              hint="Skips extreme news-spike gaps above this % (6% cuts Max DD & worst month)."
+              hint="Skips extreme gap spikes above this % (default: 6%)."
             />
             <NumberField
               label={Number(form.sipStopAtrMult || 0) > 0 ? "Fallback fixed stop" : "Stop distance"}
@@ -519,7 +518,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0.3}
               value={form.sipStopPct}
               onChange={(v) => set("sipStopPct", v)}
-              hint={Number(form.sipStopAtrMult || 0) > 0 ? "Used only if ATR mult is 0 or a stock has no ATR baseline." : "1.2% was backtested. 0.8% to 1.6% were also positive."}
+              hint={Number(form.sipStopAtrMult || 0) > 0 ? "Used only if ATR mult is 0 or a stock has no ATR baseline." : "Fixed % stop-loss from entry (default: 1.2%)."}
             />
             <NumberField
               label="Target"
@@ -528,7 +527,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipTargetR}
               onChange={(v) => set("sipTargetR", v)}
-              hint={Number(form.sipStopAtrMult || 0) > 0 ? "3 = 3x that stock's ATR stop distance. 0 = no target." : `3 = ${((Number(form.sipStopPct) || 1.2) * 3).toFixed(1)}% below the entry. 2 and 1.5 hit more often and earned less. 0 = no target.`}
+              hint={Number(form.sipStopAtrMult || 0) > 0 ? "3 = 3x that stock's ATR stop distance. 0 = no target." : `3 = ${((Number(form.sipStopPct) || 1.2) * 3).toFixed(1)}% below the entry. 0 = no target.`}
             />
             <NumberField
               label="Stop to entry at"
@@ -537,7 +536,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipBreakevenAtR}
               onChange={(v) => set("sipBreakevenAtR", v)}
-              hint="1 = once the trade is up by the stop distance. 0 = off. Backtest with 1.2% and no target: off +₹91.2k, at 1.2x locking 0.3x +₹77.7k (more small wins, less profit)."
+              hint="1 = moves stop toward entry once unrealized gain reaches 1x stop distance. 0 = off."
             />
             <NumberField
               label="Profit locked at that step"
@@ -546,7 +545,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipBreakevenLockR}
               onChange={(v) => set("sipBreakevenLockR", v)}
-              hint="0.2 = a trade that reached the step and came back still closes in profit after charges (≈62% winning trades, same total profit as 0). 0 = the stop goes exactly to the entry."
+              hint="0.2 = locks +0.2x stop distance once the breakeven step triggers. 0 = moves stop to exact entry price."
             />
             <NumberField
               label="Stop past the day's high when within"
@@ -555,7 +554,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipWickStopMaxPct}
               onChange={(v) => set("sipWickStopMaxPct", v)}
-              hint="0 = off: the stop is always the % above. 3 = when the day's high so far (long: low) is further than the % stop but within 3% of the price, the stop goes just past that high and fewer shares are taken, so the max loss stays the same. Fewer stop-outs, but less profit in the backtest: 1.2% stop / no target over 2 years ₹91k at 0, ₹82k at 2, ₹73k at 2.5, ₹65k at 3."
+              hint="0 = off (always use the % stop). 3 = when the day's high so far (long: low) is further than the % stop but within 3%, place stop past it and scale down quantity to keep max loss fixed."
             />
             <NumberField
               label="Re-entries after a stop-out"
@@ -563,7 +562,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipFadeReentries}
               onChange={(v) => set("sipFadeReentries", v)}
-              hint="After the stop is hit, short the same stock again on a 5-minute close back below VWAP (long: above), until 11:30, with a fresh stop. 0 = off. Backtest with 1.2% / no target: +₹14k over 2 years at 2, worst day −₹1.5k (3 stops)."
+              hint="After a stop-out, re-enter the same stock on a 5-minute close back below VWAP (long: above) until 11:30, with a fresh stop. 0 = off."
             />
             <NumberField
               label="Skip if yesterday's low is closer than"
@@ -572,7 +571,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipSkipNearPdlR}
               onChange={(v) => set("sipSkipNearPdlR", v)}
-              hint="0 = off (the default). 2 = no short when yesterday's low is less than 2x the stop below the price (longs: yesterday's high above it); a later signal on another stock can still trade. Not re-checked with the corrected backtest: keep it at 0."
+              hint="0 = off (default). 2 = skip shorts when yesterday's low is within 2x stop distance (longs: yesterday's high); later setups can still trade."
             />
             <NumberField
               label="Min avg daily value"
@@ -582,7 +581,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipMinAvgValueCr}
               onChange={(v) => set("sipMinAvgValueCr", v)}
-              hint="Skips thinly traded stocks. Backtested at ₹10 Cr; ₹25 Cr earned less."
+              hint="Skips thinly traded stocks below this 10-day average daily traded value (default: ₹10 Cr)."
             />
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
               <input
@@ -593,7 +592,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               />
               <span>
                 <span className="block text-xs font-semibold text-foreground">Profit lock (after breakeven)</span>
-                <span className="block text-xs text-muted-foreground">At +1.5x the stop, the exchange stop moves to lock +0.5x; at +2.5x it locks +1.5x. Backtest with 1.2% / 3x / breakeven: it costs profit (+₹56.8k off, +₹51.1k on). Leave it off.</span>
+                <span className="block text-xs text-muted-foreground">At +1.5x the stop, moves the exchange stop to +0.5x; at +2.5x moves it to +1.5x.</span>
               </span>
             </label>
             <NumberField
@@ -618,7 +617,6 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               <li>Shares are sized on yesterday&apos;s close so the stop loses at most your max loss; the stop and target are then set from the real fill.</li>
               <li>The exchange takes no stop orders before 09:15, so the stop-loss is placed on the exchange at 09:15.</li>
               <li>The target is watched by the strategy; when price reaches it the short is covered at market. Otherwise 15:05.</li>
-              <li>Backtest (Sep 2024 to Sep 2026, ₹500 risk, 1% / 3x): +₹41k, about 4 in 10 trades win, worst drop ₹9.2k. October 2026 (after the test) lost ₹1.5k on 16 trades.</li>
             </ul>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -629,7 +627,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0.3}
               value={form.sipStopPct}
               onChange={(v) => set("sipStopPct", v)}
-              hint="1% was backtested."
+              hint="Default: 1%."
             />
             <NumberField
               label="Target"
@@ -638,7 +636,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipTargetR}
               onChange={(v) => set("sipTargetR", v)}
-              hint="3x was backtested. 0 = no target (held to the stop or 15:05)."
+              hint="Default: 3x. 0 = no target (held to the stop or 15:05)."
             />
           </div>
         </div>
@@ -652,7 +650,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               <li>Market order within seconds of the OI board minute where the stock qualifies; skipped if the price is back inside 1% of yesterday&apos;s close by then.</li>
               <li>Shares are sized so the stop loses at most your max loss, within your free Zerodha funds; the stop-loss order goes on the exchange right after the fill.</li>
               <li>No target by default: held until the stop or the 15:05 square-off.</li>
-              <li>Not backtested: Kite keeps no history of intraday OI. On 23 Nov 2026 (one day) it would have shorted APLAPOLLO at 09:32 and made +10.5% by 15:05. Start with a small max loss.</li>
+              <li>Relies on live intraday OI snapshots (not historically backtested). Start with conservative risk limits.</li>
             </ul>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -686,7 +684,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               <li>Entry is a market order the moment price breaks the first candle&apos;s low (or high, for longs).</li>
               <li>The stop-loss sits the distance below away from the fill and is placed on the exchange at once.</li>
               <li>There is no target. A position exits at its stop or at the 15:05 square-off.</li>
-              <li>Expect about 2 losing trades for every winner; the winners are usually several times larger.</li>
+              <li>Trades exit at the ATR stop or the 15:05 square-off without a fixed target cap.</li>
             </ul>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -729,16 +727,15 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
             <div className="p-4 rounded-lg bg-profit-subtle border-2 border-profit/30 space-y-2">
               <div className="flex items-center gap-2">
                 <TrendingUp className="h-4 w-4 text-profit shrink-0" />
-                <p className="text-xs font-semibold text-profit">Recommended settings (the backtested set)</p>
+                <p className="text-xs font-semibold text-profit">Default Strategy Rules</p>
               </div>
               <ul className="text-xs text-foreground font-medium leading-relaxed list-disc pl-4 space-y-1">
-                <li>Entries: opening-drive, inside-candle, crossover and pullback setups on 5-minute candles from 09:20, with a volume spike against the stock&apos;s own last 10 sessions (Balanced). The stock must already be 1.5% past yesterday&apos;s close in the trade&apos;s direction. AUTO ranks stocks by their own move and volume (not against NIFTY) and checks the top 20; an opening-range setup may sit up to 6% from the 15-EMA, so gap-and-go leaders qualify.</li>
-                <li>Stop: beyond the setup&apos;s swing, 0.85% to 1.2% from the entry. Shares = your max loss per trade ÷ the stop distance.</li>
-                <li>Exit: Ride the 15-EMA, no fixed target, stagnation exit off. At +1.5R the stop moves to +0.5R and the exit switches to the 40-EMA; at +3R the stop moves to +2R. Everything is closed at 15:05.</li>
-                <li>2-year backtest at ₹500 risk, 1 trade a day, after charges: +₹47.6k watching 1 setup (both years positive, 18 of 24 months green, worst drawdown ₹6.8k), +₹44.7k watching 3. Live results usually come in lower.</li>
+                <li>Entries: opening-drive, inside-candle, crossover and pullback setups on 5-minute candles from 09:20 to {form.entryCutoffTime || "09:45"} IST, with volume confirmation against the stock&apos;s last 10 sessions (Balanced). Stocks must meet liquidity/price filters (price &ge; ₹{form.minStockPrice || "50"}, 10-day avg daily value &ge; ₹{form.minAvgValueCr || "10"} Cr, excluding NSE ASM/GSM and 1x MIS) and have already moved at least {form.minDayMovePct ?? "1.5"}% past yesterday&apos;s close.</li>
+                <li>Stop: beyond the setup&apos;s swing, 0.85% to {form.maxStopPct || "1.2"}% from the entry. Shares = your max loss per trade ÷ the stop distance.</li>
+                <li>Exit: Ride the 15-EMA, no fixed target, stagnation exit off. At +1.5R the stop moves to +0.5R and the exit switches to the 40-EMA; at +3R the stop moves to +2R. All positions square off at 15:05.</li>
               </ul>
               <p className="text-xs text-foreground/75 font-medium leading-relaxed">
-                These are the defaults below (and &quot;Setups watched at once&quot; = 1 in step 2). You can change any of them; a setting you change runs as you set it, not as tested.
+                These are the defaults pre-filled below. You can adjust any parameter; execution follows your saved configuration without performance guarantees.
               </p>
             </div>
           ) : (
@@ -812,10 +809,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Profit target mode">
                 {([
-                  { value: "FULL", title: "Full exit", body: "One target at 0.5x the stock's daily range, whole position exits there. No trailing. Highest win rate in backtests." },
+                  { value: "FULL", title: "Full exit", body: "One target at 0.5x the stock's daily range, whole position exits there. No trailing." },
                   { value: "PARTIAL", title: "Partial booking", body: "Book half at that target, the other half rides until a 5m candle closes across the 15-EMA. Runner stop moves to break-even." },
-                  { value: "QUICK", title: "Quick wins", body: "Book half at a small 0.5R target (hit about half the time), the rest rides the 15-EMA candle-close exit." },
-                  { value: "EMA", title: "Ride the 15-EMA", body: "No target and no half-booking. The whole position stays in until a 5m candle closes across the 15-EMA, the stop is hit, or 15:05. Best result in the 2-year backtest with the stagnation exit off." },
+                  { value: "QUICK", title: "Quick wins", body: "Book half at a small 0.5R target, the rest rides the 15-EMA candle-close exit." },
+                  { value: "EMA", title: "Ride the 15-EMA", body: "No fixed target and no partial booking. Whole position stays open until a 5m candle closes across the trailing EMA, the stop is hit, or 15:05." },
                 ] as const).map((opt) => {
                   const selected = (form.targetMode || "FULL") === opt.value && !form.exitExactAtTarget;
                   return (
@@ -857,7 +854,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                 </label>
               </div>
               <p className="text-xs text-foreground/75 font-medium leading-relaxed">
-                R is the entry&apos;s stop distance (your max loss). Once the trade is +1.5R the stop moves to +0.5R, and at +3R to +2R, so a big open profit can&apos;t turn into a small one. The 15-EMA candle-close exit still applies. In the 2-year backtest this made about 40% more than leaving the stop where it started, in both years.
+                R is the entry&apos;s stop distance (your max loss). Once the trade is +1.5R the stop moves to +0.5R, and at +3R to +2R, so open gains are progressively protected while the EMA candle-close exit continues to trail.
               </p>
             </div>
           )}
@@ -882,7 +879,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                 </label>
               </div>
               <p className="text-xs text-foreground/75 font-medium leading-relaxed">
-                Once the trade is +1.5R, it exits on a 5m candle close across the 40-EMA instead of the 15-EMA, so a big run isn&apos;t cut on its first dip. The stop and the profit lock still apply. In the 2-year backtest this made about 25% more, in both years, with the same win rate and drawdown.
+                Once the trade reaches +1.5R, the trailing exit switches from the 15-EMA to the 40-EMA on 5m closes to allow wider trend swings; the stop-loss and profit lock rules still apply.
               </p>
             </div>
           )}
@@ -895,7 +892,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                 <span className="text-sm font-semibold text-foreground">Stagnation Exit</span>
               </div>
               <p className="text-xs text-foreground/75 font-medium leading-relaxed">
-                Closes the trade if it is still within 0.25% of the entry price after this long. In the 2-year backtest a longer time (or off) did better: 35 min closed many trades near break-even before they moved.
+                Closes the trade if price stays within 0.25% of the entry price after the selected duration (0 = disabled).
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="radiogroup" aria-label="Stagnation exit">
                 {([
@@ -930,7 +927,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                 <span className="text-sm font-semibold text-foreground">Min Day Move</span>
               </div>
               <p className="text-xs text-foreground/75 font-medium leading-relaxed">
-                Skips a setup unless the stock is already this far past yesterday&apos;s close in the trade&apos;s direction (a buy needs the price above the previous close by this much). Stocks that have barely moved lost money in the backtest. In the 2-year backtest 1.5% made about 23% more, in both years, with the same win rate and drawdown.
+                Skips a setup unless the stock has already moved at least this % past yesterday&apos;s close in the trade&apos;s direction (e.g. a buy requires price above previous close by this percentage).
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="radiogroup" aria-label="Min day move">
                 {([
@@ -965,7 +962,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                 <span className="text-sm font-semibold text-foreground">Max Stop Distance</span>
               </div>
               <p className="text-xs text-foreground/75 font-medium leading-relaxed">
-                The stop sits beyond the day&apos;s swing low/high, but never further than this from the entry. A tighter stop buys more shares for the same max loss, so a normal move earns more. In the 2-year backtest 1.2% made about 3x what 2.2% made, with more trades stopped out; 1.5% made ₹21k against ₹35.5k for 1.2%.
+                The stop sits beyond the day&apos;s swing low/high, capped at this % from entry. A tighter max stop increases share count for the same rupee risk limit, with a higher chance of normal noise stop-outs.
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="radiogroup" aria-label="Max stop distance">
                 {([
@@ -1010,11 +1007,11 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               </label>
             </div>
             <p className="text-xs text-foreground font-medium leading-relaxed font-normal">
-              When enabled, immediately squares off the position the moment your exact target profit (e.g. <strong className="text-foreground font-semibold">₹{form.targetRs || "500"}</strong>) or stop loss (e.g. <strong className="text-foreground font-semibold">₹{form.stopLossRs || "500"}</strong>) is hit, with zero trailing or giving back gains.
+              When enabled, exits the position once unrealized P&amp;L reaches your configured target (e.g. <strong className="text-foreground font-semibold">₹{form.targetRs || "500"}</strong>) or stop-loss (e.g. <strong className="text-foreground font-semibold">₹{form.stopLossRs || "500"}</strong>), subject to market execution slippage.
             </p>
             {form.type === "EMA_VWAP_CROSSOVER" && (
               <p className="text-xs text-foreground/75 font-medium leading-relaxed">
-                Overrides the Profit Target Mode above; the stop never sits further than the setup&apos;s structural stop. In the 2-year backtest a fixed ₹500 target with ₹500 risk lost ₹9.8k (51% win) where riding the 15-EMA made +₹35.5k: capping the winners removes the big trend days that pay for the stops.
+                Overrides the Profit Target Mode above; the stop-loss still respects the setup&apos;s structural stop limit.
               </p>
             )}
           </div>

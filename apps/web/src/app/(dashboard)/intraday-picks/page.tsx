@@ -448,7 +448,7 @@ export default function IntradayPicksPage() {
             <Zap className="h-10 w-10 text-muted-foreground/50 mx-auto" />
             <h3 className="text-base font-semibold text-foreground">No Active Intraday Picks Found</h3>
             <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-              Run a fresh market scan or adjust your filters to identify high probability breakout candidates.
+              Run a fresh market scan or adjust your filters to identify breakout candidates.
             </p>
             <Button
               onClick={handleScan}

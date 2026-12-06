@@ -68,27 +68,27 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 {
                   value: "TREND",
                   title: "15/40 EMA trend",
-                  text: "Watches the stock with the biggest opening volume and takes its first 15/40 EMA crossover on the 5m chart (long above VWAP, short below), only in the direction of the gap. Stop at the day low/high, rides until the EMAs cross back. 2-year backtest: +₹5.0k at ₹500 risk on 94 trades, about breakeven.",
+                  text: "Watches the stock with the biggest opening volume and takes its first 15/40 EMA crossover on the 5m chart (long above VWAP, short below), only in the direction of the gap. Stop at the day low/high, rides until the EMAs cross back.",
                 },
                 {
                   value: "FADE",
                   title: "In-play Fade",
-                  text: "Stock gapped up on 10x opening volume, then MFI, Stochastic, Bollinger or CMF turns down from overbought by 09:45: short it. Optional long side on gap-down stocks. Fixed 1.2% stop, held to 15:05. 2-year backtest: +₹91k at ₹500 risk, both years positive.",
+                  text: "Stock gapped up on 10x opening volume, then MFI, Stochastic, Bollinger or CMF turns down from overbought by 09:45: short it. Optional long side on gap-down stocks. Fixed 1.2% stop, held to 15:05.",
                 },
                 {
                   value: "OI",
                   title: "OI short build-up (pre-open)",
-                  text: "Shorts the stock that fell 3% or more yesterday while its futures open interest rose the most (5–80%), in the 09:00–09:07 pre-open auction, so it fills at the 09:15 opening price. 1% stop, 3x target, else 15:05. 1 trade a day. 2-year backtest: +₹41k at ₹500 risk, both years positive; entered at 09:16 instead it earned only ₹3.5k, so the auction fill is the edge. Runs alongside the In-play Fade as a separate strategy.",
+                  text: "Shorts the stock that fell 3% or more yesterday while its futures open interest rose the most (5–80%), in the 09:00–09:07 pre-open auction, so it fills at the 09:15 opening price. 1% stop, 3x target, else 15:05. 1 trade a day. Runs alongside the In-play Fade as a separate strategy.",
                 },
                 {
                   value: "OI_LIVE",
                   title: "OI build-up (live)",
-                  text: "Reads the live OI board every minute from 09:21 to 11:00 and takes the first F&O stock whose price is 1% or more against yesterday's close while its futures open interest is 5% or more above yesterday's: short build-up → short, long build-up → buy. 1.8% stop, no target, held to 15:05. 1 trade a day. NOT backtested (Kite keeps no intraday OI history): on 23 Nov 2026 it would have shorted APLAPOLLO at 09:32 (+10.5%). Runs alongside the In-play Fade as a separate strategy.",
+                  text: "Reads the live OI board every minute from 09:21 to 11:00 and takes the first F&O stock whose price is 1% or more against yesterday's close while its futures open interest is 5% or more above yesterday's: short build-up → short, long build-up → buy. 1.8% stop, no target, held to 15:05. 1 trade a day. Relies on live intraday OI snapshots (not historically backtested). Runs alongside the In-play Fade as a separate strategy.",
                 },
                 {
                   value: "ORB",
                   title: "Opening-range break",
-                  text: "Shorts the break of a red first candle's low. ATR stop, no target: held to 15:05. Fat-tailed: about 1 trade in 3 wins.",
+                  text: "Shorts the break of a red first candle's low. ATR stop, no target: held to 15:05.",
                 },
               ] as const).map((o) => (
                 <label
@@ -141,7 +141,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                   value={form.sipWatchCount}
                   onChange={(v) => set("sipWatchCount", v)}
                   min={1}
-                  hint="Highest opening volume first. Backtest: 1 stock +₹5.0k, 3 stocks +₹2.0k, 5 or more lost."
+                  hint="Highest opening volume first (default: 1 stock)."
                 />
               )}
               {form.sipSetup !== "TREND" && form.sipSetup !== "OI" && form.sipSetup !== "OI_LIVE" && (
@@ -151,7 +151,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 onChange={(v) => set("sipMinRvol", v)}
                 min={2}
                 decimal
-                hint="First candle volume vs its 10-day average. The backtest edge was in stocks at 10x or more; lower values trade more and earned less."
+                hint="First 5-minute candle volume vs its 10-day average (default: 10x; lower values trigger more signals)."
               />
               )}
               {form.sipSetup === "OI_LIVE" ? (
@@ -174,7 +174,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
               </>
               ) : form.sipSetup === "OI" ? (
               <div className="rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground sm:col-span-2">
-                1 trade a day: the top pick only, as backtested. A later pick is used only when the top one cannot be sized with your capital or another strategy already holds it.
+                1 trade a day: the top pick only. A later pick is used only when the top one cannot be sized with your capital or another strategy already holds it.
               </div>
               ) : (
               <NumberField
@@ -184,10 +184,10 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 min={1}
                 hint={
                   form.sipSetup === "TREND"
-                    ? "1 is what was backtested: the first crossover that passes the rules takes the day."
+                    ? "Default 1: the first crossover that passes the rules takes the day."
                     : form.sipSetup === "FADE"
-                    ? "1 is what was backtested (the earliest signal of the day). 2 earned less per trade with a bigger drawdown."
-                    : "Positions can be open together; capital is split between them. 2 had the steadiest backtest."
+                    ? "Default 1: takes the earliest qualifying signal of the day."
+                    : "Positions can be open together; capital is split between them (default: 2)."
                 }
               />
               )}
@@ -201,7 +201,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 />
                 <span>
                   <span className="block text-xs font-semibold text-foreground">Only trade with the gap</span>
-                  <span className="block text-xs text-muted-foreground">A stock that opened above yesterday&apos;s close is only bought, one that opened below it only shorted. Backtest with 1 stock watched: +₹5.0k with this on, +₹3.7k with it off.</span>
+                  <span className="block text-xs text-muted-foreground">A stock that opened above yesterday&apos;s close is only bought, one that opened below it only shorted.</span>
                 </span>
               </label>
               )}
@@ -215,7 +215,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 />
                 <span>
                   <span className="block text-xs font-semibold text-foreground">Also trade the long side (gap-down stocks)</span>
-                  <span className="block text-xs text-muted-foreground">On a gap-down stock in play, an oversold turn-up (MFI, Stochastic, Bollinger or CMF) by 09:45 arms a long, bought only if price then breaks the first 5-minute candle's high within 30 minutes. Same stop, target and stop ladder. The trades per day cover both sides: the first signal of the day, short or long, takes it (a short wins a tie). Backtest (1 a day, Recommended exits): +₹77.8k, 64% wins, worst month −₹1.3k vs short only +₹69.6k, worst month −₹2.5k. The long side alone is weak (+₹8.1k, about ₹0 in year 1).</span>
+                  <span className="block text-xs text-muted-foreground">On a gap-down stock in play, an oversold turn-up (MFI, Stochastic, Bollinger or CMF) by 09:45 arms a long, bought only if price then breaks the first 5-minute candle&apos;s high within 30 minutes. Same stop, target and stop ladder. The trades per day cover both sides: the first signal of the day, short or long, takes it (a short wins a tie).</span>
                 </span>
               </label>
               )}
@@ -229,7 +229,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 />
                 <span>
                   <span className="block text-xs font-semibold text-foreground">Add-on: run-up short (optional, 1 extra trade a day)</span>
-                  <span className="block text-xs text-muted-foreground">Any liquid stock that is up 4% or more from today&apos;s open, with at least 2x its usual volume so far, is shorted on the same overbought rollover on a 5-minute close from 09:30 to 10:15 (like TATACHEM on 20 Nov). Same stop, target and stop ladder as the fade. It is its own trade on top of the fade&apos;s, so a day can have one more trade and one more stop. Backtest 2 years (1.8% stop, profit lock): alone +₹47.5k; fade + add-on +₹87.3k vs fade alone +₹48.1k, worst drawdown ₹7.4k. Best of 48 settings, so expect less.</span>
+                  <span className="block text-xs text-muted-foreground">Any liquid stock that is up 4% or more from today&apos;s open, with at least 2x its usual volume so far, is shorted on the same overbought rollover on a 5-minute close from 09:30 to 10:15. Same stop, target and stop ladder as the fade. It runs as its own extra trade on top of the fade, so a day can have one more trade and one more stop.</span>
                 </span>
               </label>
               )}
@@ -243,7 +243,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 />
                 <span>
                   <span className="block text-xs font-semibold text-foreground">Also buy stocks whose first candle is green</span>
-                  <span className="block text-xs text-muted-foreground">Off by default: in 2 years of NSE data the long side earned about nothing after costs; the edge came from shorting red first candles.</span>
+                  <span className="block text-xs text-muted-foreground">Off by default; when disabled, only red first-candle breakdowns are traded.</span>
                 </span>
               </label>
               )}
@@ -439,7 +439,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
             <div>
               <label htmlFor="ema-vwap-entry-tf" className="text-xs sm:text-sm font-semibold text-foreground block">Entry Timeframe</label>
               <p className="text-xs text-foreground/75 font-medium mt-0.5">
-                Candles used to find entries. The stop-loss and the 15-EMA trend exit always use 5-minute candles. In the 2-year backtest 1-minute entries made ₹22.5k (second year negative) against ₹35.5k for 5-minute.
+                Candles used to find entries. The stop-loss and the 15-EMA trend exit always use 5-minute candles (5-minute entries start at 09:20; 1-minute entries start at 09:16 with more frequent signals).
               </p>
             </div>
             <select
@@ -464,7 +464,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
             value={form.maxArmedSetups ?? "1"}
             onChange={(v) => set("maxArmedSetups", v)}
             min={1}
-            hint="AUTO stock selection only (1 to 5). The best setups from each scan are all watched; the first to break its trigger is entered (if two break together, the higher score). 1 = only the top-scored setup (recommended). 2-year backtest: 1 made ₹47.6k, 2 made ₹43.6k, 3 made ₹44.7k."
+            hint="AUTO stock selection only (1 to 5). The best setups from each scan are all watched; the first to break its trigger is entered (if two break together, the higher score). 1 = only the top-scored setup (default)."
           />
         </div>
       )}

@@ -52,7 +52,7 @@ export const STRATEGY_TYPES: StrategyTypeMeta[] = [
     label: "Stocks-in-Play",
     tagline: "At 09:20 finds the stocks trading 10x their usual opening volume. In-play Fade (default) shorts a gap-up one when MFI, Stochastic, Bollinger or CMF turns down by 09:45, with a fixed stop and target; Opening-range break shorts the break of its first candle.",
     risk: "High",
-    riskNote: "Short selling with runs of losing days; about 4 in 10 fade trades win and the winners are larger. Losing weeks are normal.",
+    riskNote: "Intraday short selling involves sharp upside risk and losing streaks; losing days and weeks are normal.",
     instrument: "Stocks (intraday, MIS, short selling)",
     bestFor: "News and results days, with fixed rupee risk per trade",
     timing: "Fade: 09:20 to 09:45 entries; ORB: until 15:00. Square-off 15:05",

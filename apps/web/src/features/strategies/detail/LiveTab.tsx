@@ -87,7 +87,7 @@ export function LiveTab({ ctx }: { ctx: DetailCtx }) {
                           <div className="flex justify-between items-center py-1 border-b border-border/40">
                             <span className="text-muted-foreground">Trailing Mode</span>
                             <span className="font-semibold text-profit">
-                              🛡 Cost SL Trailed (Risk-Free)
+                              🛡 Cost SL Trailed (At Cost)
                             </span>
                           </div>
                         )}
