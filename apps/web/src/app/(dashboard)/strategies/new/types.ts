@@ -39,6 +39,12 @@ export interface StrategyFormState {
   scanDepth?: string;
   /** EMA-VWAP stocks, AUTO mode: setups watched at once, tracked one included; the first to trigger is entered (1-5, default 1). */
   maxArmedSetups?: string;
+  /** EMA-VWAP stocks: stop taking new entries after this IST time (default "09:45"). */
+  entryCutoffTime?: string;
+  /** EMA-VWAP stocks, AUTO mode: min 10-session average daily traded value in ₹ Cr (default "10"). */
+  minAvgValueCr?: string;
+  /** EMA-VWAP stocks, AUTO mode: min stock price in ₹ (default "50"). */
+  minStockPrice?: string;
   isOptionBuyingOnly: boolean;
   // Stocks-in-Play (`stopLossRs` = max loss per trade, `maxTradesPerDay` = max positions)
   /** FADE = short the overbought rollover of a gap-up stock in play (09:20-09:45); ORB = break of the first candle;

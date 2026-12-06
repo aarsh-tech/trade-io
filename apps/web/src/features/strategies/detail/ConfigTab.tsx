@@ -129,7 +129,8 @@ export function ConfigTab({ ctx }: { ctx: DetailCtx }) {
   if (isEmaVwap) {
     entry.push(
       { label: "Entry signal", value: "Opening drive, inside candle, 15-EMA/VWAP crossover or pullback" },
-      { label: "Stocks checked per scan", value: cfg.symbol === "AUTO" ? `Top ${cfg.scanDepth ?? 20}, best setup traded` : undefined },
+      { label: "Stocks checked per scan", value: cfg.symbol === "AUTO" ? `Top ${cfg.scanDepth ?? 20}, best setup traded (price >= ₹${cfg.minStockPrice ?? 50}, avg daily value >= ₹${cfg.minAvgValueCr ?? 10} Cr; excludes NSE ASM/GSM & 1x MIS)` : undefined },
+      { label: "Entry window", value: cfg.symbol === "AUTO" ? `09:20 to ${cfg.entryCutoffTime ?? "09:45"} IST` : cfg.entryCutoffTime ? `Until ${cfg.entryCutoffTime} IST` : undefined },
       { label: "Setups watched at once", value: cfg.symbol === "AUTO" ? (Number(cfg.maxArmedSetups ?? 1) > 1 ? `${Number(cfg.maxArmedSetups)}, first to trigger is entered` : "1 (top-scored only)") : undefined },
       { label: "Volume confirmation", ...toggle(cfg.enableRvolVolumeFilter !== false, cfg.enableDynamicVolume === false ? `>= ${cfg.minRvol ?? 2.5}x average` : `z >= ${cfg.minVolumeZ ?? 1.5} vs the stock's own 10-session history`) },
     );
