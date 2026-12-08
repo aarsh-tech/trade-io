@@ -49,7 +49,7 @@ import { registerSymbolHolder, symbolHeldByOther, unregisterSymbolHolder } from 
  * Setup FADE (In-play Fade, config setup: 'FADE') uses the same 09:20 RVOL scan but trades the rollover instead:
  * - Candidates: first 5m candle volume >= minRvol x usual AND the stock opened above the previous close (gap up).
  *   Any candle colour. Skipped when the upper circuit is within 2.5% (a short squeezed into the circuit cannot exit).
- * - Signal: on each 5m candle closing 09:20..09:45, MFI/Stochastic/Bollinger/CMF turning down from overbought
+ * - Signal: on each 5m candle closing 09:20..10:00, MFI/Stochastic/Bollinger/CMF turning down from overbought
  *   (inplay-fade-signals.ts). The earliest candle wins; several on one candle -> highest RVOL first.
  * - Entry: SHORT at market right after that candle closes (skipped if more than 2 minutes late).
  * - Exits: stop stopPct above the fill (exchange SL order), target targetR x the stop below it (engine-watched,
@@ -116,9 +116,9 @@ const ATR_SESSIONS = 14;
 const MAX_CANDIDATES = 10;
 
 const FIVE_MIN_MS = 5 * 60_000;
-/** FADE: signals on the candles starting 09:15..09:40 (closing 09:20..09:45). */
+/** FADE: signals on the candles starting 09:15..09:55 (closing 09:20..10:00). */
 const FADE_FIRST_CANDLE_HHMM = 9 * 60 + 15;
-const FADE_LAST_CANDLE_HHMM = 9 * 60 + 40;
+const FADE_LAST_CANDLE_HHMM = 9 * 60 + 55;
 const FADE_MAX_CANDIDATES = 25;
 /** Calendar days of 5m history loaded per candidate for the indicator warm-up (needs the previous session). */
 const FADE_HISTORY_DAYS = 10;
@@ -568,7 +568,7 @@ const trendStopDistance = (c: { stopLevel: number; side: Side }, px: number) => 
 /** IST minutes since midnight as HH:MM. */
 const hhmmText = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const isDefiniteRefusal = (e: any) => e instanceof HttpException || /^(🛑|IP Access Denied|Market is currently CLOSED|Zerodha AMO Error)/.test(String(e?.message || ''));
-const roundTo =(p: number, tick: number, dir: 'up' | 'down' | 'near') => {
+const roundTo = (p: number, tick: number, dir: 'up' | 'down' | 'near') => {
   const n = p / tick;
   const k = dir === 'up' ? Math.ceil(n - 1e-9) : dir === 'down' ? Math.floor(n + 1e-9) : Math.round(n);
   return Number((k * tick).toFixed(2));
@@ -742,9 +742,9 @@ export class StocksInPlayEngine {
         ? (config.stopAtrMult > 0 ? `${config.targetR}R` : `${config.targetR}R (${(config.stopPct * config.targetR).toFixed(2)}%)`)
         : 'none';
       this.log(state, `▶ In-play Fade (${config.allowLongs ? 'short + long' : 'short'}) started | ${mode}`);
-      this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close${config.maxGapPct > 0 ? ` (gap <= ${config.maxGapPct}%)` : ''} and whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to 09:45 where MFI, Stochastic, Bollinger or CMF turns down from overbought | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${config.profitLock ? ' | Profit lock: +0.5R at +1.5R, +1.5R at +2.5R' : ''}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ₹${config.stopLossRs} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
+      this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close${config.maxGapPct > 0 ? ` (gap <= ${config.maxGapPct}%)` : ''} and whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} where MFI, Stochastic, Bollinger or CMF turns down from overbought | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${config.profitLock ? ' | Profit lock: +0.5R at +1.5R, +1.5R at +2.5R' : ''}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ₹${config.stopLossRs} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
       if (config.pickerFallback) this.log(state, `⚙ No candidate at 09:20 → your Intraday Stock Picker (EMA-VWAP) runs for the rest of the day instead (still 1 trade/day: the fade has none that day)`);
-      if (config.allowLongs) this.log(state, `⚙ Longs: stocks that opened BELOW yesterday's close with the same volume | on an oversold turn-up (MFI, Stochastic, Bollinger or CMF) from 09:20 to 09:45, BUY only when price breaks the first 5m candle's high within 30 min | same stop, target and stop ladder | ${config.maxPositions} trade(s) a day over both sides: the first entry, short or long, takes it`);
+      if (config.allowLongs) this.log(state, `⚙ Longs: stocks that opened BELOW yesterday's close with the same volume | on an oversold turn-up (MFI, Stochastic, Bollinger or CMF) from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)}, BUY only when price breaks the first 5m candle's high within 30 min | same stop, target and stop ladder | ${config.maxPositions} trade(s) a day over both sides: the first entry, short or long, takes it`);
       if (config.runShort) this.log(state, `⚙ Run-up short add-on: any liquid stock up >= ${RUN_MIN_UP_PCT}% from today's open with >= ${RUN_MIN_VOL_X}x its usual volume so far | SHORT on the same overbought rollover on a 5m close from 09:30 to 10:15 | same stop, target and stop ladder | ${RUN_MAX_TRADES} extra trade a day, on top of the fade's ${config.maxPositions}`);
     } else if (config.setup === 'TREND') {
       this.log(state, `▶ 15/40 EMA trend (${sides}) started | ${mode}`);
@@ -1105,15 +1105,15 @@ export class StocksInPlayEngine {
       const sessionOver = hhmm >= SQUARE_OFF_HHMM;
       // FADE run-up short add-on: its own 09:30..10:15 closes, whether or not the fade has candidates or a trade.
       if (fade && state.run && !state.run.done && state.baselines && !sessionOver) await this.checkRunSignals(state, client, new Date());
-      // FADE only signals on the 09:20..09:45 closes, TREND on 09:25..14:30; started (or still without candidates) after that, nothing is left today.
+      // FADE only signals on the 09:20..10:00 closes, TREND on 09:25..14:30; started (or still without candidates) after that, nothing is left today.
       const windowOver = !state.candidates && ((fade && hhmm >= FADE_LAST_CANDLE_HHMM + 7) || (trend && hhmm >= TREND_LAST_CANDLE_HHMM + 7));
       if (sessionOver) {
         if (state.positions.length === 0) state.completeReason = `🏁 Session over (15:05). Strategy completed for today.`;
       } else if (windowOver) {
         if (state.positions.length === 0 && !state.completeReason) {
           state.completeReason = fade
-            ? `🏁 The fade window (09:20–09:45 closes) is over for today. Strategy completed.`
-            : `🏁 The crossover window (09:25–14:30 closes) is over for today. Strategy completed.`;
+              ? `🏁 The fade window (09:20–${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} closes) is over for today. Strategy completed.`
+              : `🏁 The crossover window (09:25–14:30 closes) is over for today. Strategy completed.`;
         }
       } else if (state.oiLive) {
         // OI_LIVE: the OI board's minute readings; the baselines only give the tick size.
@@ -1496,8 +1496,8 @@ export class StocksInPlayEngine {
         const b = base.get(c.symbol)!;
         const gapPct = Math.abs((c.first.o / b.prevClose - 1) * 100).toFixed(1);
         this.log(state, c.side === 'SHORT'
-          ? `🎯 In play: ${c.symbol} — opened ₹${c.first.o} (${gapPct}% above yesterday's ₹${b.prevClose}), first candle H ₹${c.first.h} L ₹${c.first.l} C ₹${c.first.c}, volume ${c.rvol.toFixed(1)}x usual | Watching for an overbought rollover until the 09:45 close`
-          : `🎯 In play (long side): ${c.symbol} — opened ₹${c.first.o} (${gapPct}% below yesterday's ₹${b.prevClose}), first candle H ₹${c.first.h} L ₹${c.first.l} C ₹${c.first.c}, volume ${c.rvol.toFixed(1)}x usual | Watching for an oversold turn-up until the 09:45 close, then a break above ₹${c.first.h}`);
+          ?`🎯 In play: ${c.symbol} — opened ₹${c.first.o} (${gapPct}% above yesterday's ₹${b.prevClose}), first candle H ₹${c.first.h} L ₹${c.first.l} C ₹${c.first.c}, volume ${c.rvol.toFixed(1)}x usual | Watching for an overbought rollover until the ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} close`
+          : `🎯 In play (long side): ${c.symbol} — opened ₹${c.first.o} (${gapPct}% below yesterday's ₹${b.prevClose}), first candle H ₹${c.first.h} L ₹${c.first.l} C ₹${c.first.c}, volume ${c.rvol.toFixed(1)}x usual | Watching for an oversold turn-up until the ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} close, then a break above ₹${c.first.h}`);
       } else {
         this.log(state, `🎯 In play: ${c.symbol} — first candle O ₹${c.first.o} H ₹${c.first.h} L ₹${c.first.l} C ₹${c.first.c}, volume ${c.rvol.toFixed(1)}x usual | ${c.side === 'SHORT' ? `Short below ₹${c.level.toFixed(2)}` : `Buy above ₹${c.level.toFixed(2)}`}, stop ₹${c.stopDist.toFixed(2)} from the fill`);
       }
@@ -1634,7 +1634,7 @@ export class StocksInPlayEngine {
     });
   }
 
-  // ── FADE signals (5m closes 09:20..09:45) ──────────────────────────────────
+  // ── FADE signals (5m closes 09:20..10:00) ──────────────────────────────────
 
   private async checkFadeSignals(state: EngineState, client: any, now: Date) {
     if (state.stopping || !state.candidates) return;
@@ -1652,7 +1652,7 @@ export class StocksInPlayEngine {
       if (state.positions.length === 0 && !state.completeReason && !armed) {
         state.completeReason = this.fadeTrades(state) >= cfg.maxPositions
           ? `⛔ Max ${cfg.maxPositions} trade(s) done for today. Strategy completed.`
-          : `🏁 No ${cfg.allowLongs ? 'fade setup' : 'overbought rollover'} in the candidates by the 09:45 close — no ${state.tradesToday > 0 ? 'more fade trades' : 'fade trade'} today. Strategy completed.`;
+          : `🏁 No ${cfg.allowLongs ? 'fade setup' : 'overbought rollover'} in the candidates by the ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} close — no ${state.tradesToday > 0 ? 'more fade trades' : 'fade trade'} today. Strategy completed.`;
       }
       return;
     }
@@ -1661,7 +1661,7 @@ export class StocksInPlayEngine {
       return;
     }
 
-    // Start of the latest candle that closed at least FADE_SETTLE_MS ago, capped at the 09:40 candle.
+    // Start of the latest candle that closed at least FADE_SETTLE_MS ago, capped at the last FADE candle.
     const closedStart = Math.floor((nowMs - FADE_SETTLE_MS) / FIVE_MIN_MS) * FIVE_MIN_MS - FIVE_MIN_MS;
     if (closedStart < dayOpenMs) return;
     const target = Math.min(closedStart, lastStart);
@@ -2865,16 +2865,16 @@ export class StocksInPlayEngine {
     this.log(state, trend
       ? `🚀 ${c.symbol} 15/40 EMA crossover at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
       : oiLive
-      ? `🚀 ${c.symbol} OI ${c.side === 'SHORT' ? 'short' : 'long'} build-up at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
-      : run
-      ? `🚀 ${c.symbol} run-up short at ₹${ltp.toFixed(2)} (add-on trade) — shorting ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
-      : reentry
-      ? `🔁 ${c.symbol} re-entry ${state.reentriesToday + 1}/${cfg.fadeReentries} at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
-      : fade
-      ? c.side === 'SHORT'
-        ? `🚀 ${c.symbol} fade signal at ₹${ltp.toFixed(2)} — shorting ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
-        : `🚀 ${c.symbol} broke its first-candle high ₹${c.level} at ₹${ltp.toFixed(2)} after the oversold turn-up — buying ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
-      : `🚀 ${c.symbol} broke ₹${c.level.toFixed(2)} at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`);
+        ? `🚀 ${c.symbol} OI ${c.side === 'SHORT' ? 'short' : 'long'} build-up at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
+        : run
+          ? `🚀 ${c.symbol} run-up short at ₹${ltp.toFixed(2)} (add-on trade) — shorting ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
+          : reentry
+            ? `🔁 ${c.symbol} re-entry ${state.reentriesToday + 1}/${cfg.fadeReentries} at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
+            : fade
+              ? c.side === 'SHORT'
+                ? `🚀 ${c.symbol} fade signal at ₹${ltp.toFixed(2)} — shorting ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
+                : `🚀 ${c.symbol} broke its first-candle high ₹${c.level} at ₹${ltp.toFixed(2)} after the oversold turn-up — buying ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
+              : `🚀 ${c.symbol} broke ₹${c.level.toFixed(2)} at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`);
 
     const entrySide: 'BUY' | 'SELL' = c.side === 'LONG' ? 'BUY' : 'SELL';
     let fill: EntryFill | null;
