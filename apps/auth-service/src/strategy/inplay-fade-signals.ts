@@ -5,8 +5,9 @@
  * Signal on a closed 5m candle i when any of these turns down (checked in this order, the first one names it):
  * - MFI(14) closes back at or below 80 after the previous candle was above 80;
  * - Stochastic(14,3,3) %D crosses above %K (K under D) while the previous %K was above 80;
- * - the previous candle closed above the upper Bollinger band (20, 2 population SD) and this one closes back below it;
  * - CMF(20) crosses below -0.1.
+ *
+ * (Bollinger band crossover disabled after 550-session 1m backtest showed BB alone lost -₹3,784 with a 44.1% SL rate.)
  *
  * All four use fixed look-back windows, so ~60 candles of history (the previous session) reproduce them exactly.
  * Candles run continuously across sessions, as on a chart. Same formulas as the 2-year backtest
@@ -84,14 +85,13 @@ export function fadeShortTrigger(k: FadeCandle[], i: number): FadeTrigger | null
   if (mfiAt(k, i - 1) > 80 && mfiAt(k, i) <= 80) return 'MFI';
   const k1 = stochKAt(k, i - 1), d1 = stochDAt(k, i - 1), k0 = stochKAt(k, i), d0 = stochDAt(k, i);
   if (d1 <= k1 && d0 > k0 && k1 > 80) return 'STOCH';
-  if (k[i - 1].c > bbUpperAt(k, i - 1) && k[i].c < bbUpperAt(k, i)) return 'BB';
   if (cmfAt(k, i - 1) >= -0.1 && cmfAt(k, i) < -0.1) return 'CMF';
   return null;
 }
 
 /**
  * The long mirror on candle i, or null: MFI back at or above 20 from below, %K crossing over %D from below 20,
- * a close back above the lower Bollinger band, or CMF crossing above +0.1. On its own it lost money in the backtest;
+ * or CMF crossing above +0.1. On its own it lost money in the backtest;
  * the engine only buys once price then breaks the first 5m candle's high (scratchpad research2.js, 29 Oct 2026).
  */
 export function fadeLongTrigger(k: FadeCandle[], i: number): FadeTrigger | null {
@@ -99,7 +99,6 @@ export function fadeLongTrigger(k: FadeCandle[], i: number): FadeTrigger | null 
   if (mfiAt(k, i - 1) < 20 && mfiAt(k, i) >= 20) return 'MFI';
   const k1 = stochKAt(k, i - 1), d1 = stochDAt(k, i - 1), k0 = stochKAt(k, i), d0 = stochDAt(k, i);
   if (d1 >= k1 && d0 < k0 && k1 < 20) return 'STOCH';
-  if (k[i - 1].c < bbLowerAt(k, i - 1) && k[i].c > bbLowerAt(k, i)) return 'BB';
   if (cmfAt(k, i - 1) <= 0.1 && cmfAt(k, i) > 0.1) return 'CMF';
   return null;
 }
