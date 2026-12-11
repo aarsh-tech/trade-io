@@ -73,7 +73,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 {
                   value: "FADE",
                   title: "In-play Fade",
-                  text: "Stock gapped up on 10x opening volume, then MFI, Stochastic, Bollinger or CMF turns down from overbought by 09:45: short it. Optional long side on gap-down stocks. Fixed 1.2% stop, held to 15:05.",
+                  text: "Stock gapped up on 10x opening volume, then MFI, Stochastic or CMF turns down from overbought by 10:00: short it (if > 4.5% off high, waits for red < VWAP & prior low). Optional long side on gap-down stocks. Volatility-scaled SL, +1R infinite trail.",
                 },
                 {
                   value: "OI",
@@ -106,7 +106,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                       set("sipMinAvgValueCr", o.value === "ORB" ? "25" : "10");
                       if (o.value === "OI") { set("sipStopPct", "1"); set("sipTargetR", "3"); }
                       if (o.value === "OI_LIVE") { set("sipStopPct", "1.8"); set("sipTargetR", "0"); set("sipAllowLongs", true); }
-                      if (o.value === "FADE" && (form.sipSetup === "OI" || form.sipSetup === "OI_LIVE")) { set("sipStopPct", "1.2"); set("sipTargetR", "3"); }
+                      if (o.value === "FADE" && (form.sipSetup === "OI" || form.sipSetup === "OI_LIVE")) { set("sipStopPct", "1.2"); set("sipTargetR", "0"); set("sipStopAtrMult", "0.4"); }
                       if (o.value === "ORB" && form.sipSetup === "OI_LIVE") set("sipAllowLongs", false);
                     }}
                     className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer"
@@ -215,7 +215,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 />
                 <span>
                   <span className="block text-xs font-semibold text-foreground">Also trade the long side (gap-down stocks)</span>
-                  <span className="block text-xs text-muted-foreground">On a gap-down stock in play, an oversold turn-up (MFI, Stochastic, Bollinger or CMF) by 09:45 arms a long, bought only if price then breaks the first 5-minute candle&apos;s high within 30 minutes. Same stop, target and stop ladder. The trades per day cover both sides: the first signal of the day, short or long, takes it (a short wins a tie).</span>
+                  <span className="block text-xs text-muted-foreground">On a gap-down stock in play, an oversold turn-up (MFI, Stochastic or CMF) by 10:00 arms a long, bought only if price then breaks the first 5-minute candle&apos;s high within 30 minutes. Same stop, target and stop ladder. The trades per day cover both sides: the first entry of the day, short or long, takes it (a short wins a tie).</span>
                 </span>
               </label>
               )}
@@ -260,7 +260,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 : form.sipSetup === "TREND"
                 ? "Crossovers are checked on every 5-minute close from 09:25 to 14:30; only each side's first one of the day counts, and the order goes in within seconds of that close. The trade exits on the 5-minute close where the 15-EMA crosses back, at its stop, or at the 15:05 square-off."
                 : form.sipSetup === "FADE"
-                ? `Signals are checked on the 5-minute closes from 09:20 to 09:45, and the short is placed within seconds of that close.${form.sipFadeLongs ? " A long waits up to 30 minutes for the first-candle high to break (until 10:15 at the latest)." : " No new entries after the 09:45 close."} A position is held until its target, its stop or the 15:05 square-off.`
+                ? `Signals are checked on the 5-minute closes from 09:20 to 10:00; over-extended shorts (> 4.5% off high) wait up to 10:30 for a red close below VWAP & prior bar's low.${form.sipFadeLongs ? " Longs wait up to 30 minutes for the first-candle high to break (until 10:30 at the latest)." : ""} A position is held until its target, trailing stop or the 15:05 square-off.`
                 : "Entries happen the moment price breaks the first candle (shorts: its low). Every position is held until its stop or the 15:05 square-off."
             }
           >

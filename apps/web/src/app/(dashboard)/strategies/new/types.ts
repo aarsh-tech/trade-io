@@ -47,7 +47,7 @@ export interface StrategyFormState {
   minStockPrice?: string;
   isOptionBuyingOnly: boolean;
   // Stocks-in-Play (`stopLossRs` = max loss per trade, `maxTradesPerDay` = max positions)
-  /** FADE = short the overbought rollover of a gap-up stock in play (09:20-09:45); ORB = break of the first candle;
+  /** FADE = short the overbought rollover of a gap-up stock in play (09:20-10:00, delayed until 10:30); ORB = break of the first candle;
    *  TREND = first 15/40 EMA crossover of the top-RVOL stock(s), with the gap. */
   sipSetup: "FADE" | "ORB" | "TREND" | "OI" | "OI_LIVE";
   /** TREND: stocks watched from 09:20 (highest first-candle RVOL first). */
@@ -69,7 +69,7 @@ export interface StrategyFormState {
   sipFadeReentries: string;
   /** FADE: stop just past the day's high (short) / low (long) when that is beyond the % stop but within this % ("0" = off). */
   sipWickStopMaxPct: string;
-  /** FADE: lock +0.5R at +1.5R and +1.5R at +2.5R after breakeven. */
+  /** FADE: lock +0.4R at +1.5R and +1.4R at +2.5R after breakeven (and +1R trail each +1R when targetR is 0). */
   sipProfitLock: boolean;
   /** FADE: also trade the long mirror on gap-down stocks (trades per day then count per side). */
   sipFadeLongs: boolean;

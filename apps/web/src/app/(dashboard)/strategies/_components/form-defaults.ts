@@ -45,7 +45,7 @@ export function createDefaultForm(): StrategyFormState {
     sipStopMinPct: "1.0",
     sipStopMaxPct: "2.5",
     sipMaxGapPct: "6",
-    sipTargetR: "3",
+    sipTargetR: "0",
     sipBreakevenAtR: "1",
     sipBreakevenLockR: "0.2",
     sipSkipNearPdlR: "0",

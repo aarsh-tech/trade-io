@@ -127,6 +127,25 @@ export function formatKiteInstrument(rawSymbol: string): {
   };
 }
 
+function describeStrategyRule(s: Strategy, cfg: any): string {
+  const risk = Number(cfg.stopLossRs ?? 0) > 0 ? `₹${cfg.stopLossRs} risk` : null;
+  if (s.type === "STOCKS_IN_PLAY") {
+    if (cfg.setup === "FADE") {
+      const sides = cfg.fadeLongs === true ? "Short + Long" : "Short";
+      const exit = Number(cfg.targetR ?? 0) === 0 ? "+1.1R trail" : `${cfg.targetR}R tgt`;
+      return [`Fade (${sides})`, "09:20–10:00", risk, exit].filter(Boolean).join(" • ");
+    }
+    if (cfg.setup === "TREND") return ["15/40 EMA Trend", "09:25–14:30", risk].filter(Boolean).join(" • ");
+    if (cfg.setup === "OI") return ["OI Pre-open", "09:00–15:05", risk].filter(Boolean).join(" • ");
+    if (cfg.setup === "OI_LIVE") return ["OI Live Board", "09:21–11:00", risk].filter(Boolean).join(" • ");
+    return ["ORB", `${cfg.symbol || "AUTO"}`, risk].filter(Boolean).join(" • ");
+  }
+  if (s.type === "EMA_VWAP_CROSSOVER") {
+    return [cfg.symbol === "AUTO" ? "Stock Picker" : cfg.symbol, cfg.product || "MIS", risk].filter(Boolean).join(" • ");
+  }
+  return [cfg.symbol || "AUTO", cfg.product || "MIS", risk, "09:15–15:05 IST"].filter(Boolean).join(" • ");
+}
+
 export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardProps) {
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [isStrategiesLoading, setIsStrategiesLoading] = useState(true);
@@ -233,6 +252,12 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
     () => strategies.filter((s) => s.autoStart && !s.isActive),
     [strategies]
   );
+
+  // Sorted strategies: Running -> Scheduled 09:15 -> Paused
+  const sortedStrategies = useMemo(() => {
+    const rank = (s: Strategy) => (s.isActive ? 0 : s.autoStart ? 1 : 2);
+    return [...strategies].sort((a, b) => rank(a) - rank(b));
+  }, [strategies]);
 
   // Aggregate Metrics
   const totalNetMtm = useMemo(() => {
@@ -436,10 +461,30 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
           </div>
         </div>
 
-        {/* ── 2. Zerodha-Style Positions Table ── */}
+        {/* ── 2. Positions Table or Compact Idle Strip ── */}
+        {isPositionsLoading ? (
+          <div className="py-5 text-center text-xs text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin mx-auto mb-1 text-accent-foreground" />
+            Loading open positions...
+          </div>
+        ) : openPositions.length === 0 ? (
+          <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-muted/15">
+            <span>
+              No open intraday positions right now.{" "}
+              {scheduledStrategies.length > 0
+                ? `${scheduledStrategies.length} strategy armed for 09:15 IST.`
+                : activeStrategies.length > 0
+                  ? `${activeStrategies.length} strategy watching market signals.`
+                  : "Review your strategies below to start or schedule."}
+            </span>
+            <Link href="/ledger" className="font-medium text-primary hover:underline inline-flex items-center gap-0.5 shrink-0">
+              Trade history <ChevronRight className="h-3 w-3" aria-hidden />
+            </Link>
+          </div>
+        ) : (
         <div className="overflow-x-auto">
-          <table className={cn("w-full text-sm text-left border-collapse", openPositions.length > 0 && "min-w-[720px]")}>
-            <thead className={cn("border-b border-border text-xs font-medium text-muted-foreground bg-muted/40", openPositions.length === 0 && "hidden sm:table-header-group")}>
+          <table className="w-full min-w-[720px] text-sm text-left border-collapse">
+            <thead className="border-b border-border text-xs font-medium text-muted-foreground bg-muted/40">
               <tr>
                 <th className="py-2.5 px-4 w-16">Product</th>
                 <th className="py-2.5 px-4">Instrument</th>
@@ -452,22 +497,7 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
               </tr>
             </thead>
             <tbody className="divide-y divide-border font-sans">
-              {isPositionsLoading ? (
-                <tr>
-                  <td colSpan={8} className="py-6 text-center text-muted-foreground">
-                    <Loader2 className="h-4 w-4 animate-spin mx-auto mb-1 text-accent-foreground" />
-                    Loading open positions...
-                  </td>
-                </tr>
-              ) : openPositions.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center">
-                    <p className="text-sm font-medium text-foreground">No open positions</p>
-                    <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">Positions will appear here after an order executes. Review your strategies below for their current status.</p>
-                  </td>
-                </tr>
-              ) : (
-                openPositions.map((pos) => {
+              {openPositions.map((pos) => {
                   const isProfitable = pos.pnl >= 0;
                   const formatted = formatKiteInstrument(pos.symbol);
 
@@ -561,35 +591,32 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
                       </td>
                     </tr>
                   );
-                })
-              )}
+                })}
             </tbody>
-            {/* Total P&L Footer like Zerodha */}
-            {openPositions.length > 0 && (
-              <tfoot className="border-t border-border bg-muted/25 text-xs">
-                <tr>
-                  <td colSpan={5} className="py-2 px-4 text-right font-semibold text-foreground/75">
-                    Total P&L
-                  </td>
-                  <td
-                    className={cn(
-                      "py-2 px-4 text-right font-mono font-semibold text-sm",
-                      totalNetMtm >= 0 ? "text-profit" : "text-loss"
-                    )}
-                  >
-                    {totalNetMtm >= 0 ? "+" : ""}
-                    {totalNetMtm.toFixed(2)}
-                  </td>
-                  <td colSpan={2}></td>
-                </tr>
-              </tfoot>
-            )}
+            <tfoot className="border-t border-border bg-muted/25 text-xs">
+              <tr>
+                <td colSpan={5} className="py-2 px-4 text-right font-semibold text-foreground/75">
+                  Total P&L
+                </td>
+                <td
+                  className={cn(
+                    "py-2 px-4 text-right font-mono font-semibold text-sm",
+                    totalNetMtm >= 0 ? "text-profit" : "text-loss"
+                  )}
+                >
+                  {totalNetMtm >= 0 ? "+" : ""}
+                  {totalNetMtm.toFixed(2)}
+                </td>
+                <td colSpan={2}></td>
+              </tr>
+            </tfoot>
           </table>
         </div>
+        )}
       </Card>
 
       {/* Strategy status and controls */}
-      <Card className="space-y-4 p-5">
+      <Card className="space-y-4 p-4 sm:p-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Bot className="h-4 w-4 text-accent-foreground" />
@@ -599,7 +626,7 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
             </div>
             <Link
               href="/strategies"
-              className="text-xs font-semibold text-accent-foreground hover:text-accent-foreground inline-flex items-center gap-0.5"
+              className="text-xs font-semibold text-primary hover:underline inline-flex items-center gap-0.5"
             >
               <span>Manage all ({strategies.length})</span>
               <ChevronRight className="h-3 w-3" />
@@ -619,78 +646,86 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
             </div>
           ) : (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-              {strategies.map((s) => {
+              {sortedStrategies.map((s) => {
                 const cfg =
                   typeof s.config === "string" ? JSON.parse(s.config || "{}") : s.config || {};
                 const is15Min = s.type === "BREAKOUT_15MIN";
                 const isEmaVwap = s.type === "EMA_VWAP_CROSSOVER";
+                const isSip = s.type === "STOCKS_IN_PLAY";
 
                 return (
                   <div
                     key={s.id}
                     className={cn(
-                      "p-4 rounded-xl border bg-card transition-colors flex items-center justify-between gap-2.5",
+                      "p-3.5 sm:p-4 rounded-xl border border-l-4 bg-card transition-colors flex items-center justify-between gap-3",
                       s.isActive
-                        ? "border-profit/30 "
+                        ? "border-profit/30 border-l-profit"
                         : s.autoStart
-                          ? "border-warn/30 "
-                          : "border-border"
+                          ? "border-warn/30 border-l-warn"
+                          : "border-border border-l-muted-foreground/30 opacity-90"
                     )}
                   >
                     <div className="min-w-0 flex-1">
-                      {/* Status Badges */}
-                      <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         {s.isActive ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold px-1.5 py-1 rounded bg-profit-subtle text-profit border border-profit/30">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-profit-subtle text-profit border border-profit/30">
                             <span className="h-1.5 w-1.5 rounded-full bg-profit animate-ping" />
                             Running
                           </span>
                         ) : s.autoStart ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-semibold px-1.5 py-1 rounded bg-warn-subtle text-warn border border-warn/30">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-warn-subtle text-warn border border-warn/30">
                             <AlarmClock className="h-3 w-3" />
-                            Scheduled 09:15 IST
+                            Auto 09:15
                           </span>
                         ) : (
-                          <span className="inline-flex items-center text-xs font-medium px-1.5 py-1 rounded bg-muted text-muted-foreground">
+                          <span className="inline-flex items-center text-[11px] font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
                             Paused
                           </span>
                         )}
 
                         <span
                           className={cn(
-                            "text-xs font-semibold px-1.5 py-1 rounded border",
-                            is15Min && "bg-brand-subtle text-accent-foreground border-primary/30",
-                            isEmaVwap && "bg-profit-subtle text-profit border-profit/30"
+                            "text-[10px] font-semibold px-1.5 py-0.5 rounded border uppercase tracking-wider",
+                            s.isPaperTrade
+                              ? "bg-warn-subtle text-warn border-warn/30"
+                              : "bg-brand-subtle text-accent-foreground border-primary/30"
                           )}
                         >
+                          {s.isPaperTrade ? "Paper" : "Live"}
+                        </span>
+
+                        <span className="text-[11px] font-medium text-muted-foreground">
                           {is15Min
                             ? "15-Min Breakout"
                             : isEmaVwap
                               ? "15-EMA & VWAP"
-                              : s.type === "STOCKS_IN_PLAY"
+                              : isSip
                                 ? "Stocks in Play"
                                 : s.type}
                         </span>
                       </div>
 
-                      <h4 className="mt-2 text-sm font-semibold text-foreground truncate" title={s.name}>
+                      <Link
+                        href={`/strategies/${s.id}`}
+                        className="mt-1.5 block text-sm font-semibold text-foreground hover:text-primary hover:underline truncate"
+                        title={s.name}
+                      >
                         {s.name}
-                      </h4>
+                      </Link>
 
                       <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                        {`${cfg.symbol || "AUTO"} • ${cfg.product || "MIS"} • 09:15–15:05 IST`}
+                        {describeStrategyRule(s, cfg)}
                       </p>
                     </div>
 
-                    {/* Start / Pause Action */}
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <Button
                         size="sm"
                         variant="outline"
                         disabled={actionInProgress === `toggle-${s.id}`}
                         onClick={() => handleToggleStrategy(s)}
                         className={cn(
-                          "h-11 px-3 md:h-9 text-xs font-semibold rounded",
+                          "h-8 px-2.5 text-xs font-semibold rounded",
                           s.isActive
                             ? "border-warn/30 text-warn hover:bg-warn-subtle"
                             : "border-profit/30 text-profit hover:bg-profit-subtle"
@@ -700,18 +735,28 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
                           <Loader2 className="h-2.5 w-2.5 animate-spin" />
                         ) : s.isActive ? (
                           <>
-                            <Pause className="h-2.5 w-2.5 mr-0.5" />
+                            <Pause className="h-3 w-3 mr-1" />
                             Pause
                           </>
                         ) : (
                           <>
-                            <Play className="h-2.5 w-2.5 mr-0.5 fill-profit" />
-                            Start now
+                            <Play className="h-3 w-3 mr-1 fill-profit" />
+                            Start
                           </>
                         )}
                       </Button>
 
-                      <Button asChild variant="ghost" size="icon" className="h-11 w-11 md:h-9 md:w-9 p-0 text-muted-foreground hover:text-accent-foreground rounded" title="View strategy details"><Link href={`/strategies/${s.id}`} aria-label={`View ${s.name} details`}><ExternalLink className="h-4 w-4" aria-hidden /></Link></Button>
+                      <Button
+                        asChild
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 p-0 text-muted-foreground hover:text-accent-foreground rounded"
+                        title="Open strategy console"
+                      >
+                        <Link href={`/strategies/${s.id}`} aria-label={`View ${s.name} details`}>
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                        </Link>
+                      </Button>
                     </div>
                   </div>
                 );

@@ -49,9 +49,14 @@ function stopLoss(ctx: DetailCtx): string {
     if (cfg.setup === "OI_LIVE") return `${cfg.stopPct ?? 1.8}% beyond the fill, on the exchange`;
     if (cfg.setup === "FADE") {
       const stopDesc = Number(cfg.stopAtrMult ?? 0) > 0
-        ? `${cfg.stopAtrMult}x 14-day ATR% (${cfg.stopMinPct ?? 1.0}%–${cfg.stopMaxPct ?? 2.5}%)`
+        ? `max(${cfg.stopAtrMult}x 14-day ATR%, 0.2x 1st-bar range) (${cfg.stopMinPct ?? 1.0}%–${cfg.stopMaxPct ?? 2.5}%)`
         : `${cfg.stopPct ?? 1.2}%`;
-      return `${stopDesc} ${cfg.fadeLongs === true ? "beyond" : "above"} the fill, on the exchange${Number(cfg.breakevenAtR ?? 1) > 0 ? `; moved to ${Number(cfg.breakevenLockR ?? 0.2) > 0 ? `entry +${cfg.breakevenLockR ?? 0.2}x` : "the entry"} at +${cfg.breakevenAtR ?? 1}x the stop` : ""}${cfg.profitLock !== false ? "; locks +0.5x at +1.5x, +1.5x at +2.5x" : ""}`;
+      const profitLockText = cfg.profitLock === false
+        ? ""
+        : Number(cfg.targetR ?? 3) === 0
+          ? "; locks +0.4x at +1.5x, +1.4x at +2.5x, then +1x trail each +1x"
+          : "; locks +0.4x at +1.5x, +1.4x at +2.5x";
+      return `${stopDesc} ${cfg.fadeLongs === true ? "beyond" : "above"} the fill, on the exchange${Number(cfg.breakevenAtR ?? 1) > 0 ? `; moved to ${Number(cfg.breakevenLockR ?? 0.2) > 0 ? `entry +${cfg.breakevenLockR ?? 0.2}x` : "the entry"} at +${cfg.breakevenAtR ?? 1}x the stop` : ""}${profitLockText}`;
     }
     return `${cfg.stopAtrFraction ?? 0.2} x 14-day ATR from the fill, on the exchange`;
   }
@@ -74,6 +79,7 @@ function targetText(ctx: DetailCtx): string {
     if (cfg.setup === "OI_LIVE" && Number(cfg.targetR ?? 0) > 0) return `${cfg.targetR}x the stop (${(Number(cfg.stopPct ?? 1.8) * Number(cfg.targetR)).toFixed(1)}% from the entry), closed at market`;
     if (cfg.setup === "OI" && Number(cfg.targetR ?? 3) > 0) return `${cfg.targetR ?? 3}x the stop (${(Number(cfg.stopPct ?? 1) * Number(cfg.targetR ?? 3)).toFixed(1)}% below the entry), closed at market`;
     if (cfg.setup === "FADE" && Number(cfg.targetR ?? 3) > 0) return Number(cfg.stopAtrMult ?? 0) > 0 ? `${cfg.targetR ?? 3}x the stop, closed at market` : `${cfg.targetR ?? 3}x the stop (${(Number(cfg.stopPct ?? 1.2) * Number(cfg.targetR ?? 3)).toFixed(1)}% ${cfg.fadeLongs === true ? "from" : "below"} the entry), closed at market`;
+    if (cfg.setup === "FADE" && cfg.profitLock !== false) return "None: infinite +1x trailing stop (+0.4x at +1.5x, +1.4x at +2.5x, ...), else 15:05";
     return "None: held until the stop or 15:05";
   }
   if (cfg.exitExactAtTarget) return `Fixed ${rs(cfg.targetRs ?? 500)}`;
@@ -135,16 +141,16 @@ export function ConfigTab({ ctx }: { ctx: DetailCtx }) {
       { label: "Setup", value: cfg.fadeLongs === true ? "In-play Fade (short + long)" : "In-play Fade (short only)" },
       { label: "Stocks scanned", value: `NIFTY 500 + F&O, price >= ₹${cfg.minPrice ?? 50}, avg daily value >= ₹${cfg.minAvgValueCr ?? 10} Cr` },
       { label: "In play when", value: `Opened ${cfg.fadeLongs === true ? "above (short) or below (long)" : "above"} yesterday's close${Number(cfg.maxGapPct ?? 0) > 0 ? ` (gap <= ${cfg.maxGapPct}%)` : ""} and the first 5m candle volume >= ${cfg.minRvol ?? 10}x its 10-day average; not within 2.5% of the circuit it would exit into` },
-      { label: "Short signal", value: "MFI back below 80, Stochastic %K under %D from above 80, close back under the upper Bollinger band, or CMF below -0.1" },
-      { label: "Short entry", value: "Market short right after the 5m close with the signal; earliest signal wins, ties by volume" },
+      { label: "Short signal", value: "MFI back below 80, Stochastic %K under %D from above 80, or CMF below -0.1 (Bollinger disabled)" },
+      { label: "Short entry", value: "Market short right after the 5m close; if > 4.5% off day's high, waits up to 10:30 for a red close below VWAP & prior bar low; earliest wins, ties by volume" },
       ...(cfg.fadeLongs === true
         ? [
-            { label: "Long signal", value: "MFI back above 20, Stochastic %K over %D from below 20, close back over the lower Bollinger band, or CMF above +0.1" },
+            { label: "Long signal", value: "MFI back above 20, Stochastic %K over %D from below 20, or CMF above +0.1" },
             { label: "Long entry", value: "Market buy only when price then breaks the first 5m candle's high, within 30 min of the signal" },
             { label: "Trades a day", value: `${cfg.maxPositions ?? 1} over both sides: the first entry, short or long, takes it` },
           ]
         : []),
-      { label: "Entry window", value: cfg.fadeLongs === true ? "Signals on 5m closes 09:20 to 09:45 IST; long breaks until 10:15" : "5m closes 09:20 to 09:45 IST" },
+      { label: "Entry window", value: cfg.fadeLongs === true ? "Signals on 5m closes 09:20 to 10:00 IST; delayed shorts / long breaks until 10:30" : "5m closes 09:20 to 10:00 IST (delayed shorts until 10:30)" },
       { label: "Stop past the day's high", value: Number(cfg.wickStopMaxPct ?? 0) > 0 ? `When the day's high${cfg.fadeLongs === true ? " (long: low)" : ""} is beyond the % stop but within ${cfg.wickStopMaxPct}% of the price: stop just past it, fewer shares, same max loss` : "Off" },
       { label: "Re-entry after a stop-out", value: Number(cfg.fadeReentries ?? 0) > 0 ? `Up to ${cfg.fadeReentries}x a day: the same stock again on a 5m close back below VWAP${cfg.fadeLongs === true ? " (long: above)" : ""}, until 11:30` : "Off" },
       { label: "Room to yesterday's low", value: Number(cfg.skipNearPdlR ?? 0) > 0 ? `Skip when yesterday's low${cfg.fadeLongs === true ? " (long: high)" : ""} is less than ${cfg.skipNearPdlR}x the stop away` : "Off" },

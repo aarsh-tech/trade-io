@@ -55,6 +55,11 @@ export function MoversCard({ kind, items, onSelect }: MoversCardProps) {
     }),
   );
 
+  const maxAbsPct = useMemo(
+    () => Math.max(1, ...rows.map((r) => Math.abs(ticks[keyOf(r)]?.changePct ?? r.changePercent ?? 0))),
+    [rows, ticks],
+  );
+
   const gainers = kind === 'gainers';
   const Icon = gainers ? TrendingUp : TrendingDown;
   const Arrow = gainers ? ChevronUp : ChevronDown;
@@ -90,36 +95,53 @@ export function MoversCard({ kind, items, onSelect }: MoversCardProps) {
 
       <CardContent className="p-0">
         <div className="divide-y divide-border text-xs">
-          {rows.map((item) => {
+          {rows.map((item, idx) => {
             const tick = ticks[keyOf(item)];
             const ltp = tick?.ltp ?? item.ltp;
             const pct = tick?.changePct ?? item.changePercent;
+            const barWidth = Math.min(100, (Math.abs(pct || 0) / maxAbsPct) * 100);
             return (
               <button
                 type="button"
                 key={item.symbol}
                 onClick={() => onSelect(item.symbol, ltp || 0)}
                 title="Place order"
-                className="w-full h-12 px-4 flex items-center justify-between text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none transition-colors group cursor-pointer">
-                <div>
-                  <div className="font-medium text-foreground text-[13px] uppercase flex items-center gap-1.5">
-                    {item.symbol}
-                    <span className="text-[10px] font-normal text-muted-foreground">
-                      {item.exchange || 'NSE'}
-                    </span>
+                className="relative w-full h-12 px-4 flex items-center justify-between text-left hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none transition-colors group cursor-pointer overflow-hidden">
+                <div
+                  aria-hidden
+                  className={cn(
+                    'pointer-events-none absolute inset-y-0 right-0 transition-all',
+                    gainers ? 'bg-profit/[0.06]' : 'bg-loss/[0.06]',
+                  )}
+                  style={{ width: `${barWidth}%` }}
+                />
+                <div className="relative flex items-center gap-2.5">
+                  <span className="w-4 text-[11px] num text-muted-foreground/70">{idx + 1}</span>
+                  <div>
+                    <div className="font-medium text-foreground text-[13px] uppercase flex items-center gap-1.5">
+                      {item.symbol}
+                      <span className="text-[10px] font-normal text-muted-foreground">
+                        {item.exchange || 'NSE'}
+                      </span>
+                    </div>
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="text-[13px] font-medium num text-foreground">
-                    {ltp > 0 ? formatINR(ltp) : EMPTY}
-                  </div>
-                  <div
-                    className={cn(
-                      'text-[11px] num font-medium flex items-center justify-end gap-0.5',
-                      pnlClass(pct),
-                    )}>
-                    <Arrow className="h-3 w-3 stroke-[2.5]" aria-hidden />
-                    {formatPct(pct)}
+                <div className="relative flex items-center gap-3">
+                  <span className="hidden sm:inline-block opacity-0 group-hover:opacity-100 text-[10px] font-semibold uppercase tracking-wider text-primary transition-opacity">
+                    Trade →
+                  </span>
+                  <div className="text-right">
+                    <div className="text-[13px] font-medium num text-foreground">
+                      {ltp > 0 ? formatINR(ltp) : EMPTY}
+                    </div>
+                    <div
+                      className={cn(
+                        'text-[11px] num font-medium flex items-center justify-end gap-0.5',
+                        pnlClass(pct),
+                      )}>
+                      <Arrow className="h-3 w-3 stroke-[2.5]" aria-hidden />
+                      {formatPct(pct)}
+                    </div>
                   </div>
                 </div>
               </button>

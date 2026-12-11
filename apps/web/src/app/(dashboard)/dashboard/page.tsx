@@ -5,7 +5,6 @@ import { LiveAlgoPositionsCard } from "@/components/dashboard/LiveAlgoPositionsC
 import { MoversCard } from "@/components/dashboard/MoversCard";
 import { TodaySummary } from "@/components/dashboard/TodaySummary";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useBrokers } from "@/hooks/useBrokers";
@@ -14,20 +13,15 @@ import { usePortfolio } from "@/hooks/usePortfolio";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
 import {
-  ChevronRight,
   ExternalLink,
-  History,
-  LayoutGrid,
   Loader2,
-  PieChart as PieChartIcon,
   RefreshCcw,
   ShoppingCart,
   Sparkles,
   Zap
 } from "lucide-react";
-import Link from "next/link";
 import React, { useMemo, useState, useEffect } from "react";
-import { EMPTY, formatINR, formatPct, pnlClass } from "@/lib/format";
+import { formatINR } from "@/lib/format";
 interface Holding {
   symbol: string;
   qty: number;
@@ -72,49 +66,21 @@ interface Broker {
   isActive: boolean;
 }
 
-function FundsCard({
-  icon,
-  title,
-  href,
-  linkLabel,
-  primaryLabel,
-  primary,
-  rows,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  href: string;
-  linkLabel: string;
-  primaryLabel: string;
-  primary: React.ReactNode;
-  rows: { label: string; value: string }[];
-}) {
-  return (
-    <Card className="p-0 overflow-hidden">
-      <CardHeader className="mb-0 py-4 px-5 border-b border-line-subtle flex flex-row items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-muted-foreground">
-          {icon}
-          <CardTitle className="text-sm font-semibold">{title}</CardTitle>
-        </div>
-        <Link href={href} className="text-xs font-medium text-primary hover:underline inline-flex items-center gap-0.5">
-          {linkLabel}
-          <ChevronRight className="h-3 w-3" aria-hidden />
-        </Link>
-      </CardHeader>
-      <CardContent className="p-5">
-        <span className="text-xs text-muted-foreground">{primaryLabel}</span>
-        <div className="text-2xl font-semibold num tracking-tight text-foreground mt-0.5">{primary}</div>
-        <dl className="mt-3 pt-3 border-t border-line-subtle grid grid-cols-2 gap-3">
-          {rows.map((r) => (
-            <div key={r.label}>
-              <dt className="text-xs text-muted-foreground">{r.label}</dt>
-              <dd className="text-[13px] font-medium num text-foreground mt-0.5">{r.value}</dd>
-            </div>
-          ))}
-        </dl>
-      </CardContent>
-    </Card>
-  );
+function getMarketSession(): { open: boolean; label: string } {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date());
+  const weekday = parts.find((p) => p.type === "weekday")?.value ?? "";
+  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
+  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+  const hhmm = hour * 60 + minute;
+  const isWeekday = weekday !== "Sat" && weekday !== "Sun";
+  const open = isWeekday && hhmm >= 9 * 60 + 15 && hhmm <= 15 * 60 + 30;
+  return { open, label: open ? "NSE Market Open" : "NSE Market Closed" };
 }
 
 export default function DashboardPage() {
@@ -300,6 +266,7 @@ export default function DashboardPage() {
 
   const firstName = user?.name?.split(" ")[0] ?? "";
   const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  const market = getMarketSession();
   // Broker funds are only real once the margins call has answered; before that we show "—", never ₹0.
   const hasMargins = Boolean(margins);
   const hasHoldings = !isPortfolioLoading && Boolean(activeBroker) && stats.holdingsCount > 0;
@@ -316,25 +283,62 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="space-y-6 pb-8">
-      {/* ── 1. Header ── */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+    <div className="space-y-5 pb-8">
+      {/* ── 1. Command Header ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3.5 sm:px-5">
         <div className="min-w-0">
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
-            {firstName ? `Hi, ${firstName}` : "Dashboard"}
-          </h1>
-          <p className="text-sm text-muted-foreground mt-2">{today} · Funds, live algo positions and market movers</p>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
+              {firstName ? `Hi, ${firstName}` : "Trading Desk"}
+            </h1>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                market.open
+                  ? "border-profit/30 bg-profit-subtle text-profit"
+                  : "border-border bg-muted text-muted-foreground"
+              )}
+            >
+              <span className={cn("h-1.5 w-1.5 rounded-full", market.open ? "bg-profit animate-pulse" : "bg-muted-foreground/60")} />
+              {market.label}
+            </span>
+            {activeBroker && (
+              <button
+                type="button"
+                onClick={() => setShowRenewModal(true)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer",
+                  hasMargins
+                    ? "border-profit/30 bg-profit-subtle text-profit hover:bg-profit/15"
+                    : "border-warn/40 bg-warn-subtle text-warn hover:bg-warn/15"
+                )}
+              >
+                <span className={cn("h-1.5 w-1.5 rounded-full", hasMargins ? "bg-profit" : "bg-warn animate-pulse")} />
+                {activeBroker.broker} ({activeBroker.clientId}) · {hasMargins ? "Connected" : "Login needed"}
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground mt-1">{today} · Real-time P&amp;L, automated engines &amp; NSE market movers</p>
         </div>
 
-        <div className="flex items-center flex-wrap gap-2">
+        <div className="flex items-center flex-wrap gap-2 shrink-0">
           {activeBroker && (
-            <Button variant="outline" size="sm" className="h-11 gap-2 md:h-9" onClick={() => setShowRenewModal(true)}>
-              <Zap className="h-3.5 w-3.5 text-warn" aria-hidden /> Daily login
+            <Button
+              variant={hasMargins ? "outline" : "default"}
+              size="sm"
+              className={cn(
+                "h-9 gap-1.5 text-xs font-medium",
+                !hasMargins && "bg-warn text-on-warn hover:bg-warn/90"
+              )}
+              onClick={() => setShowRenewModal(true)}
+            >
+              <Zap className={cn("h-3.5 w-3.5", hasMargins ? "text-warn" : "text-on-warn")} aria-hidden />
+              {hasMargins ? "Daily login" : "Connect Zerodha"}
             </Button>
           )}
           <Button
             size="sm"
-            className="h-11 gap-2 md:h-9"
+            className="h-9 gap-1.5 text-xs font-medium"
             onClick={() => setOrderState({ isOpen: true, type: "BUY", symbol: "", ltp: 0 })}
           >
             <ShoppingCart className="h-3.5 w-3.5" aria-hidden /> Place order
@@ -352,63 +356,24 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* ── 1b. Today: day P&L, loss-limit meter, funds, running strategies ── */}
+      {/* ── 2. Unified 4-Tile KPI Bar (Day P&L, Risk Guard, Equity Funds, Holdings) ── */}
       <TodaySummary
         marginAvailable={hasMargins ? stats.marginAvailable : undefined}
         marginsUsed={hasMargins ? stats.marginsUsed : undefined}
+        openingBalance={hasMargins ? stats.openingBalance : undefined}
+        commodityAvailable={hasMargins ? stats.commodityMarginAvailable : undefined}
+        holdings={{
+          count: stats.holdingsCount,
+          pnl: stats.pnl,
+          pnlPercent: stats.pnlPercent,
+          currentValue: stats.currentValue,
+          totalInvestment: stats.totalInvestment,
+          hasHoldings,
+        }}
       />
 
-      {/* ── 2. Live Algo Execution & Positions Card ── */}
+      {/* ── 3. Live Algo Positions & Strategy Controls ── */}
       <LiveAlgoPositionsCard activeBroker={activeBroker} />
-
-      {/* ── 3. Funds & holdings ── */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
-        <FundsCard
-          icon={<LayoutGrid className="h-3.5 w-3.5" aria-hidden />}
-          title="Equity"
-          href="/portfolio"
-          linkLabel="Funds"
-          primaryLabel="Margin available"
-          primary={hasMargins ? formatINR(stats.marginAvailable) : EMPTY}
-          rows={[
-            { label: "Margin used", value: hasMargins ? formatINR(stats.marginsUsed) : EMPTY },
-            { label: "Opening balance", value: hasMargins ? formatINR(stats.openingBalance) : EMPTY },
-          ]}
-        />
-        <FundsCard
-          icon={<History className="h-3.5 w-3.5" aria-hidden />}
-          title="Commodity"
-          href="/portfolio"
-          linkLabel="Funds"
-          primaryLabel="Margin available"
-          primary={hasMargins ? formatINR(stats.commodityMarginAvailable) : EMPTY}
-          rows={[
-            { label: "Margin used", value: hasMargins ? formatINR(stats.commodityMarginsUsed) : EMPTY },
-            { label: "Opening balance", value: hasMargins ? formatINR(stats.commodityOpeningBalance) : EMPTY },
-          ]}
-        />
-        <FundsCard
-          icon={<PieChartIcon className="h-3.5 w-3.5" aria-hidden />}
-          title={activeBroker && !isPortfolioLoading ? `Holdings (${stats.holdingsCount})` : "Holdings"}
-          href="/portfolio"
-          linkLabel="Portfolio"
-          primaryLabel="Unrealised P&L"
-          primary={
-            hasHoldings ? (
-              <span className={pnlClass(stats.pnl)}>
-                {formatINR(stats.pnl, { signed: true })}
-                <span className="ml-1.5 text-xs font-medium">{formatPct(stats.pnlPercent)}</span>
-              </span>
-            ) : (
-              EMPTY
-            )
-          }
-          rows={[
-            { label: "Current value", value: hasHoldings ? formatINR(stats.currentValue) : EMPTY },
-            { label: "Invested", value: hasHoldings ? formatINR(stats.totalInvestment) : EMPTY },
-          ]}
-        />
-      </div>
 
       {/* ── 4. Market Movers: Top Gainers & Top Losers (2-Grid) ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">

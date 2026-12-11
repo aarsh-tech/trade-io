@@ -444,11 +444,11 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
           <div className="rounded-lg border border-border bg-muted/40 p-4 space-y-1.5">
             <p className="text-xs font-semibold text-foreground">How a trade is managed</p>
             <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
-              <li>Entry is a market SHORT right after the 5-minute close that gave the signal.</li>
-              <li>The stop-loss is placed on the exchange at once: {Number(form.sipStopAtrMult || 0) > 0 ? `${form.sipStopAtrMult}x each stock's 14-day ATR% (clamped ${form.sipStopMinPct || 1.0}%–${form.sipStopMaxPct || 2.5}%)` : `${form.sipStopPct || 1.2}%`} from the fill.</li>
-              <li>The target is watched by the strategy; when price reaches it the short is covered at market.</li>
-              <li>Once the trade is in profit by the breakeven step, the exchange stop is moved to the entry price.</li>
-              {form.sipProfitLock !== false && <li>Profit lock: at +1.5x the stop the exchange stop moves to lock +0.5x; at +2.5x it locks +1.5x.</li>}
+              <li>Entry is a market SHORT right after the 5-minute close (or waits up to 10:30 for a red close below VWAP &amp; prior bar low if already &gt; 4.5% off day&apos;s high).</li>
+              <li>The stop-loss is placed on the exchange at once: {Number(form.sipStopAtrMult || 0) > 0 ? `max(${form.sipStopAtrMult}x ATR%, 0.2x 1st-bar range) (clamped ${form.sipStopMinPct || 1.0}%–${form.sipStopMaxPct || 2.5}%)` : `${form.sipStopPct || 1.2}%`} from the fill.</li>
+              <li>{Number(form.sipTargetR || 0) > 0 ? "The target is watched by the strategy; when price reaches it the trade exits at market." : "Target is off (0): positions ride the infinite +1R trailing profit lock until stopped or 15:05."}</li>
+              <li>Once the trade is in profit by the breakeven step, the exchange stop is moved to entry (+{form.sipBreakevenLockR || 0}x).</li>
+              {form.sipProfitLock !== false && <li>Profit lock: at +1.5x the exchange stop moves to lock +0.4x; at +2.5x it locks +1.4x{Number(form.sipTargetR || 0) === 0 ? ", then trails +1x every +1x (+2.4x at +3.5x, ...)" : ""}.</li>}
               {Number(form.sipWickStopMaxPct || 0) > 0 && <li>Wider stop: when the day&apos;s high so far (long: low) is beyond the % stop but within {form.sipWickStopMaxPct}% of the price, the stop goes just past it and the quantity is cut to keep the same max loss.</li>}
               {(form.sipFadeReentries || "0") !== "0" && <li>Re-entry: after a stop-out, the same stock is entered again on a 5-minute close back below VWAP (long: above), until the 11:30 close, up to {form.sipFadeReentries} times a day.</li>}
               <li>Otherwise the position is squared off at 15:05.</li>
@@ -456,8 +456,8 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
           </div>
           <div className="mb-4 flex flex-wrap gap-2">
             {([
-              { label: "Recommended: ATR-scaled SL + max 6% gap + 3x + BE", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "6", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "0.40x ATR% (1.0%–2.5%), max gap 6%, 3x target, BE at +1R (+0.2R lock)" },
-              { label: "ATR-scaled SL (no gap cap)", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "0", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "0.40x ATR% (1.0%–2.5%), no gap cap, 3x target, BE at +1R (+0.2R lock)" },
+              { label: "Recommended: Infinite Trail + max 6% gap + BE", stop: "1.8", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "6", tgt: "0", at: "1", lock: "0.2", pl: true, re: "0", text: "max(0.40x ATR%, 0.2x R1) (1.0%–2.5%), max gap 6%, no target, +1.1R infinite trail" },
+              { label: "Fixed 3R target: ATR/R1 SL + max 6% gap + BE", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "6", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "max(0.40x ATR%, 0.2x R1) (1.0%–2.5%), max gap 6%, 3x target, BE +0.2R at +1R" },
               { label: "Fixed 1.2%: ride to 15:05 + re-entry", stop: "1.2", atr: "0", minP: "1.0", maxP: "2.5", gap: "0", tgt: "0", at: "0", lock: "0", pl: false, re: "2", text: "Fixed 1.2% SL, held to 15:05 square-off, up to 2 re-entries" },
             ] as const).map((p) => {
               const active = (form.sipStopAtrMult || "0") === p.atr && form.sipStopPct === p.stop && (form.sipMaxGapPct || "0") === p.gap && form.sipTargetR === p.tgt && form.sipBreakevenAtR === p.at && (form.sipBreakevenLockR || "0") === p.lock && (form.sipProfitLock !== false) === p.pl && (form.sipFadeReentries || "0") === p.re && (p.atr === "0" || ((form.sipStopMinPct || "1.0") === p.minP && (form.sipStopMaxPct || "2.5") === p.maxP));
@@ -482,7 +482,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipStopAtrMult}
               onChange={(v) => set("sipStopAtrMult", v)}
-              hint="0.40 = 0.40x each stock's 14-day ATR% (clamped below). Set 0 to use the fixed % stop."
+              hint="0.40 = max(0.40x 14-day ATR%, 0.20x 1st-bar range) (clamped below). Set 0 for fixed % stop."
             />
             <NumberField
               label="Min ATR stop"
@@ -527,7 +527,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipTargetR}
               onChange={(v) => set("sipTargetR", v)}
-              hint={Number(form.sipStopAtrMult || 0) > 0 ? "3 = 3x that stock's ATR stop distance. 0 = no target." : `3 = ${((Number(form.sipStopPct) || 1.2) * 3).toFixed(1)}% below the entry. 0 = no target.`}
+              hint={Number(form.sipStopAtrMult || 0) > 0 ? "0 = no target (enables infinite +1R trail with profit lock). 3 = 3x stop." : `0 = no target (infinite +1R trail). 3 = ${((Number(form.sipStopPct) || 1.2) * 3).toFixed(1)}% move.`}
             />
             <NumberField
               label="Stop to entry at"
@@ -592,7 +592,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               />
               <span>
                 <span className="block text-xs font-semibold text-foreground">Profit lock (after breakeven)</span>
-                <span className="block text-xs text-muted-foreground">At +1.5x the stop, moves the exchange stop to +0.5x; at +2.5x moves it to +1.5x.</span>
+                <span className="block text-xs text-muted-foreground">At +1.5x moves the exchange stop to +0.4x; at +2.5x moves it to +1.4x (and +1x trail every +1x when target is 0).</span>
               </span>
             </label>
             <NumberField
