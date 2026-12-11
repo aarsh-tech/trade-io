@@ -54,7 +54,7 @@ import { registerSymbolHolder, symbolHeldByOther, unregisterSymbolHolder } from 
  * - Entry: SHORT at market right after that candle closes (skipped if more than 2 minutes late).
  * - Exits: stop stopPct above the fill (exchange SL order), target targetR x the stop below it (engine-watched,
  *   market exit), stop moved to the entry (+breakevenLockR) once the trade is breakevenAtR x the stop in profit, then (profitLock)
- *   to +0.5R at +1.5R and +1.5R at +2.5R; else 15:05.
+ *   to +0.4R at +1.5R and +1.4R at +2.5R (1.1R cushion); else 15:05.
  * - Backtest (2024-09 .. 2026-09, 1m bars, Zerodha costs + slippage, 1 trade/day, ₹500 risk, 1.2% / 3R / BE at 1R,
  *   avg value >= ₹10 Cr, price >= ₹50): +₹70.4k, year 1 +₹30.1k, year 2 +₹40.4k, 39% wins, avg loss ₹341,
  *   max drawdown ₹4.9k, 20/25 green months. Entering 1 minute late cut it to +₹46k, so entries must be prompt.
@@ -186,8 +186,10 @@ const FADE_LONG_BREAK_WINDOW_MS = 30 * 60_000;
 const BREAKEVEN_RETRY_MS = 10_000;
 /** FADE profit lock after breakeven, as [profit reached in R, profit locked in R]. Backtest: same total as without
  *  (₹76.0k vs ₹76.4k), wins 39% -> 51%, worst month -₹3.6k -> -₹2.4k (scratchpad protect.js, 28 Oct 2026).
- *  When targetR === 0 (no fixed target), lockSteps continues adding +1R trailing steps (+2.5R at +3.5R, +3.5R at +4.5R, ...). */
-const FADE_PROFIT_LOCK_STEPS: [number, number][] = [[1.5, 0.5], [2.5, 1.5]];
+ *  Updated 2026-12-11 after 550-session trailing study: keeping a 1.1R cushion (+0.4R at +1.5R, +1.4R at +2.5R,
+ *  and +2.4R at +3.5R, +3.4R at +4.5R, ... when targetR === 0) lifts Net P&L from ₹71.6k to ₹76.6k (PF 1.93, 25/27 green). */
+const FADE_PROFIT_LOCK_STEPS: [number, number][] = [[1.5, 0.4], [2.5, 1.4]];
+const FADE_TRAIL_ROOM_R = 1.1;
 const FADE_TRAIL_MAX_AT_R = 20.5;
 /** TREND: crossovers on the candles starting 09:20..14:25 (closing 09:25..14:30). */
 const TREND_FIRST_CANDLE_HHMM = 9 * 60 + 20;
@@ -755,8 +757,8 @@ export class StocksInPlayEngine {
       const profitLockDesc = !config.profitLock
         ? ''
         : config.targetR === 0
-          ? ' | Profit lock: +0.5R at +1.5R, +1.5R at +2.5R, then +1R trail each +1R (+2.5R at +3.5R, ...)'
-          : ' | Profit lock: +0.5R at +1.5R, +1.5R at +2.5R';
+          ? ' | Profit lock: +0.4R at +1.5R, +1.4R at +2.5R, then +1R trail each +1R (+2.4R at +3.5R, ...)'
+          : ' | Profit lock: +0.4R at +1.5R, +1.4R at +2.5R';
       this.log(state, `▶ In-play Fade (${config.allowLongs ? 'short + long' : 'short'}) started | ${mode}`);
       this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close${config.maxGapPct > 0 ? ` (gap <= ${config.maxGapPct}%)` : ''} and whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} where MFI, Stochastic or CMF turns down from overbought (if > ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}% off day's high, wait for a red 5m close below VWAP and prior bar low up to ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)}) | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${profitLockDesc}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ₹${config.stopLossRs} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
       if (config.pickerFallback) this.log(state, `⚙ No candidate at 09:20 → your Intraday Stock Picker (EMA-VWAP) runs for the rest of the day instead (still 1 trade/day: the fade has none that day)`);
@@ -3648,7 +3650,7 @@ export class StocksInPlayEngine {
     if (cfg.profitLock) {
       steps.push(...FADE_PROFIT_LOCK_STEPS);
       if (cfg.targetR === 0) {
-        for (let at = 3.5; at <= FADE_TRAIL_MAX_AT_R; at += 1) steps.push([at, at - 1]);
+        for (let at = 3.5; at <= FADE_TRAIL_MAX_AT_R; at += 1) steps.push([at, Number((at - FADE_TRAIL_ROOM_R).toFixed(2))]);
       }
     }
     return steps.sort((a, b) => a[0] - b[0]);
