@@ -11,6 +11,7 @@ import { useBrokers } from "@/hooks/useBrokers";
 import { BrokerSessionModal } from "@/components/layout/broker-session-modal";
 import { useRiskStatus } from "@/hooks/useRiskStatus";
 import { StatusBar } from "@/components/layout/status-bar";
+import { IndexTicker } from "@/components/layout/index-ticker";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { pageTitleFor } from "@/components/layout/nav-config";
 
@@ -34,7 +35,7 @@ export function TopBar() {
     <>
       <header className="h-16 bg-popover border-b border-line-subtle flex items-center justify-between gap-2 px-3 sm:px-5 sticky top-0 z-30 shrink-0">
         {/* Left: brand on mobile, page title on desktop */}
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1 lg:flex-initial lg:shrink-0">
           <Link href="/dashboard" className="flex items-center gap-2 md:hidden min-w-0" aria-label="Tradeio home">
             <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary shrink-0">
               <Zap className="h-3.5 w-3.5 text-primary-foreground" strokeWidth={2.5} aria-hidden />
@@ -61,12 +62,17 @@ export function TopBar() {
             <Link
               href="/strategies"
               title="Risk management system is active"
-              className="hidden lg:flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted whitespace-nowrap shrink-0 transition-colors"
+              className="hidden 2xl:flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted whitespace-nowrap shrink-0 transition-colors"
             >
               <ShieldCheck className="h-3.5 w-3.5 text-profit shrink-0" aria-hidden />
               RMS active
             </Link>
           )}
+        </div>
+
+        {/* Kite-style live indices on desktop */}
+        <div className="hidden lg:flex items-center min-w-0 flex-1 pl-4 ml-2 border-l border-line-subtle overflow-hidden">
+          <IndexTicker variant="header" />
         </div>
 
         {/* Right: broker session, setup, disclosure, theme, profile */}
@@ -128,6 +134,11 @@ export function TopBar() {
           </Link>
         </div>
       </header>
+
+      {/* Compact live index strip on mobile & tablet */}
+      <div className="lg:hidden bg-popover border-b border-line-subtle px-3 py-1.5 shrink-0">
+        <IndexTicker variant="strip" />
+      </div>
 
       <StatusBar onReconnect={() => setShowBrokerModal(true)} />
 
