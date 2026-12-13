@@ -28,6 +28,7 @@ const TYPE_LABELS: Record<string, string> = {
   EMA_VWAP_CROSSOVER: "15-EMA & VWAP",
   STOCKS_IN_PLAY: "Stocks-in-Play",
   DAILY_SCALPER: "Daily Scalper",
+  STOCK_IRON_CONDOR: "Stock Iron Condor",
   NIFTY_OPTIONS_SCALPER: "Option Chain Scalper",
 };
 

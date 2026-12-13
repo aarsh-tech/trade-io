@@ -5,6 +5,7 @@ import { Breakout15MinEngine } from './breakout15min.engine';
 import { EmaVwapCrossoverEngine } from './emavwap.engine';
 import { StocksInPlayEngine } from './stocks-in-play.engine';
 import { OptionScalperEngine } from './option-scalper.engine';
+import { StockIronCondorEngine } from './stock-iron-condor.engine';
 import { RiskService } from '../risk/risk.service';
 import { isTradingDay, closedReason } from '../market/market-calendar';
 import { sendAlert } from '../common/utils/alert';
@@ -81,6 +82,7 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
     private readonly emaVwapEngine: EmaVwapCrossoverEngine,
     private readonly stocksInPlayEngine: StocksInPlayEngine,
     private readonly optionScalperEngine: OptionScalperEngine,
+    private readonly stockIronCondorEngine: StockIronCondorEngine,
     @Inject(forwardRef(() => RiskService))
     private readonly riskService: RiskService,
   ) { }
@@ -394,7 +396,7 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
         // A strategy still flagged active was running when the process died: never skip it on the trade
         // cap here — it may hold an open position that the engine must re-adopt (the engine itself
         // completes the strategy if there is nothing to recover).
-        if (!strategy.isActive && todayCompletedOrdersCount >= maxTrades) {
+        if (!strategy.isActive && strategy.type !== 'STOCK_IRON_CONDOR' && todayCompletedOrdersCount >= maxTrades) {
           this.logger.log(`Auto-start: ${strategy.name} already executed ${todayCompletedOrdersCount}/${maxTrades} trades today — skipping auto-start`);
           continue;
         }
@@ -469,6 +471,7 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
       });
 
       for (const strategy of strategies) {
+        if (strategy.type === 'STOCK_IRON_CONDOR') continue; // Positional NRML condors hold overnight; T-5/SL/TP handled by engine.
         const engine = this.getEngine(strategy.type as string);
         if (!engine) continue;
         if (!engine.isRunning(strategy.id)) continue;
@@ -558,6 +561,7 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
     if (type === 'BREAKOUT_15MIN') return this.breakoutEngine;
     if (type === 'EMA_VWAP_CROSSOVER') return this.emaVwapEngine;
     if (type === 'STOCKS_IN_PLAY') return this.stocksInPlayEngine;
+    if (type === 'STOCK_IRON_CONDOR') return this.stockIronCondorEngine;
     if (type === 'NIFTY_OPTIONS_SCALPER') return this.optionScalperEngine;
     return null;
   }

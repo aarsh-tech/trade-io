@@ -13,6 +13,7 @@ import { Breakout15MinEngine } from '../strategy/breakout15min.engine';
 import { EmaVwapCrossoverEngine } from '../strategy/emavwap.engine';
 import { StocksInPlayEngine } from '../strategy/stocks-in-play.engine';
 import { OptionScalperEngine } from '../strategy/option-scalper.engine';
+import { StockIronCondorEngine } from '../strategy/stock-iron-condor.engine';
 import { OrdersService } from '../orders/orders.service';
 import { UpdateRiskSettingsDto } from './dto/risk.dto';
 import { isKiteAuthError } from '../common/utils/kite-errors';
@@ -41,6 +42,8 @@ export class RiskService {
     private readonly stocksInPlayEngine: StocksInPlayEngine,
     @Inject(forwardRef(() => OptionScalperEngine))
     private readonly optionScalperEngine: OptionScalperEngine,
+    @Inject(forwardRef(() => StockIronCondorEngine))
+    private readonly stockIronCondorEngine: StockIronCondorEngine,
   ) {}
 
   /**
@@ -421,6 +424,7 @@ export class RiskService {
     if (type === 'BREAKOUT_15MIN') return this.breakoutEngine;
     if (type === 'EMA_VWAP_CROSSOVER') return this.emaVwapEngine;
     if (type === 'STOCKS_IN_PLAY') return this.stocksInPlayEngine;
+    if (type === 'STOCK_IRON_CONDOR') return this.stockIronCondorEngine;
     if (type === 'NIFTY_OPTIONS_SCALPER') return this.optionScalperEngine;
     return null;
   }

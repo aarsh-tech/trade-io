@@ -73,6 +73,24 @@ const RANGES: [string, string, number, number, boolean][] = [
   ['minVolumeMultiple', 'Crossover volume multiple', 0, 10, false],
   ['maxSpreadPts', 'Max bid/ask spread (pts)', 0.05, 25, false],
   ['adxThreshold', 'ADX threshold', 10, 60, false],
+  ['bookProfitPerLot', 'Book profit per lot (₹)', 200, 100_000, false],
+  ['otmPct', 'Short OTM (%)', 1, 15, false],
+  ['wingPct', 'Wing width (%)', 1, 15, false],
+  ['minWingRs', 'Min wing price (₹)', 0.1, 500, false],
+  ['minCreditRs', 'Min credit per lot (₹)', 100, 100_000, false],
+  ['maxMarginPerTrade', 'Max margin per lot (₹)', 5_000, 500_000, false],
+  ['maxAtrPct', 'Max ATR (%)', 0.5, 10, false],
+  ['rsiLo', 'Min daily RSI', 5, 95, false],
+  ['rsiHi', 'Max daily RSI', 5, 95, false],
+  ['minDte', 'Min DTE', 1, 60, true],
+  ['maxDte', 'Max DTE', 2, 90, true],
+  ['exitDte', 'Expiry cutoff DTE', 1, 15, true],
+  ['maxHoldDays', 'Max hold days', 1, 45, true],
+  ['cooldownDays', 'Symbol cooldown days', 0, 30, true],
+  ['preEvBlockDays', 'Pre-event blackout days', 0, 30, true],
+  ['preEvExitDays', 'Pre-event exit days', 0, 15, true],
+  ['maxSpreadPct', 'Max option bid-ask spread (%)', 0.2, 20, false],
+  ['monthlyLossLimitRs', 'Monthly loss limit (₹)', 0, 10_000_000, false],
 ];
 
 const TIME_FIELDS: [string, string][] = [
@@ -82,6 +100,7 @@ const TIME_FIELDS: [string, string][] = [
   ['middayDeadZoneStart', 'Midday dead-zone start'],
   ['middayDeadZoneEnd', 'Midday dead-zone end'],
   ['entryCutoffTime', 'Entry cutoff'],
+  ['entryStartTime', 'Entry start'],
 ];
 
 const REQUIRED_BY_TYPE: Record<string, string[]> = {
@@ -90,6 +109,7 @@ const REQUIRED_BY_TYPE: Record<string, string[]> = {
   STOCKS_IN_PLAY: ['stopLossRs'],
   EMA_RSI_OPTIONS: ['symbol', 'stopLossRs', 'targetRs'],
   DAILY_SCALPER: ['symbol'],
+  STOCK_IRON_CONDOR: ['maxCapital', 'bookProfitPerLot'],
   NIFTY_OPTIONS_SCALPER: ['symbol', 'stopLossRs', 'targetRs'],
 };
 
@@ -142,6 +162,9 @@ export function validateStrategyConfig(type: string, config: Cfg): string[] {
   if (times.middayDeadZoneStart !== undefined && times.middayDeadZoneEnd !== undefined && times.middayDeadZoneStart >= times.middayDeadZoneEnd) {
     errors.push('Midday dead-zone start must be before its end');
   }
+  if (times.entryStartTime !== undefined && times.entryCutoffTime !== undefined && times.entryStartTime >= times.entryCutoffTime) {
+    errors.push('Entry start must be before entry cutoff');
+  }
 
   const pair = (lo: string, hi: string, label: string) => {
     if (isSet(config[lo]) && isSet(config[hi]) && num(config[lo]) > num(config[hi])) errors.push(label);
@@ -150,6 +173,8 @@ export function validateStrategyConfig(type: string, config: Cfg): string[] {
   pair('minPremiumNifty', 'maxPremiumNifty', 'Min NIFTY premium must not exceed max NIFTY premium');
   pair('minPremiumSensex', 'maxPremiumSensex', 'Min SENSEX premium must not exceed max SENSEX premium');
   pair('stopMinPct', 'stopMaxPct', 'Min stop distance (%) must not exceed max stop distance (%)');
+  pair('rsiLo', 'rsiHi', 'Min daily RSI must not exceed max daily RSI');
+  pair('minDte', 'maxDte', 'Min DTE must not exceed max DTE');
   if (isSet(config.target1RR) && isSet(config.target2RR) && num(config.target2RR) <= num(config.target1RR)) {
     errors.push('Target 2 R-multiple must be greater than Target 1');
   }

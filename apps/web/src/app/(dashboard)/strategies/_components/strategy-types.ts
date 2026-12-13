@@ -125,6 +125,31 @@ export const STRATEGY_TYPES: StrategyTypeMeta[] = [
       scalperExitMode: "RUNNER",
     },
   },
+  {
+    type: "STOCK_IRON_CONDOR",
+    label: "Stock Iron Condor (Hedged)",
+    tagline: "Always-hedged 4% OTM + 5% Wing Iron Condors on top-2 liquid F&O blue chips. Books ₹2,500/lot quick profit and rotates, scales lots as equity grows, and enforces NSE earnings/ban & T-5 cutoffs.",
+    risk: "Medium",
+    riskNote: "Protection wings are always bought first (never naked). Touch of short strike, pre-event 1d, and T-5 expiry cutoffs limit drawdowns.",
+    instrument: "Stock options (NFO, NRML)",
+    bestFor: "Consistent monthly option selling & compounding on ₹1L+",
+    timing: "09:30 to 15:15 IST entries; positional NRML held across days",
+    icon: Sparkles,
+    tile: "bg-profit-subtle text-profit border-profit/30",
+    defaultName: "Stock Iron Condor",
+    defaults: {
+      symbol: "AUTO",
+      exchange: "NFO",
+      instrumentType: "OPTION",
+      product: "NRML",
+      icMaxCapital: "100000",
+      icMaxPositions: "2",
+      icScaleLots: true,
+      icBookProfitPerLot: "2500",
+      icOtmPct: "4",
+      icWingPct: "5",
+    },
+  },
 ];
 
 const FALLBACK_META: Omit<StrategyTypeMeta, "type" | "label"> = {
@@ -178,6 +203,11 @@ const PRESETS: Record<string, Record<PresetLevel, P>> = {
     Conservative: { stopLossRs: "1000", targetRs: "1500", maxTradesPerDay: "1", b15MaxLossesPerDay: "1" },
     Balanced: { stopLossRs: "1200", targetRs: "1800", maxTradesPerDay: "1", b15MaxLossesPerDay: "1" },
     Aggressive: { stopLossRs: "1500", targetRs: "2250", maxTradesPerDay: "2", b15MaxLossesPerDay: "2" },
+  },
+  STOCK_IRON_CONDOR: {
+    Conservative: { icBookProfitPerLot: "2000", icMaxHv: "0.30", icMonthlyLossLimitRs: "5000", icScaleLots: false },
+    Balanced: { icBookProfitPerLot: "2500", icMaxHv: "0", icMonthlyLossLimitRs: "5000", icScaleLots: true },
+    Aggressive: { icBookProfitPerLot: "3000", icMaxHv: "0", icMonthlyLossLimitRs: "0", icScaleLots: true },
   },
 };
 PRESETS.EMA_RSI_OPTIONS = PRESETS.EMA_VWAP_CROSSOVER;
@@ -262,6 +292,18 @@ export function estimateRisk(form: StrategyFormState): RiskEstimate {
         perDay: perTrade ? perTrade * trades : null,
         targetPerTrade: null,
         basis: `Shares are sized so the stop (${form.sipStopAtr || 0.2} x the stock's daily ATR) loses at most your max loss, and your free Zerodha funds allow at Zerodha's leverage for the stock (fallback ${form.sipLeverage || 4}x, split over ${trades || 2} positions), so most trades risk less. A gap through the stop can lose a little more. No target: winners run to 15:05.`,
+      };
+    }
+    case "STOCK_IRON_CONDOR": {
+      const cap = n(form.icMaxCapital) || 100_000;
+      const pos = Math.max(1, Math.floor(n(form.icMaxPositions) || 2));
+      const book = n(form.icBookProfitPerLot) || 2500;
+      const maxPerTrade = Math.round(cap * 0.12);
+      return {
+        perTrade: maxPerTrade,
+        perDay: maxPerTrade * pos,
+        targetPerTrade: book,
+        basis: `Always-hedged ${form.icOtmPct || 4}% OTM + ${form.icWingPct || 5}% wing condors across up to ${pos} liquid F&O stocks (NRML). Touch-of-short-strike SL, NSE event blackout (${form.icPreEvBlockDays || 10}d), and T-${form.icExitDte || 5} expiry cutoff cap losses while booking ₹${book}/lot and rotating.`,
       };
     }
     case "NIFTY_OPTIONS_SCALPER":

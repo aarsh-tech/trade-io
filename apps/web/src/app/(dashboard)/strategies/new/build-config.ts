@@ -144,6 +144,39 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
       startTime: form.scalperStartTime || "09:45",
       entryCutoffTime: form.scalperEntryCutoffTime || "13:45",
     };
+  } else if (form.type === "STOCK_IRON_CONDOR") {
+    config = {
+      symbol: "AUTO",
+      exchange: "NFO",
+      instrumentType: "OPTION",
+      product: "NRML",
+      maxCapital: Number(form.icMaxCapital || 100_000),
+      maxPositions: Number(form.icMaxPositions || 2),
+      scaleLots: form.icScaleLots !== false,
+      maxLots: Number(form.icMaxLots || 4),
+      bookProfitPerLot: Number(form.icBookProfitPerLot || 2500),
+      otmPct: Number(form.icOtmPct || 4),
+      wingPct: Number(form.icWingPct || 5),
+      minWingRs: Number(form.icMinWingRs || 1.5),
+      minCreditRs: Number(form.icMinCreditRs || 1500),
+      maxMarginPerTrade: Number(form.icMaxMarginPerTrade || 65_000),
+      minAvgValueCr: Number(form.icMinAvgValueCr || 250),
+      maxAtrPct: Number(form.icMaxAtrPct || 2.4),
+      rsiLo: Number(form.icRsiLo || 40),
+      rsiHi: Number(form.icRsiHi || 60),
+      maxHv: Number(form.icMaxHv || 0),
+      minDte: Number(form.icMinDte || 8),
+      maxDte: Number(form.icMaxDte || 32),
+      exitDte: Number(form.icExitDte || 5),
+      maxHoldDays: Number(form.icMaxHoldDays || 10),
+      cooldownDays: Number(form.icCooldownDays ?? 2),
+      preEvBlockDays: Number(form.icPreEvBlockDays ?? 10),
+      preEvExitDays: Number(form.icPreEvExitDays ?? 1),
+      maxSpreadPct: Number(form.icMaxSpreadPct || 5),
+      monthlyLossLimitRs: Number(form.icMonthlyLossLimitRs || 0),
+      entryStartTime: form.icEntryStartTime || "09:30",
+      entryCutoffTime: form.icEntryCutoffTime || "15:15",
+    };
   } else {
     // EMA-VWAP Crossover trades stocks only ; the switch still applies to legacy types.
     const optionMode = form.type !== "EMA_VWAP_CROSSOVER" && form.isOptionBuyingOnly;

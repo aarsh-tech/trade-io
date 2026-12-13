@@ -10,6 +10,7 @@ import { KiteRateLimiter } from './kite-rate-limiter';
 import { toKiteError } from './kite-errors';
 import { getSharedInstruments, InstrumentStore, resolveIndex } from './instrument-store';
 import { appliesQtyLimits } from '../order-gateway/order-rules';
+import { kiteRelayAgentFor, routeKiteWritesVia } from './kite-relay';
 
 // Persistent HTTP/HTTPS connection agents to reuse open sockets and eliminate TCP/TLS latency
 export const keepAliveHttpsAgent = new https.Agent({
@@ -59,7 +60,7 @@ export class BrokerClientFactory {
     let client: IBrokerClient;
     switch (account.broker) {
       case BrokerType.ZERODHA:
-        client = new ZerodhaClient(apiKey, accessToken);
+        client = new ZerodhaClient(apiKey, accessToken, account.clientId);
         break;
       default:
         throw new Error('Broker not supported yet');
@@ -91,7 +92,7 @@ class ZerodhaClient implements IBrokerClient {
   private positionsCache: { data: Position[]; expiresAt: number } | null = null;
   private positionsInflight: Promise<Position[]> | null = null;
 
-  constructor(apiKey: string, accessToken: string | null) {
+  constructor(apiKey: string, accessToken: string | null, clientId?: string | null) {
     this.apiKey = apiKey;
     this.accessToken = accessToken;
     this.limiter = KiteRateLimiter.forKey(apiKey);
@@ -101,6 +102,9 @@ class ZerodhaClient implements IBrokerClient {
       this.kite.requestInstance.defaults.httpsAgent = keepAliveHttpsAgent;
       this.kite.requestInstance.defaults.httpAgent = keepAliveHttpAgent;
     }
+    // An account whose Kite app is registered with a home static IP places its orders through tools/kite-relay.
+    const relay = kiteRelayAgentFor(apiKey, clientId);
+    if (relay) routeKiteWritesVia(this.kite, relay, clientId || `api key ${apiKey.slice(0, 4)}…`);
     // Engines and market services reach the raw client via client['kite'], so the limiter is
     // installed on the KiteConnect instance itself rather than on ZerodhaClient's methods.
     this.limiter.instrument(this.kite);
@@ -452,6 +456,33 @@ class ZerodhaClient implements IBrokerClient {
     }
   }
 
+  /** Level-1 best bid/ask depth and OI keyed by `EXCH:SYMBOL`. */
+  async getDepthQuotes(
+    symbols: string[],
+  ): Promise<Record<string, { ltp: number; bid: number; ask: number; bidQty: number; askQty: number; oi: number }>> {
+    try {
+      const quotes = await this.kite.getQuote(symbols);
+      const result: Record<string, { ltp: number; bid: number; ask: number; bidQty: number; askQty: number; oi: number }> = {};
+      Object.keys(quotes).forEach((key) => {
+        const q = quotes[key];
+        if (!q) return;
+        const b = q.depth?.buy?.[0];
+        const s = q.depth?.sell?.[0];
+        result[key] = {
+          ltp: Number(q.last_price) || 0,
+          bid: Number(b?.price) || 0,
+          ask: Number(s?.price) || 0,
+          bidQty: Number(b?.quantity) || 0,
+          askQty: Number(s?.quantity) || 0,
+          oi: Number(q.oi) || 0,
+        };
+      });
+      return result;
+    } catch (err) {
+      throw toKiteError(err);
+    }
+  }
+
   /**
    * Zerodha's margin for prospective orders (POST /margins/orders, full mode for the `leverage` field), one row per
    * order in the same order. Read-only: nothing is placed. Throws a KiteError when Zerodha refuses the request.
@@ -480,6 +511,33 @@ class ZerodhaClient implements IBrokerClient {
         const lev = Number(r?.leverage);
         return { symbol: orders[i].symbol, total: Number(r?.total), leverage: Number.isFinite(lev) && lev > 0 ? lev : null };
       });
+    } catch (err) {
+      throw toKiteError(err);
+    }
+  }
+
+  /** Combined basket margin accounting for hedge benefits. */
+  async getBasketMargins(orders: OrderMarginParams[]): Promise<{ initialTotal: number; finalTotal: number }> {
+    if (orders.length === 0) return { initialTotal: 0, finalTotal: 0 };
+    try {
+      const bm = await this.kite.orderBasketMargins(
+        orders.map((o) => ({
+          exchange: o.exchange,
+          tradingsymbol: o.symbol,
+          transaction_type: o.side,
+          variety: 'regular',
+          product: o.product,
+          order_type: o.orderType,
+          quantity: o.qty,
+          price: o.price ?? 0,
+          trigger_price: 0,
+        })),
+        true,
+      );
+      return {
+        initialTotal: Number(bm?.initial?.total) || 0,
+        finalTotal: Number(bm?.final?.total) || 0,
+      };
     } catch (err) {
       throw toKiteError(err);
     }

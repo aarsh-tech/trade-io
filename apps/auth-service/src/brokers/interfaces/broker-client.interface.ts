@@ -118,9 +118,15 @@ export interface IBrokerClient {
   getQuotes(
     symbols: string[],
   ): Promise<Record<string, { ltp: number; close: number | null; volume: number | null; exchangeTs: string | null }>>;
+  /** Level-1 best bid/ask depth and OI keyed by `EXCH:SYMBOL`. */
+  getDepthQuotes?(
+    symbols: string[],
+  ): Promise<Record<string, { ltp: number; bid: number; ask: number; bidQty: number; askQty: number; oi: number }>>;
   getMargins(): Promise<any>;
   /** Zerodha's margin for prospective orders, one row per order; throws when the broker refuses. */
   getOrderMargins?(orders: OrderMarginParams[]): Promise<{ symbol: string; total: number; leverage: number | null }[]>;
+  /** Zerodha's combined basket margin accounting for hedge benefits. */
+  getBasketMargins?(orders: OrderMarginParams[]): Promise<{ initialTotal: number; finalTotal: number }>;
   getOrder(orderId: string): Promise<Order>;
   cancelOrder(orderId: string): Promise<void>;
   modifyOrder?(orderId: string, params: { price?: number; triggerPrice?: number; quantity?: number; variety?: string }): Promise<void>;

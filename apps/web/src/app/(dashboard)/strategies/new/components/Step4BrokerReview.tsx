@@ -127,7 +127,13 @@ export function Step4BrokerReview({ form, set, brokers, errors, liveAck, onLiveA
               <EditLink step={1} onGoToStep={onGoToStep} label="instrument" />
             </div>
             <SummaryRow label="Instrument">{isAuto ? "Auto-selected each day" : `${form.symbol} (${form.exchange})`}</SummaryRow>
-            <SummaryRow label="Position size">{isAuto ? `${form.lots} lot(s)` : `${form.lots} lot(s), ${totalQty} qty`}</SummaryRow>
+            <SummaryRow label="Position size">
+              {form.type === "STOCK_IRON_CONDOR"
+                ? `Auto-scaled (${form.icScaleLots !== false ? "compounding" : "1 lot"}, max ${form.icMaxPositions || 2} condors)`
+                : isAuto
+                ? `${form.lots} lot(s)`
+                : `${form.lots} lot(s), ${totalQty} qty`}
+            </SummaryRow>
             <SummaryRow label="Product">{form.product}</SummaryRow>
             <SummaryRow label="Broker">{broker ? `${broker.broker.toUpperCase()} (${broker.clientId || "connected"})` : "None selected"}</SummaryRow>
           </div>
@@ -138,7 +144,9 @@ export function Step4BrokerReview({ form, set, brokers, errors, liveAck, onLiveA
             </div>
             <SummaryRow label="Max loss per trade"><span className="text-loss">{inr(risk.perTrade)}</span></SummaryRow>
             <SummaryRow label="Max loss per day"><span className="text-loss">{inr(risk.perDay)}</span></SummaryRow>
-            <SummaryRow label="Max trades per day">{form.maxTradesPerDay || "n/a"}</SummaryRow>
+            <SummaryRow label={form.type === "STOCK_IRON_CONDOR" ? "Max concurrent condors" : "Max trades per day"}>
+              {form.type === "STOCK_IRON_CONDOR" ? (form.icMaxPositions || "2") : (form.maxTradesPerDay || "n/a")}
+            </SummaryRow>
             {risk.targetPerTrade ? <SummaryRow label="Target per trade"><span className="text-profit">{inr(risk.targetPerTrade)}</span></SummaryRow> : null}
           </div>
         </div>

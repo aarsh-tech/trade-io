@@ -287,8 +287,41 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
         </>
       )}
 
+      {/* ── STOCK IRON CONDOR (ALWAYS HEDGED, AUTO TOP-2 BLUE CHIPS) ── */}
+      {form.type === "STOCK_IRON_CONDOR" && (
+        <div className="space-y-4">
+          <div className="p-4 rounded-lg border-2 border-profit/30 bg-profit-subtle space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-foreground">Top-2 Blue-Chip Stock Iron Condor (AUTO, NRML)</p>
+              <Badge variant="outline" className="text-[11px] font-semibold border-profit/40 text-profit">Always Hedged</Badge>
+            </div>
+            <p className="text-xs text-foreground/85 leading-relaxed">
+              Automatically scans NSE F&amp;O blue chips (avg daily turnover ≥ ₹{form.icMinAvgValueCr || "250"} Cr, ATR ≤ {form.icMaxAtrPct || "2.4"}%, RSI {form.icRsiLo || "40"}–{form.icRsiHi || "60"}) and enters up to{" "}
+              <strong>{form.icMaxPositions || "2"} concurrent Iron Condors</strong> ({form.icOtmPct || "4"}% OTM shorts + {form.icWingPct || "5"}% protective wings). Buys hedge wings first before selling shorts, books{" "}
+              <strong>₹{form.icBookProfitPerLot || "2500"}/lot</strong> and rotates to the next calm stock, and enforces NSE F&amp;O Ban + {form.icPreEvBlockDays || "10"}-day earnings blackouts and T-{form.icExitDte || "5"} expiry cutoffs.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Entry scan start (IST)">
+              {(a11y) => (
+                <Input {...a11y} type="time" value={form.icEntryStartTime ?? "09:30"} onChange={(e) => set("icEntryStartTime", e.target.value)} className="font-semibold tabular-nums" />
+              )}
+            </Field>
+            <Field label="Entry scan cutoff (IST)">
+              {(a11y) => (
+                <Input {...a11y} type="time" value={form.icEntryCutoffTime ?? "15:15"} onChange={(e) => set("icEntryCutoffTime", e.target.value)} className="font-semibold tabular-nums" />
+              )}
+            </Field>
+          </div>
+          <div className="rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
+            <span className="block font-semibold text-foreground">Product: NRML (Positional)</span>
+            Positions are held overnight across days (exempt from the 15:05 MIS square-off) until profit booking, touch SL, T-{form.icExitDte || "5"} expiry cutoff, or 1 day before a scheduled NSE event.
+          </div>
+        </div>
+      )}
+
       {/* ── STANDARD INSTRUMENT SELECTOR FOR OTHER STRATEGIES OR MANUAL MODE ── */}
-      {form.type !== "STOCKS_IN_PLAY" && form.type !== "NIFTY_OPTIONS_SCALPER" && (
+      {form.type !== "STOCKS_IN_PLAY" && form.type !== "NIFTY_OPTIONS_SCALPER" && form.type !== "STOCK_IRON_CONDOR" && (
         <>
           <div className="space-y-3">
             <InstrumentSearch onSelect={selectInstrument} label="Search symbol (stock, option or future)" placeholder="e.g. RELIANCE, APOLLOHOSP, NIFTY 22000 CE" />

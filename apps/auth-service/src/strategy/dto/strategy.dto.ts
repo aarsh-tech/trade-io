@@ -7,6 +7,7 @@ export enum StrategyTypeEnum {
   STOCKS_IN_PLAY = 'STOCKS_IN_PLAY',
   EMA_RSI_OPTIONS = 'EMA_RSI_OPTIONS',
   DAILY_SCALPER = 'DAILY_SCALPER',
+  STOCK_IRON_CONDOR = 'STOCK_IRON_CONDOR',
   NIFTY_OPTIONS_SCALPER = 'NIFTY_OPTIONS_SCALPER',
 }
 
@@ -197,6 +198,39 @@ export interface OptionScalperConfig {
   middayDeadZoneEnd?: string;          // Default '13:15'
   startTime?: string;                  // Entry window start IST (default '09:45')
   entryCutoffTime?: string;            // Entry window end IST (default '13:45')
+}
+
+export interface StockIronCondorConfig {
+  symbol?: string;                     // 'AUTO' (top-2 blue chips)
+  exchange?: string;                   // 'NFO'
+  instrumentType?: 'OPTION';
+  product: 'NRML';                     // Positional NRML (exempt from 15:05 MIS flattener)
+  maxCapital: number;                  // Starting/base capital budget in ₹ (default 100000)
+  maxPositions: number;                // Concurrent stock condors (default 2)
+  scaleLots?: boolean;                 // Compound lots on top-2 as equity grows (default true)
+  maxLots?: number;                    // Upper cap per condor (default 4)
+  bookProfitPerLot: number;            // Quick profit booking per lot in ₹ (default 2500 -> A1)
+  otmPct?: number;                     // Short strike OTM % (default 4.0)
+  wingPct?: number;                    // Protective wing further OTM % (default 5.0)
+  minWingRs?: number;                  // Minimum wing option price ₹ (default 1.5)
+  minCreditRs?: number;                // Minimum net credit per lot ₹ (default 1500)
+  maxMarginPerTrade?: number;          // Max 1-lot condor margin cap ₹ (default 65000)
+  minAvgValueCr?: number;              // Min 20d average turnover ₹ Cr (default 250)
+  maxAtrPct?: number;                  // Max ATR14 / Close % (default 2.4)
+  rsiLo?: number;                      // Min daily RSI(14) (default 40)
+  rsiHi?: number;                      // Max daily RSI(14) (default 60)
+  maxHv?: number;                      // Optional max HV20 cap (0 = off, e.g. 0.30)
+  minDte?: number;                     // Min DTE to enter (default 8)
+  maxDte?: number;                     // Max DTE to enter (default 32)
+  exitDte?: number;                    // Physical-settlement cutoff DTE (default 5)
+  maxHoldDays?: number;                // Max calendar hold days (default 10)
+  cooldownDays?: number;               // Days before re-entering same symbol after close (default 2)
+  preEvBlockDays?: number;             // Block new entries within N days of NSE event (default 10)
+  preEvExitDays?: number;              // Exit open condor within N days of NSE event (default 1)
+  maxSpreadPct?: number;               // Max bid-ask spread % per leg (default 4.0)
+  monthlyLossLimitRs?: number;         // Pause new condors for the month at -₹X (0 = off)
+  entryStartTime?: string;             // Scan/entry window start IST (default '09:30')
+  entryCutoffTime?: string;            // Scan/entry window end IST (default '15:15')
 }
 
 

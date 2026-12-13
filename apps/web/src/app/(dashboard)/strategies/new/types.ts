@@ -1,6 +1,6 @@
 export interface StrategyFormState {
   name: string;
-  type: "BREAKOUT_15MIN" | "EMA_VWAP_CROSSOVER" | "STOCKS_IN_PLAY" | "EMA_RSI_OPTIONS" | "DAILY_SCALPER" | "NIFTY_OPTIONS_SCALPER" | "";
+  type: "BREAKOUT_15MIN" | "EMA_VWAP_CROSSOVER" | "STOCKS_IN_PLAY" | "EMA_RSI_OPTIONS" | "DAILY_SCALPER" | "STOCK_IRON_CONDOR" | "NIFTY_OPTIONS_SCALPER" | "";
   // Common
   symbol: string;
   exchange: string;
@@ -136,6 +136,33 @@ export interface StrategyFormState {
   scalperMaxSpreadPts?: string;
   scalperAdxThreshold?: string;
   scalperStagnationMin?: string;
+  // Stock Iron Condor (Positional NRML, Always Hedged)
+  icMaxCapital?: string;
+  icMaxPositions?: string;
+  icScaleLots?: boolean;
+  icMaxLots?: string;
+  icBookProfitPerLot?: string;
+  icOtmPct?: string;
+  icWingPct?: string;
+  icMinWingRs?: string;
+  icMinCreditRs?: string;
+  icMaxMarginPerTrade?: string;
+  icMinAvgValueCr?: string;
+  icMaxAtrPct?: string;
+  icRsiLo?: string;
+  icRsiHi?: string;
+  icMaxHv?: string;
+  icMinDte?: string;
+  icMaxDte?: string;
+  icExitDte?: string;
+  icMaxHoldDays?: string;
+  icCooldownDays?: string;
+  icPreEvBlockDays?: string;
+  icPreEvExitDays?: string;
+  icMaxSpreadPct?: string;
+  icMonthlyLossLimitRs?: string;
+  icEntryStartTime?: string;
+  icEntryCutoffTime?: string;
   // Broker
   brokerAccountId: string;
   isPaperTrade: boolean;

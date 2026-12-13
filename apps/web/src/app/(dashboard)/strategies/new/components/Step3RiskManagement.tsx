@@ -78,7 +78,38 @@ export function Step3RiskManagement({ form, set, errors }: Step3Props) {
       )}
 
       <Section title="Risk and sizing" description="The limits that protect your capital. Every trade follows these.">
-        {t === "STOCKS_IN_PLAY" ? (
+        {t === "STOCK_IRON_CONDOR" ? (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <NumberField
+              label="Base capital"
+              prefix={"₹"}
+              value={form.icMaxCapital ?? "100000"}
+              onChange={(v) => set("icMaxCapital", v)}
+              min={25000}
+              required
+              hint="Starting margin budget (e.g. ₹1,00,000 for 2 concurrent condors)."
+              error={errorFor(errors, ["Max capital"])}
+            />
+            <NumberField
+              label="Book profit per lot"
+              prefix={"₹"}
+              value={form.icBookProfitPerLot ?? "2500"}
+              onChange={(v) => set("icBookProfitPerLot", v)}
+              min={500}
+              required
+              hint="Books profit at this ₹/lot (after charges) and rotates into the next stock."
+              error={errorFor(errors, ["Book profit"])}
+            />
+            <NumberField
+              label="Max concurrent condors"
+              value={form.icMaxPositions ?? "2"}
+              onChange={(v) => set("icMaxPositions", v)}
+              min={1}
+              hint="Keep at 2 to stay strictly inside top liquid blue chips."
+              error={errorFor(errors, ["Max positions"])}
+            />
+          </div>
+        ) : t === "STOCKS_IN_PLAY" ? (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <NumberField
               label="Max loss per trade"

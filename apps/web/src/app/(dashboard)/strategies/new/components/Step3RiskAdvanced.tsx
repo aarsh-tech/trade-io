@@ -864,6 +864,35 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
         </div>
       )}
 
+      {/* ── STOCK IRON CONDOR RISK & ROTATION CONTROLS ── */}
+      {form.type === "STOCK_IRON_CONDOR" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <NumberField label="Short OTM (%)" value={form.icOtmPct ?? "4"} onChange={(v) => set("icOtmPct", v)} min={1} decimal hint="Distance of short CE/PE from spot" />
+            <NumberField label="Protective wing (%)" value={form.icWingPct ?? "5"} onChange={(v) => set("icWingPct", v)} min={1} decimal hint="Further OTM distance of BUY hedge legs" />
+            <NumberField label="Max lots per condor" value={form.icMaxLots ?? "4"} onChange={(v) => set("icMaxLots", v)} min={1} hint="Compounding lot ceiling" />
+            <NumberField label="Pre-event blackout (days)" value={form.icPreEvBlockDays ?? "10"} onChange={(v) => set("icPreEvBlockDays", v)} min={0} hint="Skip stocks with NSE results/actions soon" />
+            <NumberField label="Expiry cutoff (DTE)" value={form.icExitDte ?? "5"} onChange={(v) => set("icExitDte", v)} min={1} hint="Auto-exit before physical settlement window" />
+            <NumberField label="Max hold (days)" value={form.icMaxHoldDays ?? "10"} onChange={(v) => set("icMaxHoldDays", v)} min={1} hint="Rotate even if neither TP nor SL hit" />
+            <NumberField label="Min turnover (₹ Cr)" value={form.icMinAvgValueCr ?? "250"} onChange={(v) => set("icMinAvgValueCr", v)} min={10} hint="20-day average daily traded value" />
+            <NumberField label="Max ATR (%)" value={form.icMaxAtrPct ?? "2.4"} onChange={(v) => set("icMaxAtrPct", v)} min={0.5} decimal hint="Skip volatile high-ATR stocks" />
+            <NumberField label="Monthly loss limit (₹)" value={form.icMonthlyLossLimitRs ?? "5000"} onChange={(v) => set("icMonthlyLossLimitRs", v)} min={0} hint="Recommended ₹5,000 for ₹1L capital (0 = off)" />
+          </div>
+          <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-border bg-secondary/30 cursor-pointer">
+            <div>
+              <p className="text-xs font-semibold text-foreground">Scale Lots as Equity Compounds</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Allocates 46% of current compounded capital per slot to scale 1 → 2 → 3 lots on the top-2 blue chips.</p>
+            </div>
+            <input
+              type="checkbox"
+              checked={form.icScaleLots !== false}
+              onChange={(e) => set("icScaleLots", e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+            />
+          </label>
+        </div>
+      )}
+
       {/* ── STANDARD RISK FOR EMA-VWAP & OPTIONS ── */}
       {(form.type === "EMA_VWAP_CROSSOVER" || form.type === "EMA_RSI_OPTIONS") && (
         <div className="space-y-4">
