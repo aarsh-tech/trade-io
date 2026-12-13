@@ -374,8 +374,8 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
             <label className="text-xs sm:text-sm font-semibold text-foreground mb-2 block">Choose Index</label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[
-                { label: "NIFTY 50 (NFO Options)", sym: "NIFTY 50", exch: "NSE", lot: 65, sl: "650", tgt: "975", spread: "0.5" },
-                { label: "SENSEX (BFO Options)", sym: "SENSEX", exch: "BSE", lot: 20, sl: "700", tgt: "1050", spread: "1.75" },
+                { label: "NIFTY 50 (NFO Options)", sym: "NIFTY 50", exch: "NSE", lot: 65, sl: "1000", tgt: "1500", maxPrem: "400", spread: "0.5", autoName: "NIFTY Option Chain Scalper" },
+                { label: "SENSEX (BFO Options)", sym: "SENSEX", exch: "BSE", lot: 20, sl: "1100", tgt: "1650", maxPrem: "1200", spread: "1.75", autoName: "SENSEX Option Chain Scalper" },
               ].map((p) => {
                 const selected = form.symbol.toUpperCase().includes(p.sym === "SENSEX" ? "SENSEX" : "NIFTY");
                 return (
@@ -389,7 +389,11 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                       set("lotSize", p.lot);
                       set("stopLossRs", p.sl);
                       set("targetRs", p.tgt);
+                      set("maxPremium", p.maxPrem);
                       set("scalperMaxSpreadPts", p.spread);
+                      if (!form.name.trim() || form.name === "NIFTY Option Chain Scalper" || form.name === "SENSEX Option Chain Scalper") {
+                        set("name", p.autoName);
+                      }
                     }}
                     className={cn(
                       "text-xs p-3.5 rounded-lg border text-left transition-all bg-card",

@@ -109,8 +109,8 @@ export const STRATEGY_TYPES: StrategyTypeMeta[] = [
       instrumentType: "INDEX",
       product: "MIS",
       lots: "1",
-      targetRs: "975",
-      stopLossRs: "650",
+      targetRs: "1500",
+      stopLossRs: "1000",
       maxTradesPerDay: "1",
       minPremium: "80",
       maxPremium: "400",
@@ -169,9 +169,9 @@ const PRESETS: Record<string, Record<PresetLevel, P>> = {
     Aggressive: { stopLossRs: "600", maxTradesPerDay: "3" },
   },
   NIFTY_OPTIONS_SCALPER: {
-    Conservative: { stopLossRs: "650", targetRs: "650", maxTradesPerDay: "1", b15MaxLossesPerDay: "1" },
-    Balanced: { stopLossRs: "650", targetRs: "975", maxTradesPerDay: "1", b15MaxLossesPerDay: "1" },
-    Aggressive: { stopLossRs: "1000", targetRs: "1500", maxTradesPerDay: "2", b15MaxLossesPerDay: "1" },
+    Conservative: { stopLossRs: "700", targetRs: "1050", maxTradesPerDay: "1", b15MaxLossesPerDay: "1" },
+    Balanced: { stopLossRs: "1100", targetRs: "1650", maxTradesPerDay: "1", b15MaxLossesPerDay: "1" },
+    Aggressive: { stopLossRs: "1500", targetRs: "2250", maxTradesPerDay: "2", b15MaxLossesPerDay: "1" },
   },
 };
 PRESETS.EMA_RSI_OPTIONS = PRESETS.EMA_VWAP_CROSSOVER;

@@ -12,6 +12,7 @@ import {
   evaluateSrRoomGate,
   evaluateSrTargetAction,
   extractChainOiWalls,
+  computeDynamicOptionSl,
   resolveIndexScalperSpec,
 } from '../src/strategy/option-scalper-signals';
 
@@ -254,5 +255,17 @@ describe('Market S/R room and target actions', () => {
     expect(evaluateSrTargetAction('CE', 24618, 24620, 3, 0.85)).toBe('TIGHTEN_AT_SR');
     expect(evaluateSrTargetAction('CE', 24618, 24620, 3, 1.2)).toBe('EXIT_AT_SR');
     expect(evaluateSrTargetAction('CE', 24590, 24620, 3, 1.2)).toBe('NONE');
+  });
+
+  it('scales option SL from futures ATR and skips when volatility exceeds rupee budget', () => {
+    // SENSEX ATR 73.7 -> 0.65 * 73.7 = 47.9 -> 47.95 pts (₹959 at 20 qty)
+    const ok = computeDynamicOptionSl('SENSEX', 73.7, 20, 1100, 0.05, 1.5);
+    expect(ok.passed).toBe(true);
+    expect(ok.slPts).toBeCloseTo(47.95, 1);
+
+    // Tight ₹700 budget (35 pts max) rejects 47.95 pts requirement instead of getting wicked out
+    const tooWide = computeDynamicOptionSl('SENSEX', 73.7, 20, 700, 0.05, 1.5);
+    expect(tooWide.passed).toBe(false);
+    expect(tooWide.reason).toContain('SL_TOO_WIDE');
   });
 });

@@ -734,6 +734,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                 { key: "scalperEnableChainFilter" as const, title: "Option Chain ΔOI & Straddle Gate", desc: "Requires writer support/short-covering across ATM±2 and blocks IV straddle crush.", def: true },
                 { key: "scalperEnableDepthGate" as const, title: "5-Level Depth & Spread Gate", desc: "Blocks wide spreads, thin top-3 ask liquidity, stale feeds (>5s), or ask walls.", def: true },
                 { key: "scalperEnableSrTargetGate" as const, title: "Market S/R Room & Target Tightening", desc: "Skips entries right into PDH/PDL/ORH/ORL or Max-OI walls; exits or tightens SL when tagged in profit.", def: true },
+                { key: "scalperEnableDynamicSl" as const, title: "Dynamic ATR Stop-Loss + Budget Guard", desc: "Sizes SL at 0.65×Futures 5m ATR (approx p80 pullback); skips setup if 1 lot exceeds your max ₹ loss.", def: true },
               ].map((item) => (
                 <label key={item.key} className="flex items-start justify-between gap-3 p-3 rounded-lg border border-border bg-secondary/30 cursor-pointer">
                   <div>

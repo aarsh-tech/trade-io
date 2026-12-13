@@ -15,6 +15,7 @@ import { OptionScalperConfig } from './dto/strategy.dto';
 import { Candle, filterClosedCandles, getIstDateStr, getIstHhmm } from './emavwap-signals';
 import {
   ChainStrikeQuote,
+  computeDynamicOptionSl,
   computeSessionLevels,
   detectTrapReclaim,
   detectTrendPullback,
@@ -193,19 +194,21 @@ export class OptionScalperEngine {
       instrumentType: 'INDEX',
       product: rawCfg.product === 'NRML' ? 'NRML' : 'MIS',
       lots: Math.max(1, Number(rawCfg.lots || 1)),
-      stopLossRs: Number(rawCfg.stopLossRs || (spec.id === 'SENSEX' ? 700 : 650)),
-      targetRs: Number(rawCfg.targetRs || (spec.id === 'SENSEX' ? 1050 : 975)),
+      stopLossRs: Number(rawCfg.stopLossRs || (spec.id === 'SENSEX' ? 1100 : 1000)),
+      targetRs: Number(rawCfg.targetRs || (spec.id === 'SENSEX' ? 1650 : 1500)),
       maxTradesPerDay: Math.max(1, Number(rawCfg.maxTradesPerDay || 1)),
       maxLossesPerDay: Math.max(1, Number(rawCfg.maxLossesPerDay || 1)),
       moneyness: rawCfg.moneyness === 'ATM' ? 'ATM' : 'ITM',
       minPremium: rawCfg.minPremium !== undefined ? Number(rawCfg.minPremium) : 80,
-      maxPremium: rawCfg.maxPremium !== undefined ? Number(rawCfg.maxPremium) : 400,
+      maxPremium: rawCfg.maxPremium !== undefined ? Number(rawCfg.maxPremium) : (spec.id === 'SENSEX' ? 1200 : 400),
       allowExpiryDay: rawCfg.allowExpiryDay === true,
       enableTrendPullback: rawCfg.enableTrendPullback !== false,
       enableTrapReclaim: rawCfg.enableTrapReclaim !== false,
       enableChainFilter: rawCfg.enableChainFilter !== false,
       enableDepthGate: rawCfg.enableDepthGate !== false,
       enableSrTargetGate: rawCfg.enableSrTargetGate !== false,
+      enableDynamicSl: rawCfg.enableDynamicSl !== false,
+      riskRewardRatio: rawCfg.riskRewardRatio ? Number(rawCfg.riskRewardRatio) : 1.5,
       maxSpreadPts: rawCfg.maxSpreadPts ? Number(rawCfg.maxSpreadPts) : spec.defaultMaxSpreadPts,
       adxThreshold: rawCfg.adxThreshold ? Number(rawCfg.adxThreshold) : 22,
       minRvol: rawCfg.minRvol ? Number(rawCfg.minRvol) : 1.25,
@@ -493,7 +496,7 @@ export class OptionScalperEngine {
 
     const [raw5m, raw1m] = await Promise.all([
       withKiteRetry(() => client.getHistoricalData(state.futureSymbol!, state.spec.optExchange, '5minute', from5m, now)).catch(() => []),
-      withKiteRetry(() => client.getHistoricalData(state.futureSymbol!, state.spec.optExchange, '1minute', from1m, now)).catch(() => []),
+      withKiteRetry(() => client.getHistoricalData(state.futureSymbol!, state.spec.optExchange, 'minute', from1m, now)).catch(() => []),
     ]);
 
     const mapBar = (r: any): Candle => ({
@@ -741,7 +744,28 @@ export class OptionScalperEngine {
     const refPrice = optQuote?.bestAsk && optQuote.bestAsk > 0 ? optQuote.bestAsk : optQuote?.ltp ?? 0;
     if (refPrice <= 0) return;
 
-    await this.enterPosition(state, client, contract, signal, refPrice, orderQty, srRes);
+    // 4. Dynamic ATR-Scaled SL Sizing vs Max ₹ Budget Guard
+    let slPts = Math.max(contract.tickSize * 4, state.config.stopLossRs / orderQty);
+    let tgtPts = Math.max(slPts, state.config.targetRs / orderQty);
+    if (state.config.enableDynamicSl !== false) {
+      const dyn = computeDynamicOptionSl(
+        state.spec.id,
+        signal.atr14,
+        orderQty,
+        state.config.stopLossRs,
+        contract.tickSize,
+        state.config.riskRewardRatio ?? 1.5,
+      );
+      if (!dyn.passed) {
+        this.logSkipped(state, `⏭️ Skipped ${contract.symbol} — ${dyn.reason}`, signal, { gate: 'DYNAMIC_SL', reason: dyn.reason, symbol: contract.symbol });
+        return;
+      }
+      slPts = dyn.slPts;
+      tgtPts = dyn.targetPts;
+      this.log(state, `📐 ${dyn.reason}`);
+    }
+
+    await this.enterPosition(state, client, contract, signal, refPrice, orderQty, srRes, slPts, tgtPts);
   }
 
   private logSkipped(state: ScalperState, message: string, signal: ScalperSignal, meta: Record<string, any>): void {
@@ -764,13 +788,13 @@ export class OptionScalperEngine {
     refPrice: number,
     qty: number,
     srRes: SrRoomGateResult | null,
+    slPts: number,
+    tgtPts: number,
   ): Promise<void> {
     if (state.isPlacingTrade || state.entryTriggered) return;
     state.isPlacingTrade = true;
 
     try {
-      const slPts = Math.max(contract.tickSize * 4, state.config.stopLossRs / qty);
-      const tgtPts = Math.max(slPts, state.config.targetRs / qty);
       let fillPrice = roundToInstrumentTick(refPrice, contract.tickSize);
       let entryOrderId = `PAPER_${Date.now().toString(36).toUpperCase()}`;
 

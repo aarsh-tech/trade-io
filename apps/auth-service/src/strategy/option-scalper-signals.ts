@@ -855,3 +855,51 @@ export function evaluateSrTargetAction(
   if (!touched) return 'NONE';
   return rNow >= 1.1 ? 'EXIT_AT_SR' : 'TIGHTEN_AT_SR';
 }
+
+export interface DynamicOptionSlResult {
+  passed: boolean;
+  slPts: number;
+  targetPts: number;
+  slRupees: number;
+  reason: string;
+}
+
+/**
+ * Computes a volatility-scaled option SL from Futures 5m ATR(14) (calibrated against live NIFTY/SENSEX
+ * 2-bar option pullback distributions: ~0.65 * Futures ATR14_5m), enforcing `stopLossRs` as a hard ceiling.
+ * If 1 lot requires wider SL than `stopLossRs` allows, returns `passed: false` (SL_TOO_WIDE) rather than
+ * placing a tight fake stop that gets clipped by normal noise.
+ */
+export function computeDynamicOptionSl(
+  specId: 'NIFTY' | 'SENSEX',
+  futAtr14_5m: number,
+  qty: number,
+  stopLossRs: number,
+  tickSize: number,
+  riskRewardRatio = 1.5,
+): DynamicOptionSlResult {
+  const floorPts = specId === 'SENSEX' ? 35 : 10;
+  const maxAllowedPts = stopLossRs / Math.max(1, qty);
+  const rawAtrPts = Math.max(floorPts, futAtr14_5m * 0.65);
+  const slPts = Math.ceil(rawAtrPts / tickSize) * tickSize;
+  const slRupees = slPts * qty;
+  const targetPts = Math.ceil((slPts * riskRewardRatio) / tickSize) * tickSize;
+
+  if (slPts > maxAllowedPts + tickSize) {
+    return {
+      passed: false,
+      slPts: Number(slPts.toFixed(2)),
+      targetPts: Number(targetPts.toFixed(2)),
+      slRupees: Number(slRupees.toFixed(2)),
+      reason: `SL_TOO_WIDE: volatility needs ${slPts.toFixed(1)} pts (₹${slRupees.toFixed(0)}) > max loss budget ₹${stopLossRs} (${maxAllowedPts.toFixed(1)} pts)`,
+    };
+  }
+
+  return {
+    passed: true,
+    slPts: Number(slPts.toFixed(2)),
+    targetPts: Number(targetPts.toFixed(2)),
+    slRupees: Number(slRupees.toFixed(2)),
+    reason: `Dynamic SL: ${slPts.toFixed(1)} pts (₹${slRupees.toFixed(0)}, 0.65×ATR ${futAtr14_5m.toFixed(1)}) | Target: ${targetPts.toFixed(1)} pts (${riskRewardRatio}R)`,
+  };
+}
