@@ -42,7 +42,7 @@ export function resolveIndexScalperSpec(symbol: string): IndexScalperSpec {
 
 export interface ScalperSignal {
   side: 'CE' | 'PE';
-  setup: 'TREND_PULLBACK' | 'TRAP_RECLAIM' | 'EMA_VWAP_XOVER';
+  setup: 'TREND_PULLBACK' | 'TRAP_RECLAIM' | 'EMA_VWAP_XOVER' | 'XOVER_BREAKOUT';
   barTimeMs: number;
   reason: string;
   futuresPrice: number;
@@ -50,6 +50,13 @@ export interface ScalperSignal {
   ema15: number;
   adx14: number;
   atr14: number;
+}
+
+export interface ArmedXoverState {
+  side: 'CE' | 'PE';
+  level: number;
+  crossBarTimeMs: number;
+  barsElapsed: number;
 }
 
 export interface ChainStrikeQuote {
@@ -404,6 +411,132 @@ export function detectEmaVwapXover(
     };
   }
   return null;
+}
+
+/**
+ * Arms a 5m EMA15×VWAP crossover bar's high (CE) or low (PE) for up to `maxWaitBars` completed
+ * 5m bars so a coiled consolidation breakout (e.g., Dec 11 11:40 cross -> 12:15 breakout) fires
+ * `XOVER_BREAKOUT` with confirmed follow-through volume.
+ */
+export function evaluateArmedXoverBreakout(
+  bars5m: Candle[],
+  todayIst: string,
+  currentArmed: ArmedXoverState | null,
+  maxWaitBars = 6,
+  minRvol = 1.15,
+): { armed: ArmedXoverState | null; signal: ScalperSignal | null } {
+  if (bars5m.length < 30) return { armed: currentArmed, signal: null };
+  const ema15 = calculateEMA(bars5m, 15);
+  const atr14 = computeWilderAtr(bars5m, 14);
+  const adx14 = computeWilderAdx(bars5m, 14);
+  const vwap = computeSessionVwap(bars5m, todayIst);
+
+  const i = bars5m.length - 1;
+  const cur = bars5m[i];
+  const prev = bars5m[i - 1];
+  if (!prev || getIstDateStr(cur.date) !== todayIst || getIstDateStr(prev.date) !== todayIst) {
+    return { armed: null, signal: null };
+  }
+  if (getIstHhmm(cur.date) < 9 * 60 + 30) return { armed: currentArmed, signal: null };
+
+  const e15 = ema15[i];
+  const pe15 = ema15[i - 1];
+  const vw = vwap[i];
+  const pvw = vwap[i - 1];
+  const atr = atr14[i];
+  const adx = adx14[i] ?? 0;
+  if (e15 == null || pe15 == null || vw == null || pvw == null || atr == null || atr <= 0) {
+    return { armed: currentArmed, signal: null };
+  }
+
+  let armed = currentArmed;
+  const curMs = cur.date.getTime();
+
+  if (armed && curMs > armed.crossBarTimeMs) {
+    const nextElapsed = armed.barsElapsed + 1;
+    const lostVwap =
+      armed.side === 'CE' ? cur.close < vw || e15 < vw : cur.close > vw || e15 > vw;
+
+    if (nextElapsed > maxWaitBars || lostVwap) {
+      armed = null;
+    } else {
+      const range = cur.high - cur.low;
+      const avgVol = avgPriorVolume(bars5m, i, 10);
+      const rvol = avgVol > 0 ? cur.volume / avgVol : 0;
+      const closePos = range > 0 ? (cur.close - cur.low) / range : 0.5;
+      const validBar = range >= atr * 0.35 && rvol >= minRvol;
+
+      if (
+        validBar &&
+        armed.side === 'CE' &&
+        cur.close > armed.level &&
+        cur.close > vw &&
+        cur.close > e15 &&
+        cur.close > cur.open &&
+        closePos >= 0.6
+      ) {
+        return {
+          armed: null,
+          signal: {
+            side: 'CE',
+            setup: 'XOVER_BREAKOUT',
+            barTimeMs: curMs,
+            reason: `5m Armed Xover Breakout > ${armed.level.toFixed(1)} (${nextElapsed} bars coil, RVOL ${rvol.toFixed(2)}x)`,
+            futuresPrice: cur.close,
+            vwap: vw,
+            ema15: e15,
+            adx14: adx,
+            atr14: atr,
+          },
+        };
+      }
+
+      if (
+        validBar &&
+        armed.side === 'PE' &&
+        cur.close < armed.level &&
+        cur.close < vw &&
+        cur.close < e15 &&
+        cur.close < cur.open &&
+        closePos <= 0.4
+      ) {
+        return {
+          armed: null,
+          signal: {
+            side: 'PE',
+            setup: 'XOVER_BREAKOUT',
+            barTimeMs: curMs,
+            reason: `5m Armed Xover Breakdown < ${armed.level.toFixed(1)} (${nextElapsed} bars coil, RVOL ${rvol.toFixed(2)}x)`,
+            futuresPrice: cur.close,
+            vwap: vw,
+            ema15: e15,
+            adx14: adx,
+            atr14: atr,
+          },
+        };
+      }
+
+      return { armed: { ...armed, barsElapsed: nextElapsed }, signal: null };
+    }
+  } else if (armed && curMs === armed.crossBarTimeMs) {
+    return { armed, signal: null };
+  }
+
+  // No active armed level (or previous expired/invalidated): check if this bar freshly crossed EMA15×VWAP.
+  if (pe15 <= pvw && e15 > vw && cur.close > vw) {
+    return {
+      armed: { side: 'CE', level: cur.high, crossBarTimeMs: curMs, barsElapsed: 0 },
+      signal: null,
+    };
+  }
+  if (pe15 >= pvw && e15 < vw && cur.close < vw) {
+    return {
+      armed: { side: 'PE', level: cur.low, crossBarTimeMs: curMs, barsElapsed: 0 },
+      signal: null,
+    };
+  }
+
+  return { armed: null, signal: null };
 }
 
 export interface TrapReclaimParams {
@@ -906,6 +1039,44 @@ export function evaluateSrRoomGate(
     nearestTargetSource: nearest.source,
     roomPts: Number(nearest.dist.toFixed(2)),
   };
+}
+
+/**
+ * 5m Trend-Runner exit signal: triggers once an option position is safely in profit (`rNow >= 0.35`)
+ * and a completed 5m Futures candle closes back across EMA(15), OR immediately if a 5m candle
+ * closes across both EMA(15) and Session VWAP (structural trend invalidation).
+ */
+export function shouldExitOn5mEma(
+  side: 'CE' | 'PE',
+  bars5m: Candle[],
+  todayIst: string,
+  rNow: number,
+  entryBarTimeMs: number | null = null,
+): { exit: boolean; reason: string | null } {
+  if (bars5m.length < 20) return { exit: false, reason: null };
+  const cur = bars5m[bars5m.length - 1];
+  if (getIstDateStr(cur.date) !== todayIst) return { exit: false, reason: null };
+  if (entryBarTimeMs !== null && cur.date.getTime() <= entryBarTimeMs) {
+    return { exit: false, reason: null };
+  }
+
+  const ema15 = calculateEMA(bars5m, 15);
+  const vwap = computeSessionVwap(bars5m, todayIst);
+  const e15 = ema15[bars5m.length - 1];
+  const vw = vwap[bars5m.length - 1];
+  if (e15 == null || vw == null) return { exit: false, reason: null };
+
+  const crossedEma = side === 'CE' ? cur.close < e15 : cur.close > e15;
+  if (!crossedEma) return { exit: false, reason: null };
+
+  const crossedVwap = side === 'CE' ? cur.close < vw : cur.close > vw;
+  if (rNow >= 0.35 || crossedVwap) {
+    return {
+      exit: true,
+      reason: `5m Close ${cur.close.toFixed(1)} crossed EMA15 ${e15.toFixed(1)}${crossedVwap ? ` & VWAP ${vw.toFixed(1)}` : ''}`,
+    };
+  }
+  return { exit: false, reason: null };
 }
 
 /**

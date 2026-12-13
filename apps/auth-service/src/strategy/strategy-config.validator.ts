@@ -125,6 +125,9 @@ export function validateStrategyConfig(type: string, config: Cfg): string[] {
   if (type === 'STOCKS_IN_PLAY' && isSet(config.setup) && !['ORB', 'FADE', 'TREND', 'OI', 'OI_LIVE'].includes(String(config.setup))) {
     errors.push('Setup must be ORB, FADE, TREND, OI or OI_LIVE');
   }
+  if (type === 'NIFTY_OPTIONS_SCALPER' && isSet(config.exitMode) && !['RUNNER', 'SCALP'].includes(String(config.exitMode))) {
+    errors.push('Exit mode must be RUNNER or SCALP');
+  }
 
   const times: Record<string, number> = {};
   for (const [key, label] of TIME_FIELDS) {

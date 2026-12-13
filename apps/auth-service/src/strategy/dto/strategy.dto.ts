@@ -183,6 +183,7 @@ export interface OptionScalperConfig {
   enableChainFilter?: boolean;         // Live Kite ATM±2 Option Chain ΔOI + wall + straddle check (default true)
   enableDepthGate?: boolean;           // Live Kite 5-level bid/ask spread + top-3 depth + imb5 gate (default true)
   enableSrTargetGate?: boolean;        // Market S/R (PDH/PDL/ORH/ORL + OI Wall) room check & target/trail tightening (default true)
+  exitMode?: 'RUNNER' | 'SCALP';       // RUNNER (default): uncapped until 5m EMA15 close or Market S/R target; SCALP: fixed R target + 1m peak trail
   enableDynamicSl?: boolean;           // Scale option SL by 0.65×Futures ATR14_5m and skip if > stopLossRs budget (default true)
   riskRewardRatio?: number;            // Target R-multiple when enableDynamicSl is on (default 1.5)
   maxSpreadPts?: number;               // Override spread limit in option pts (default 0.50 NIFTY / 1.75 SENSEX)

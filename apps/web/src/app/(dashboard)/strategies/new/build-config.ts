@@ -130,6 +130,7 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
       enableChainFilter: form.scalperEnableChainFilter !== false,
       enableDepthGate: form.scalperEnableDepthGate !== false,
       enableSrTargetGate: form.scalperEnableSrTargetGate !== false,
+      exitMode: form.scalperExitMode === "SCALP" ? "SCALP" : "RUNNER",
       enableDynamicSl: form.scalperEnableDynamicSl !== false,
       riskRewardRatio: 1.5,
       maxSpreadPts: Number(form.scalperMaxSpreadPts || (isSensex ? 1.75 : 0.5)),

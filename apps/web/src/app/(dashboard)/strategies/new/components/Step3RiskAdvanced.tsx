@@ -725,6 +725,41 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
         <div className="space-y-4">
           <div className="p-4 rounded-lg border border-border bg-card space-y-3">
             <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Exit Mode
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {[
+                {
+                  id: "RUNNER" as const,
+                  title: "Trend Runner (5m EMA15 + S/R Target)",
+                  desc: "Recommended: Hard rupee SL + breakeven at +1R; rides trends without 1m wick/1.5R caps until 5m closes across EMA15 or Market S/R is tagged.",
+                },
+                {
+                  id: "SCALP" as const,
+                  title: "Quick Scalp (Fixed 1.5R Target)",
+                  desc: "Books profits quickly at 1.5R (or S/R) with tighter +0.7R BE and 0.75R 1m peak trailing.",
+                },
+              ].map((m) => {
+                const selected = (form.scalperExitMode ?? "RUNNER") === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => set("scalperExitMode", m.id)}
+                    className={`text-left p-3 rounded-lg border transition-colors ${
+                      selected
+                        ? "border-primary bg-primary/10"
+                        : "border-border bg-secondary/30 hover:bg-secondary/50"
+                    }`}
+                  >
+                    <p className="text-xs font-semibold text-foreground">{m.title}</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">{m.desc}</p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground pt-1">
               Live Kite Signal &amp; Microstructure Gates
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

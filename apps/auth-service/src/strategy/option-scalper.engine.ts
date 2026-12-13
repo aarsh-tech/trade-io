@@ -14,12 +14,14 @@ import { getCompletedBrokerExitDetails, isSafeToExit, safeCancelPendingOrders } 
 import { OptionScalperConfig } from './dto/strategy.dto';
 import { Candle, filterClosedCandles, getIstDateStr, getIstHhmm } from './emavwap-signals';
 import {
+  ArmedXoverState,
   ChainStrikeQuote,
   computeDynamicOptionSl,
   computeSessionLevels,
   detectEmaVwapXover,
   detectTrapReclaim,
   detectTrendPullback,
+  evaluateArmedXoverBreakout,
   evaluateOptionChainGate,
   evaluateOptionExecutionGate,
   evaluateSrRoomGate,
@@ -28,6 +30,7 @@ import {
   IndexScalperSpec,
   resolveIndexScalperSpec,
   ScalperSignal,
+  shouldExitOn5mEma,
   SrRoomGateResult,
 } from './option-scalper-signals';
 import { findOpenPosition, PositionUnknownError, protectionNotice, recoverTodaysTrades } from './position-recovery';
@@ -78,11 +81,13 @@ interface ScalperState {
   bars1m: Candle[];
   lastEval5mMs: number;
   lastEval1mMs: number;
+  armedXover: ArmedXoverState | null;
 
   // Active position state
   entryTriggered: 'LONG' | null;
   signalSide: 'CE' | 'PE' | null;
   setupName: string | null;
+  entrySignalBarMs: number | null;
   optionSymbol: string | null;
   optionKey: string | null;
   optionTickSize: number;
@@ -209,6 +214,7 @@ export class OptionScalperEngine {
       enableChainFilter: rawCfg.enableChainFilter !== false,
       enableDepthGate: rawCfg.enableDepthGate !== false,
       enableSrTargetGate: rawCfg.enableSrTargetGate !== false,
+      exitMode: rawCfg.exitMode === 'SCALP' ? 'SCALP' : 'RUNNER',
       enableDynamicSl: rawCfg.enableDynamicSl !== false,
       riskRewardRatio: rawCfg.riskRewardRatio ? Number(rawCfg.riskRewardRatio) : 1.5,
       maxSpreadPts: rawCfg.maxSpreadPts ? Number(rawCfg.maxSpreadPts) : spec.defaultMaxSpreadPts,
@@ -263,9 +269,11 @@ export class OptionScalperEngine {
       bars1m: [],
       lastEval5mMs: 0,
       lastEval1mMs: 0,
+      armedXover: null,
       entryTriggered: null,
       signalSide: null,
       setupName: null,
+      entrySignalBarMs: null,
       optionSymbol: null,
       optionKey: null,
       optionTickSize: 0.05,
@@ -606,10 +614,26 @@ export class OptionScalperEngine {
         await this.refreshWatchedChain(state, instruments, spotTick.ltp);
       }
 
-      // If in position, also check stagnation & monitor at least every 15s even if tick paused
+      // If in position, monitor LTP + (in RUNNER mode) check completed 5m Futures EMA(15) close exit
       if (state.entryTriggered) {
         const ltp = this.currentOptionLtp(state);
         if (ltp > 0) await this.monitorActivePosition(state, ltp, Date.now());
+        if (state.entryTriggered && state.config.exitMode !== 'SCALP' && state.signalSide && state.entryPrice) {
+          await this.refreshFuturesCandles(state, client);
+          const last5m = state.bars5m[state.bars5m.length - 1];
+          if (last5m && last5m.date.getTime() > state.lastEval5mMs) {
+            state.lastEval5mMs = last5m.date.getTime();
+            const exitRefLtp = ltp > 0 ? ltp : state.currentLtp || state.entryPrice;
+            const rNow = state.initialRiskPts > 0 ? (exitRefLtp - state.entryPrice) / state.initialRiskPts : 0;
+            const emaExit = shouldExitOn5mEma(state.signalSide, state.bars5m, todayIst, rNow, state.entrySignalBarMs);
+            if (emaExit.exit) {
+              this.log(state, `📉 Runner Exit Triggered: ${emaExit.reason}`);
+              await this.exitPosition(state, 'RUNNER_EMA15_EXIT', exitRefLtp);
+              await this.persistLogs(state);
+              return;
+            }
+          }
+        }
         await this.persistLogs(state);
         return;
       }
@@ -648,6 +672,17 @@ export class OptionScalperEngine {
         });
         if (!signal) {
           signal = detectEmaVwapXover(state.bars5m, todayIst, 1.15);
+        }
+        const armedStep = evaluateArmedXoverBreakout(state.bars5m, todayIst, state.armedXover, 6, 1.15);
+        state.armedXover = signal ? null : armedStep.armed;
+        if (!signal && armedStep.signal) {
+          signal = armedStep.signal;
+        }
+        if (state.armedXover && !signal) {
+          this.log(
+            state,
+            `🎯 Armed 5m Xover Level: ${state.armedXover.side} > ${state.armedXover.level.toFixed(1)} (waiting for breakout bar ${state.armedXover.barsElapsed}/6)`,
+          );
         }
       }
 
@@ -868,8 +903,9 @@ export class OptionScalperEngine {
         });
       }
 
+      const isRunner = state.config.exitMode !== 'SCALP';
       const slPrice = Math.max(contract.tickSize, roundToInstrumentTick(fillPrice - slPts, contract.tickSize));
-      const tgtPrice = roundToInstrumentTick(fillPrice + tgtPts, contract.tickSize);
+      const tgtPrice = isRunner ? null : roundToInstrumentTick(fillPrice + tgtPts, contract.tickSize);
 
       let slOrderId: string | null = null;
       if (!state.isPaperTrade) {
@@ -901,6 +937,8 @@ export class OptionScalperEngine {
       state.entryTriggered = 'LONG';
       state.signalSide = signal.side;
       state.setupName = signal.setup;
+      state.entrySignalBarMs = signal.barTimeMs;
+      state.armedXover = null;
       state.optionSymbol = contract.symbol;
       state.optionKey = contract.key;
       state.optionTickSize = contract.tickSize;
@@ -926,9 +964,10 @@ export class OptionScalperEngine {
       state.tradesPlacedToday++;
 
       const srNote = state.srTargetLevel ? ` | S/R Target: ${state.srTargetLabel} @ ${state.srTargetLevel.toFixed(1)}` : '';
+      const tgtNote = tgtPrice !== null ? `₹${tgtPrice.toFixed(2)} (+${tgtPts.toFixed(1)} pts)` : '5m EMA15 Runner';
       this.log(
         state,
-        `✅ ENTERED ${signal.setup} (${signal.side}): ${contract.symbol} | Qty: ${qty} | Entry: ₹${fillPrice.toFixed(2)} | SL: ₹${slPrice.toFixed(2)} (-${slPts.toFixed(1)} pts) | Target: ₹${tgtPrice.toFixed(2)} (+${tgtPts.toFixed(1)} pts)${srNote}`,
+        `✅ ENTERED ${signal.setup} (${signal.side}): ${contract.symbol} | Qty: ${qty} | Entry: ₹${fillPrice.toFixed(2)} | SL: ₹${slPrice.toFixed(2)} (-${slPts.toFixed(1)} pts) | Target: ${tgtNote}${srNote}`,
       );
       logSignal('ENTRY', state.strategyId, {
         setup: signal.setup,
@@ -1007,23 +1046,45 @@ export class OptionScalperEngine {
     // 4. Breakeven + Profit Lock Trailing
     if (state.config.enableBreakevenTrail !== false && state.initialRiskPts > 0) {
       const rGain = (state.peakOptionPrice - state.entryPrice) / state.initialRiskPts;
+      const isRunner = state.config.exitMode !== 'SCALP';
       let newSl: number | null = null;
 
-      if (!state.isBreakevenTrailed && rGain >= 0.7) {
-        state.isBreakevenTrailed = true;
-        newSl = roundToInstrumentTick(state.entryPrice + Math.max(state.optionTickSize * 2, state.initialRiskPts * 0.08), state.optionTickSize);
-        this.log(state, `🛡 Breakeven locked (+0.7R reached): SL moved to ₹${newSl.toFixed(2)}`);
-      }
-      if (!state.isProfitLocked && rGain >= 1.25) {
-        state.isProfitLocked = true;
-        const lockPx = roundToInstrumentTick(state.entryPrice + state.initialRiskPts * 0.4, state.optionTickSize);
-        newSl = newSl ? Math.max(newSl, lockPx) : lockPx;
-        this.log(state, `🔒 Profit lock (+1.25R reached): SL moved to ₹${newSl.toFixed(2)}`);
-      }
-      if (state.isProfitLocked) {
-        const trailPx = roundToInstrumentTick(state.peakOptionPrice - state.initialRiskPts * 0.75, state.optionTickSize);
-        if (state.stopLossPrice && trailPx > state.stopLossPrice + state.optionTickSize * 2) {
-          newSl = newSl ? Math.max(newSl, trailPx) : trailPx;
+      if (isRunner) {
+        // Runner mode: wider breathing room so 1m pullbacks never shake out a 5m EMA15 trend
+        if (!state.isBreakevenTrailed && rGain >= 1.0) {
+          state.isBreakevenTrailed = true;
+          newSl = roundToInstrumentTick(state.entryPrice + Math.max(state.optionTickSize * 2, state.initialRiskPts * 0.08), state.optionTickSize);
+          this.log(state, `🛡 Runner BE locked (+1.0R reached): SL moved to ₹${newSl.toFixed(2)}`);
+        }
+        if (!state.isProfitLocked && rGain >= 1.5) {
+          state.isProfitLocked = true;
+          const lockPx = roundToInstrumentTick(state.entryPrice + state.initialRiskPts * 0.5, state.optionTickSize);
+          newSl = newSl ? Math.max(newSl, lockPx) : lockPx;
+          this.log(state, `🔒 Runner lock (+1.5R reached): SL moved to ₹${newSl.toFixed(2)}`);
+        }
+        if (rGain >= 2.0) {
+          const trailPx = roundToInstrumentTick(state.peakOptionPrice - state.initialRiskPts * 1.0, state.optionTickSize);
+          if (state.stopLossPrice && trailPx > state.stopLossPrice + state.optionTickSize * 2) {
+            newSl = newSl ? Math.max(newSl, trailPx) : trailPx;
+          }
+        }
+      } else {
+        if (!state.isBreakevenTrailed && rGain >= 0.7) {
+          state.isBreakevenTrailed = true;
+          newSl = roundToInstrumentTick(state.entryPrice + Math.max(state.optionTickSize * 2, state.initialRiskPts * 0.08), state.optionTickSize);
+          this.log(state, `🛡 Breakeven locked (+0.7R reached): SL moved to ₹${newSl.toFixed(2)}`);
+        }
+        if (!state.isProfitLocked && rGain >= 1.25) {
+          state.isProfitLocked = true;
+          const lockPx = roundToInstrumentTick(state.entryPrice + state.initialRiskPts * 0.4, state.optionTickSize);
+          newSl = newSl ? Math.max(newSl, lockPx) : lockPx;
+          this.log(state, `🔒 Profit lock (+1.25R reached): SL moved to ₹${newSl.toFixed(2)}`);
+        }
+        if (state.isProfitLocked) {
+          const trailPx = roundToInstrumentTick(state.peakOptionPrice - state.initialRiskPts * 0.75, state.optionTickSize);
+          if (state.stopLossPrice && trailPx > state.stopLossPrice + state.optionTickSize * 2) {
+            newSl = newSl ? Math.max(newSl, trailPx) : trailPx;
+          }
         }
       }
 
@@ -1134,6 +1195,7 @@ export class OptionScalperEngine {
       state.entryTriggered = null;
       state.signalSide = null;
       state.setupName = null;
+      state.entrySignalBarMs = null;
       state.optionSymbol = null;
       state.optionKey = null;
       state.entryPrice = null;

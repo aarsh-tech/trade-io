@@ -1,5 +1,6 @@
 import { Candle } from '../src/strategy/emavwap-signals';
 import {
+  ArmedXoverState,
   ChainStrikeQuote,
   computeSessionLevels,
   computeSessionVwap,
@@ -7,6 +8,7 @@ import {
   computeWilderAtr,
   detectTrapReclaim,
   detectTrendPullback,
+  evaluateArmedXoverBreakout,
   evaluateOptionChainGate,
   evaluateOptionExecutionGate,
   evaluateSrRoomGate,
@@ -14,6 +16,7 @@ import {
   extractChainOiWalls,
   computeDynamicOptionSl,
   resolveIndexScalperSpec,
+  shouldExitOn5mEma,
 } from '../src/strategy/option-scalper-signals';
 
 const ist = (hhmm: string, day = '2026-12-11'): Date => new Date(`${day}T${hhmm}:00+05:30`);
@@ -272,5 +275,116 @@ describe('Market S/R room and target actions', () => {
     const niftyOk = computeDynamicOptionSl('NIFTY', 29.8, 65, 1100, 0.05, 1.5);
     expect(niftyOk.passed).toBe(true);
     expect(niftyOk.slPts).toBeCloseTo(14.9, 1);
+  });
+});
+
+describe('armed xover breakout and 5m EMA runner exit', () => {
+  function buildDowntrendThenCrossBars(): Candle[] {
+    const bars: Candle[] = [];
+    // Prior day 15 bars
+    for (let k = 0; k < 15; k++) {
+      const m = k * 5;
+      const hh = 14 + Math.floor(m / 60);
+      const mm = String(m % 60).padStart(2, '0');
+      bars.push(bar(`${hh}:${mm}`, 25900 - k * 2, 25910 - k * 2, 25885 - k * 2, 25895 - k * 2, 8000, '2026-12-10'));
+    }
+    // Today morning: open near 25820 so VWAP sits ~25790, then drift lower to ~25735 so EMA15 < VWAP
+    for (let k = 0; k < 24; k++) {
+      const totalMin = 9 * 60 + 15 + k * 5;
+      const hh = String(Math.floor(totalMin / 60)).padStart(2, '0');
+      const mm = String(totalMin % 60).padStart(2, '0');
+      const base = 25820 - k * 3.5;
+      const vol = k < 6 ? 12000 : 7000;
+      bars.push(bar(`${hh}:${mm}`, base, base + 8, base - 10, base - 2, vol, '2026-12-11'));
+    }
+    return bars;
+  }
+
+  it('arms EMA15×VWAP cross level, holds through coil, and fires XOVER_BREAKOUT on RVOL surge', () => {
+    const bars = buildDowntrendThenCrossBars();
+    // Push bars until EMA15 crosses VWAP
+    let armed: ArmedXoverState | null = null;
+    let minute = 9 * 60 + 15 + 24 * 5; // 11:15
+    for (let k = 0; k < 14 && !armed; k++) {
+      const hh = String(Math.floor(minute / 60)).padStart(2, '0');
+      const mm = String(minute % 60).padStart(2, '0');
+      const px = 25765 + k * 9;
+      bars.push(bar(`${hh}:${mm}`, px - 6, px + 6, px - 8, px + 2, 9000));
+      const res = evaluateArmedXoverBreakout(bars, '2026-12-11', armed, 6, 1.15);
+      armed = res.armed;
+      expect(res.signal).toBeNull();
+      minute += 5;
+    }
+    expect(armed).not.toBeNull();
+    expect(armed!.side).toBe('CE');
+    const armedLevel = armed!.level;
+
+    // Two quiet coil candles above VWAP below armed.level -> keeps armed state
+    for (let c = 0; c < 2; c++) {
+      const hh = String(Math.floor(minute / 60)).padStart(2, '0');
+      const mm = String(minute % 60).padStart(2, '0');
+      bars.push(bar(`${hh}:${mm}`, armedLevel - 6, armedLevel - 1, armedLevel - 9, armedLevel - 3, 6000));
+      const coilRes = evaluateArmedXoverBreakout(bars, '2026-12-11', armed, 6, 1.15);
+      expect(coilRes.signal).toBeNull();
+      expect(coilRes.armed).not.toBeNull();
+      expect(coilRes.armed!.barsElapsed).toBe(c + 1);
+      armed = coilRes.armed;
+      minute += 5;
+    }
+
+    // Breakout bar closes above armedLevel with high volume -> XOVER_BREAKOUT
+    const hh = String(Math.floor(minute / 60)).padStart(2, '0');
+    const mm = String(minute % 60).padStart(2, '0');
+    bars.push(bar(`${hh}:${mm}`, armedLevel - 2, armedLevel + 28, armedLevel - 4, armedLevel + 24, 28_000));
+    const boRes = evaluateArmedXoverBreakout(bars, '2026-12-11', armed, 6, 1.15);
+    expect(boRes.armed).toBeNull();
+    expect(boRes.signal).not.toBeNull();
+    expect(boRes.signal!.setup).toBe('XOVER_BREAKOUT');
+    expect(boRes.signal!.side).toBe('CE');
+  });
+
+  it('invalidates armed xover if VWAP fails during coil', () => {
+    const bars = buildDowntrendThenCrossBars();
+    let armed: ArmedXoverState | null = null;
+    let minute = 9 * 60 + 15 + 24 * 5;
+    for (let k = 0; k < 14 && !armed; k++) {
+      const hh = String(Math.floor(minute / 60)).padStart(2, '0');
+      const mm = String(minute % 60).padStart(2, '0');
+      const px = 25765 + k * 9;
+      bars.push(bar(`${hh}:${mm}`, px - 6, px + 6, px - 8, px + 2, 9000));
+      const res = evaluateArmedXoverBreakout(bars, '2026-12-11', armed, 6, 1.15);
+      armed = res.armed;
+      minute += 5;
+    }
+    expect(armed).not.toBeNull();
+    const hh = String(Math.floor(minute / 60)).padStart(2, '0');
+    const mm = String(minute % 60).padStart(2, '0');
+    bars.push(bar(`${hh}:${mm}`, 25786, 25787, 25778, 25779, 8_000));
+    const failRes = evaluateArmedXoverBreakout(bars, '2026-12-11', armed, 6, 1.15);
+    expect(failRes.signal).toBeNull();
+    expect(failRes.armed).toBeNull();
+  });
+
+  it('holds 5m runner above EMA15 and exits once 5m bar closes below EMA15 in profit', () => {
+    const bars = buildDowntrendThenCrossBars();
+    // Strong uptrend bars -> well above EMA15 & VWAP
+    let minute = 9 * 60 + 15 + 24 * 5;
+    for (let k = 0; k < 6; k++) {
+      const hh = String(Math.floor(minute / 60)).padStart(2, '0');
+      const mm = String(minute % 60).padStart(2, '0');
+      const px = 25800 + k * 25;
+      bars.push(bar(`${hh}:${mm}`, px - 10, px + 18, px - 12, px + 14, 15_000));
+      minute += 5;
+    }
+    const holdRes = shouldExitOn5mEma('CE', bars, '2026-12-11', 2.4);
+    expect(holdRes.exit).toBe(false);
+
+    // 5m candle closes sharply below EMA15 while trade is in profit (+2.1R)
+    const hh = String(Math.floor(minute / 60)).padStart(2, '0');
+    const mm = String(minute % 60).padStart(2, '0');
+    bars.push(bar(`${hh}:${mm}`, 25920, 25925, 25805, 25810, 18_000));
+    const exitRes = shouldExitOn5mEma('CE', bars, '2026-12-11', 2.1);
+    expect(exitRes.exit).toBe(true);
+    expect(exitRes.reason).toContain('EMA15');
   });
 });
