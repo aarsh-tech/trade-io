@@ -8,6 +8,7 @@ import { StrategyService } from './strategy.service';
 import { Breakout15MinEngine } from './breakout15min.engine';
 import { EmaVwapCrossoverEngine } from './emavwap.engine';
 import { StocksInPlayEngine } from './stocks-in-play.engine';
+import { OptionScalperEngine } from './option-scalper.engine';
 import { MarketSchedulerService } from './market-scheduler.service';
 import { CreateStrategyDto, UpdateStrategyDto } from './dto/strategy.dto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -23,6 +24,7 @@ export class StrategyController {
     private readonly breakoutEngine: Breakout15MinEngine,
     private readonly emaVwapEngine: EmaVwapCrossoverEngine,
     private readonly stocksInPlayEngine: StocksInPlayEngine,
+    private readonly optionScalperEngine: OptionScalperEngine,
     private readonly scheduler: MarketSchedulerService,
     private readonly prisma: PrismaService,
     private readonly ordersService: OrdersService,
@@ -201,7 +203,8 @@ export class StrategyController {
     if (type === 'BREAKOUT_15MIN') return this.breakoutEngine;
     if (type === 'EMA_VWAP_CROSSOVER' || type === 'EMA_RSI_OPTIONS' || type === 'DAILY_SCALPER') return this.emaVwapEngine;
     if (type === 'STOCKS_IN_PLAY') return this.stocksInPlayEngine;
-    // Removed types (EMA-VWAP options, scalpers, stock options) can still exist as saved rows: they can be deleted, not run.
+    if (type === 'NIFTY_OPTIONS_SCALPER') return this.optionScalperEngine;
+    // Removed types (EMA-VWAP options, stock options) can still exist as saved rows: they can be deleted, not run.
     throw new BadRequestException(`The ${type} strategy has been removed. Delete this strategy and create a supported one.`);
   }
 }

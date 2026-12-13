@@ -117,7 +117,7 @@ export function Step3RiskManagement({ form, set, errors }: Step3Props) {
               error={errorFor(errors, ["Target ("])}
             />
             {tradesField}
-            {t === "BREAKOUT_15MIN" && (
+            {(t === "BREAKOUT_15MIN" || t === "NIFTY_OPTIONS_SCALPER") && (
               <NumberField
                 label="Stop for the day after losses"
                 value={form.b15MaxLossesPerDay || ""}

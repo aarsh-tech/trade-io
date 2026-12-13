@@ -701,7 +701,9 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
                               ? "15-EMA & VWAP"
                               : isSip
                                 ? "Stocks in Play"
-                                : s.type}
+                                : s.type === "NIFTY_OPTIONS_SCALPER"
+                                  ? "Option Chain Scalper"
+                                  : s.type}
                         </span>
                       </div>
 

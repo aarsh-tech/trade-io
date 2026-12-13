@@ -28,6 +28,7 @@ const TYPE_LABELS: Record<string, string> = {
   EMA_VWAP_CROSSOVER: "15-EMA & VWAP",
   STOCKS_IN_PLAY: "Stocks-in-Play",
   DAILY_SCALPER: "Daily Scalper",
+  NIFTY_OPTIONS_SCALPER: "Option Chain Scalper",
 };
 
 export function typeLabel(type: string): string {

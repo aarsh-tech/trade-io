@@ -7,6 +7,7 @@ export enum StrategyTypeEnum {
   STOCKS_IN_PLAY = 'STOCKS_IN_PLAY',
   EMA_RSI_OPTIONS = 'EMA_RSI_OPTIONS',
   DAILY_SCALPER = 'DAILY_SCALPER',
+  NIFTY_OPTIONS_SCALPER = 'NIFTY_OPTIONS_SCALPER',
 }
 
 // ─── Breakout 15-Min Config ────────────────────────────────────────────────────
@@ -160,6 +161,38 @@ export interface StocksInPlayConfig {
   leverage?: number;                   // intraday leverage used for sizing (default 4, max 5)
   // Capital is not configurable: sized on the free Zerodha funds at each entry (paper: the same, else ₹15,000).
   entryCutoffTime?: string;            // no new entries from this IST time (default '15:00'; square-off is 15:05)
+}
+
+export interface OptionScalperConfig {
+  symbol: string;                      // 'NIFTY 50' | 'SENSEX'
+  exchange: string;                    // 'NSE' | 'BSE'
+  instrumentType?: 'INDEX' | 'OPTION';
+  product: 'MIS' | 'NRML';
+  lots: number;                        // Contract lots (default 1)
+  qty?: number;
+  stopLossRs: number;                  // Max risk per trade in ₹ (default 650 NIFTY / 700 SENSEX)
+  targetRs: number;                    // Profit target in ₹ (default 975 NIFTY / 1050 SENSEX)
+  maxTradesPerDay: number;             // Ultra-selective default: 1 (0 trades on weak/choppy days is normal)
+  maxLossesPerDay?: number;            // Default: 1
+  moneyness?: 'ITM' | 'ATM';           // Option strike moneyness (default 'ITM')
+  minPremium?: number;                 // Min option premium ₹ (default 80)
+  maxPremium?: number;                 // Max option premium ₹ (default 400)
+  allowExpiryDay?: boolean;            // Trade same-day expiring contracts (default false -> rolls to next expiry)
+  enableTrendPullback?: boolean;       // 5m Futures ADX + EMA15/50 + VWAP pullback (default true)
+  enableTrapReclaim?: boolean;         // 1m Futures ORH/ORL/PDH/PDL liquidity sweep & reclaim (default true)
+  enableChainFilter?: boolean;         // Live Kite ATM±2 Option Chain ΔOI + wall + straddle check (default true)
+  enableDepthGate?: boolean;           // Live Kite 5-level bid/ask spread + top-3 depth + imb5 gate (default true)
+  enableSrTargetGate?: boolean;        // Market S/R (PDH/PDL/ORH/ORL + OI Wall) room check & target/trail tightening (default true)
+  maxSpreadPts?: number;               // Override spread limit in option pts (default 0.50 NIFTY / 1.75 SENSEX)
+  adxThreshold?: number;               // Min 5m ADX(14) for trend pullback (default 22)
+  minRvol?: number;                    // Min futures signal-bar volume multiple (default 1.25)
+  enableBreakevenTrail?: boolean;      // Move SL to cost+ at +0.6R, lock +0.4R at +1.0R and trail (default true)
+  stagnationMinutes?: number;          // Exit flat option trades after N min to avoid theta decay (default 12, 0 = off)
+  enableMiddayChopFilter?: boolean;    // Skip new entries during 12:15-13:15 IST chop (default true)
+  middayDeadZoneStart?: string;        // Default '12:15'
+  middayDeadZoneEnd?: string;          // Default '13:15'
+  startTime?: string;                  // Entry window start IST (default '09:30')
+  entryCutoffTime?: string;            // Entry window end IST (default '14:30')
 }
 
 

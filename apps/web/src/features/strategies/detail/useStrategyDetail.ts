@@ -43,6 +43,9 @@ export function useStrategyDetail(id: string) {
       } else if (upper === "BANKNIFTY" || upper === "NIFTY BANK") {
         cleaned.push("NIFTY BANK");
         cleaned.push("NSE:NIFTY BANK");
+      } else if (upper === "SENSEX") {
+        cleaned.push("SENSEX");
+        cleaned.push("BSE:SENSEX");
       }
     });
 

@@ -1,6 +1,6 @@
 export interface StrategyFormState {
   name: string;
-  type: "BREAKOUT_15MIN" | "EMA_VWAP_CROSSOVER" | "STOCKS_IN_PLAY" | "EMA_RSI_OPTIONS" | "DAILY_SCALPER" | "";
+  type: "BREAKOUT_15MIN" | "EMA_VWAP_CROSSOVER" | "STOCKS_IN_PLAY" | "EMA_RSI_OPTIONS" | "DAILY_SCALPER" | "NIFTY_OPTIONS_SCALPER" | "";
   // Common
   symbol: string;
   exchange: string;
@@ -120,6 +120,16 @@ export interface StrategyFormState {
   b15PartialBookingPct: string;
   b15PartialBookingR: string;
   b15EnableCprSupportResistance: boolean;
+  // Index Option Chain Scalper (NIFTY / SENSEX)
+  scalperAllowExpiryDay?: boolean;
+  scalperEnableTrendPullback?: boolean;
+  scalperEnableTrapReclaim?: boolean;
+  scalperEnableChainFilter?: boolean;
+  scalperEnableDepthGate?: boolean;
+  scalperEnableSrTargetGate?: boolean;
+  scalperMaxSpreadPts?: string;
+  scalperAdxThreshold?: string;
+  scalperStagnationMin?: string;
   // Broker
   brokerAccountId: string;
   isPaperTrade: boolean;

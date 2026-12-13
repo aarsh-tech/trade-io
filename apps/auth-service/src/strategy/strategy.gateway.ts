@@ -22,6 +22,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { Breakout15MinEngine } from './breakout15min.engine';
 import { EmaVwapCrossoverEngine } from './emavwap.engine';
 import { StocksInPlayEngine } from './stocks-in-play.engine';
+import { OptionScalperEngine } from './option-scalper.engine';
 import { StrategyService } from './strategy.service';
 
 @WebSocketGateway({
@@ -170,6 +171,7 @@ export class StrategyGateway implements OnGatewayConnection, OnGatewayDisconnect
       if (type === 'BREAKOUT_15MIN') return this.moduleRef.get(Breakout15MinEngine, { strict: false });
       if (type === 'EMA_VWAP_CROSSOVER' || type === 'EMA_RSI_OPTIONS' || type === 'DAILY_SCALPER') return this.moduleRef.get(EmaVwapCrossoverEngine, { strict: false });
       if (type === 'STOCKS_IN_PLAY') return this.moduleRef.get(StocksInPlayEngine, { strict: false });
+      if (type === 'NIFTY_OPTIONS_SCALPER') return this.moduleRef.get(OptionScalperEngine, { strict: false });
     } catch { }
     return null;
   }

@@ -288,7 +288,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
       )}
 
       {/* ── STANDARD INSTRUMENT SELECTOR FOR OTHER STRATEGIES OR MANUAL MODE ── */}
-      {form.type !== "STOCKS_IN_PLAY" && (
+      {form.type !== "STOCKS_IN_PLAY" && form.type !== "NIFTY_OPTIONS_SCALPER" && (
         <>
           <div className="space-y-3">
             <InstrumentSearch onSelect={selectInstrument} label="Search symbol (stock, option or future)" placeholder="e.g. RELIANCE, APOLLOHOSP, NIFTY 22000 CE" />
@@ -359,6 +359,83 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
             </div>
           </div>
         </>
+      )}
+
+      {form.type === "NIFTY_OPTIONS_SCALPER" && (
+        <div className="space-y-4">
+          <div className="p-4 rounded-lg bg-info-subtle border border-info/30 space-y-1.5">
+            <p className="text-xs sm:text-sm font-semibold text-foreground">Live Kite Option-Chain &amp; 5-Level Depth Scalper</p>
+            <p className="text-xs text-foreground/80 leading-relaxed">
+              Reads near-month Futures price action + VWAP/ADX/ATR alongside live Kite Option Chain ΔOI (ATM±2), ATM straddle expansion, and 5-level bid/ask spread &amp; liquidity depth. Skips flat or noisy days automatically (0 trades/day is normal).
+            </p>
+          </div>
+
+          <div>
+            <label className="text-xs sm:text-sm font-semibold text-foreground mb-2 block">Choose Index</label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {[
+                { label: "NIFTY 50 (NFO Options)", sym: "NIFTY 50", exch: "NSE", lot: 65, sl: "650", tgt: "975", spread: "0.5" },
+                { label: "SENSEX (BFO Options)", sym: "SENSEX", exch: "BSE", lot: 20, sl: "700", tgt: "1050", spread: "1.75" },
+              ].map((p) => {
+                const selected = form.symbol.toUpperCase().includes(p.sym === "SENSEX" ? "SENSEX" : "NIFTY");
+                return (
+                  <button
+                    key={p.sym}
+                    type="button"
+                    onClick={() => {
+                      set("symbol", p.sym);
+                      set("exchange", p.exch);
+                      set("instrumentType", "INDEX");
+                      set("lotSize", p.lot);
+                      set("stopLossRs", p.sl);
+                      set("targetRs", p.tgt);
+                      set("scalperMaxSpreadPts", p.spread);
+                    }}
+                    className={cn(
+                      "text-xs p-3.5 rounded-lg border text-left transition-all bg-card",
+                      selected ? "border-primary bg-brand-subtle/40 ring-1 ring-primary/30 font-semibold" : "border-border hover:border-primary/50"
+                    )}
+                  >
+                    <p className="font-semibold text-xs sm:text-sm text-foreground">{p.label}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">1 Lot = {p.lot} Qty · Default spread cap {p.spread} pts</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <NumberField
+              label="Lots"
+              value={form.lots}
+              onChange={(v) => set("lots", v)}
+              min={1}
+              hint={`Total Qty = ${Number(form.lots || 1) * (form.lotSize || getLotSize(form.symbol, form.lotSize))}`}
+            />
+            <div>
+              <label className="text-xs sm:text-sm font-semibold text-foreground mb-2 block">Strike Moneyness</label>
+              <select
+                value={form.b15Moneyness || "ITM"}
+                onChange={(e) => set("b15Moneyness", e.target.value)}
+                className="flex h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 font-semibold"
+              >
+                <option value="ITM">1-Step ITM (Recommended — higher delta, less theta)</option>
+                <option value="ATM">ATM (At-The-Money)</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-xs sm:text-sm font-semibold text-foreground mb-2 block">Product</label>
+              <select
+                value={form.product}
+                onChange={(e) => set("product", e.target.value)}
+                className="flex h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 font-semibold"
+              >
+                <option value="MIS">MIS (Intraday)</option>
+                <option value="NRML">NRML (Overnight)</option>
+              </select>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ── Strategy-Specific Config Sections ── */}

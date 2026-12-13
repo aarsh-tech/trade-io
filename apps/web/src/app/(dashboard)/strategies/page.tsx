@@ -223,7 +223,7 @@ export default function StrategiesPage() {
       if (activeTab === "ACTIVE" && !s.isActive) return false;
       if (activeTab === "SCHEDULED" && !s.autoStart) return false;
       // The 15-min breakout is the one index options strategy.
-      const isOptions = s.type === "BREAKOUT_15MIN" || s.type.includes("OPTIONS");
+      const isOptions = s.type === "BREAKOUT_15MIN" || s.type === "NIFTY_OPTIONS_SCALPER" || s.type.includes("OPTIONS");
       if (activeTab === "OPTIONS" && !isOptions) return false;
       if (activeTab === "INTRADAY" && isOptions) return false;
 

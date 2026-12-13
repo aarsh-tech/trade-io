@@ -1,4 +1,4 @@
-import { BarChart2, Flame, Sparkles, TrendingUp, type LucideIcon } from "lucide-react";
+import { BarChart2, Flame, Layers, Sparkles, TrendingUp, type LucideIcon } from "lucide-react";
 import type { StrategyFormState } from "../new/types";
 
 export type StrategyType = Exclude<StrategyFormState["type"], "">;
@@ -91,6 +91,34 @@ export const STRATEGY_TYPES: StrategyTypeMeta[] = [
       maxTradesPerDay: "2",
     },
   },
+  {
+    type: "NIFTY_OPTIONS_SCALPER",
+    label: "Index Option Chain Scalper",
+    tagline: "Ultra-selective NIFTY/SENSEX option buyer combining Futures price action with live Kite Option Chain ΔOI, ATM straddle check, and 5-level depth spread filter. Takes 0 trades on unclear days.",
+    risk: "Medium",
+    riskNote: "Selective entries with fixed ₹ stop-loss, stagnation exit, and 1-loss-and-done protection. Forward-test in Paper mode first.",
+    instrument: "Index options (NIFTY / SENSEX)",
+    bestFor: "High-selectivity scalps using live Kite chain + depth",
+    timing: "09:30 to 14:30 IST (skips 12:15–13:15 chop); 15:05 square-off",
+    icon: Layers,
+    tile: "bg-info-subtle text-info border-info/30",
+    defaultName: "NIFTY Option Chain Scalper",
+    defaults: {
+      symbol: "NIFTY 50",
+      exchange: "NSE",
+      instrumentType: "INDEX",
+      product: "MIS",
+      lots: "1",
+      targetRs: "975",
+      stopLossRs: "650",
+      maxTradesPerDay: "1",
+      minPremium: "80",
+      maxPremium: "400",
+      b15Moneyness: "ITM",
+      b15MaxLossesPerDay: "1",
+      scalperMaxSpreadPts: "0.5",
+    },
+  },
 ];
 
 const FALLBACK_META: Omit<StrategyTypeMeta, "type" | "label"> = {
@@ -139,6 +167,11 @@ const PRESETS: Record<string, Record<PresetLevel, P>> = {
     Conservative: { stopLossRs: "250", maxTradesPerDay: "1" },
     Balanced: { stopLossRs: "400", maxTradesPerDay: "2" },
     Aggressive: { stopLossRs: "600", maxTradesPerDay: "3" },
+  },
+  NIFTY_OPTIONS_SCALPER: {
+    Conservative: { stopLossRs: "650", targetRs: "650", maxTradesPerDay: "1", b15MaxLossesPerDay: "1" },
+    Balanced: { stopLossRs: "650", targetRs: "975", maxTradesPerDay: "1", b15MaxLossesPerDay: "1" },
+    Aggressive: { stopLossRs: "1000", targetRs: "1500", maxTradesPerDay: "2", b15MaxLossesPerDay: "1" },
   },
 };
 PRESETS.EMA_RSI_OPTIONS = PRESETS.EMA_VWAP_CROSSOVER;
@@ -225,6 +258,7 @@ export function estimateRisk(form: StrategyFormState): RiskEstimate {
         basis: `Shares are sized so the stop (${form.sipStopAtr || 0.2} x the stock's daily ATR) loses at most your max loss, and your free Zerodha funds allow at Zerodha's leverage for the stock (fallback ${form.sipLeverage || 4}x, split over ${trades || 2} positions), so most trades risk less. A gap through the stop can lose a little more. No target: winners run to 15:05.`,
       };
     }
+    case "NIFTY_OPTIONS_SCALPER":
     case "BREAKOUT_15MIN": {
       const perTrade = n(form.stopLossRs);
       const cap = Math.max(0, Math.floor(n(form.b15MaxLossesPerDay) || 1));

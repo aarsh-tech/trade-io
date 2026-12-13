@@ -9,6 +9,42 @@ import { clearObservedClosed, isMarketWindow, isTradingDay, istParts, markObserv
 import { CLOSED_FEED, FeedState, FeedStatus, MarketTick, OrderUpdateEvent } from './market-tick';
 import { setCachedLtp } from '../common/utils/ltp-cache';
 
+/** Normalized Kite `full`-mode tick (futures/options/equities with OI + 5-level depth, or index with exchange clock). */
+export interface FullTick {
+  token: number;
+  symbol: string;
+  exchange: string;
+  key: string;
+  ltp: number;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  volume: number | null;
+  avgPrice: number | null;
+  oi: number | null;
+  oiDayHigh: number | null;
+  oiDayLow: number | null;
+  totalBuyQty: number | null;
+  totalSellQty: number | null;
+  bestBid: number | null;
+  bestBidQty: number | null;
+  bestAsk: number | null;
+  bestAskQty: number | null;
+  /** Sum of top-3 ask quantities (helpful for checking immediate entry liquidity). */
+  askDepth3Qty: number;
+  /** Sum of top-3 bid quantities (helpful for checking immediate exit liquidity). */
+  bidDepth3Qty: number;
+  bidDepth5Qty: number;
+  askDepth5Qty: number;
+  /** (bidDepth5Qty - askDepth5Qty) / (bidDepth5Qty + askDepth5Qty) in [-1, 1], null when empty. */
+  imb5: number | null;
+  /** bestAsk - bestBid when both sides are present (> 0), else null. */
+  spread: number | null;
+  exchangeTs: number | null;
+  receivedAt: number;
+}
+
 /** Kite allows at most 3000 instruments per websocket connection. */
 const MAX_TOKENS_PER_TICKER = 3000;
 /** Kite sends a heartbeat about every second; this long with nothing at all means the feed is stale. */
@@ -54,13 +90,16 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
   /** In-flight connection setups, so concurrent callers (strategy starts, 30 s sync) never open a second socket. */
   private tickerSetups = new Map<string, Promise<void>>();
   private listeners = new Set<(ticks: Record<string, number>) => void>();
+  private fullTickListeners = new Set<(accountId: string, ticks: Map<string, FullTick>) => void>();
   private orderListeners = new Set<(accountId: string, update: OrderUpdateEvent) => void>();
+  private fullQuotes = new Map<string, Map<string, FullTick>>();
   /**
    * Symbols engines subscribed on the fly (the stock being traded, option legs), per account, for the current IST day.
    * A ticker that gets rebuilt (access-token change, reconnect give-up) is created from the strategy configs only, so
    * these are re-added to it; otherwise an engine keeps believing it is subscribed and never gets another tick.
    */
   private dynamicSymbols = new Map<string, { day: string; symbols: Set<string> }>();
+  private dynamicFullSymbols = new Map<string, { day: string; symbols: Set<string> }>();
   private parsedStrategyConfigCache = new Map<string, { raw: string; symbols: string[] }>();
   private lastOffHoursClearDay: string | null = null;
 
@@ -91,6 +130,27 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
     return Array.from(entry.symbols);
   }
 
+  private rememberFullSymbol(accountId: string, symbol: string) {
+    if (!accountId || !symbol) return;
+    const day = this.istDay();
+    let entry = this.dynamicFullSymbols.get(accountId);
+    if (!entry || entry.day !== day) {
+      entry = { day, symbols: new Set<string>() };
+      this.dynamicFullSymbols.set(accountId, entry);
+    }
+    entry.symbols.add(symbol);
+  }
+
+  private rememberedFullSymbols(accountId: string): string[] {
+    const entry = this.dynamicFullSymbols.get(accountId);
+    if (!entry) return [];
+    if (entry.day !== this.istDay()) {
+      this.dynamicFullSymbols.delete(accountId);
+      return [];
+    }
+    return Array.from(entry.symbols);
+  }
+
   /** Engine-facing tick stream: `{ SYMBOL: ltp, 'EXCH:SYMBOL': ltp }`. Browsers get the normalised `ticks` event instead. */
   registerListener(callback: (ticks: Record<string, number>) => void) {
     this.listeners.add(callback);
@@ -99,29 +159,112 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  /** Engine-facing full-mode stream: per-account map of `EXCH:SYMBOL -> FullTick` (OI + 5-level depth + volume). */
+  registerFullTickListener(callback: (accountId: string, ticks: Map<string, FullTick>) => void) {
+    this.fullTickListeners.add(callback);
+    return () => {
+      this.fullTickListeners.delete(callback);
+    };
+  }
+
+  /** Latest cached full-mode tick for `key` (`EXCH:SYMBOL` or bare `SYMBOL`) on `accountId`. */
+  getFullQuote(accountId: string, key: string): FullTick | null {
+    const map = this.fullQuotes.get(accountId);
+    if (!map) return null;
+    const direct = map.get(key);
+    if (direct) return direct;
+    if (!key.includes(':')) {
+      for (const ft of map.values()) {
+        if (ft.symbol === key) return ft;
+      }
+    }
+    return null;
+  }
+
+  /** Subscribe tokens in `quote` or `full` mode, skipping redundant calls and honouring the per-connection cap. */
+  private subscribeTokens(tickerData: any, tokens: number[], mode: 'quote' | 'full' = 'quote') {
+    const have = new Set<number>(tickerData.tokens || []);
+    const fullHave: Set<number> = tickerData.fullTokens ?? (tickerData.fullTokens = new Set<number>());
+    const unique = Array.from(new Set(tokens));
+    const fresh = unique.filter((t) => !have.has(t));
+    const upgradeToFull = mode === 'full' ? unique.filter((t) => have.has(t) && !fullHave.has(t)) : [];
+    const room = MAX_TOKENS_PER_TICKER - have.size;
+    if (fresh.length > room) {
+      this.logger.warn(`Ticker token cap (${MAX_TOKENS_PER_TICKER}) reached; dropping ${fresh.length - Math.max(room, 0)} subscriptions`);
+    }
+    const accepted = fresh.slice(0, Math.max(room, 0));
+    if (accepted.length > 0) {
+      accepted.forEach((t) => have.add(t));
+      tickerData.tokens = Array.from(have);
+      tickerData.instance.subscribe(accepted);
+    }
+    const modeTargets = mode === 'full' ? [...accepted, ...upgradeToFull] : accepted;
+    if (modeTargets.length > 0) {
+      if (mode === 'full') {
+        modeTargets.forEach((t) => fullHave.add(t));
+        tickerData.instance.setMode(tickerData.instance.modeFull, modeTargets);
+      } else {
+        tickerData.instance.setMode(tickerData.instance.modeQuote, modeTargets);
+      }
+    }
+    return accepted.length;
+  }
+
+  /** Subscribe a batch of symbols (futures + option chain strikes) in Kite `full` mode for OI + 5-level depth. */
+  async subscribeFullSymbols(accountId: string, symbols: string[]) {
+    const clean = Array.from(new Set(symbols.map((s) => s?.trim()).filter(Boolean)));
+    if (clean.length === 0) return;
+    clean.forEach((s) => {
+      this.rememberSymbol(accountId, s);
+      this.rememberFullSymbol(accountId, s);
+    });
+    if (!this.isIndianMarketOpen()) return;
+    if (!this.tickers.has(accountId)) {
+      await this.ensureTickerRunning(accountId, clean);
+      if (!this.tickers.has(accountId)) return;
+    }
+    const tickerData = this.tickers.get(accountId);
+    const tokens: number[] = [];
+    let loadedBfo = false;
+    let loadedNfo = false;
+
+    for (const sym of clean) {
+      let token = tickerData.resolveToken ? tickerData.resolveToken(sym) : tickerData.symbolToToken.get(sym);
+      if (!token) {
+        try {
+          const account = await this.prisma.brokerAccount.findUnique({ where: { id: accountId } });
+          if (account?.accessToken) {
+            const client = this.brokerFactory.createClient(account);
+            const upper = sym.toUpperCase();
+            const isBfo = upper.startsWith('BFO:') || upper.startsWith('BSE:') || upper.includes('SENSEX');
+            if (isBfo && !loadedBfo) {
+              await client.getInstruments('BFO');
+              await client.getInstruments('BSE');
+              loadedBfo = true;
+            } else if (!isBfo && !loadedNfo) {
+              await client.getInstruments('NFO');
+              loadedNfo = true;
+            }
+            token = tickerData.resolveToken ? tickerData.resolveToken(sym) : InstrumentStore.resolveToken(sym);
+          }
+        } catch (err: any) {
+          this.logger.warn(`Full-mode token resolution failed for ${sym}: ${err?.message || err}`);
+        }
+      }
+      if (token) tokens.push(token);
+    }
+
+    if (tokens.length > 0 && tickerData.instance) {
+      this.subscribeTokens(tickerData, tokens, 'full');
+    }
+  }
+
   /** Order postbacks from the Kite websocket, tagged with the broker account they belong to. */
   registerOrderListener(callback: (accountId: string, update: OrderUpdateEvent) => void) {
     this.orderListeners.add(callback);
     return () => {
       this.orderListeners.delete(callback);
     };
-  }
-
-  /** Subscribe tokens in `quote` mode, skipping ones already subscribed and honouring the per-connection cap. */
-  private subscribeTokens(tickerData: any, tokens: number[]) {
-    const have = new Set<number>(tickerData.tokens || []);
-    const fresh = Array.from(new Set(tokens)).filter((t) => !have.has(t));
-    const room = MAX_TOKENS_PER_TICKER - have.size;
-    if (fresh.length > room) {
-      this.logger.warn(`Ticker token cap (${MAX_TOKENS_PER_TICKER}) reached; dropping ${fresh.length - Math.max(room, 0)} subscriptions`);
-    }
-    const accepted = fresh.slice(0, Math.max(room, 0));
-    if (accepted.length === 0) return 0;
-    accepted.forEach((t) => have.add(t));
-    tickerData.tokens = Array.from(have);
-    tickerData.instance.subscribe(accepted);
-    tickerData.instance.setMode(tickerData.instance.modeQuote, accepted);
-    return accepted.length;
   }
 
   async subscribeSymbol(accountId: string, symbol: string) {
@@ -642,6 +785,13 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
 
       // Per-connection state, shared with the event handlers below. `tokens` also drives re-subscribe
       // after a reconnect, so tokens added later (subscribeTokens) survive it.
+      const fullTokenSet = new Set<number>(
+        this.rememberedFullSymbols(account.id)
+          .map((s) => resolveToken(s))
+          .filter((t): t is number => typeof t === 'number' && !isNaN(t)),
+      );
+      if (symbolToToken.get(CLOCK_INDEX_KEY)) fullTokenSet.add(symbolToToken.get(CLOCK_INDEX_KEY)!);
+
       const state: any = {
         // Auto-reconnect must go off BEFORE disconnect(): kiteconnect's close handler otherwise retries with
         // reconnection disallowed and calls process.exit(1), taking the whole backend (every engine) down.
@@ -655,6 +805,7 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
         retired: false,
         instance: ticker,
         tokens: [] as number[],
+        fullTokens: fullTokenSet,
         symbolToToken,
         tokenToSymbol,
         resolveToken,
@@ -674,8 +825,9 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
         const now = Date.now();
         state.lastMessageAt = now;
         const needBrowser = this.marketGateway.hasSubscriptions();
-        const needEngines = this.listeners.size > 0;
-        if (!needBrowser && !needEngines) {
+        const needLegacy = this.listeners.size > 0;
+        const needFull = this.fullTickListeners.size > 0 || state.fullTokens.size > 1;
+        if (!needBrowser && !needLegacy && !needFull) {
           for (const tick of ticks) {
             if (tick.instrument_token === state.clockToken && tick.exchange_timestamp instanceof Date) {
               state.lastExchangeTs = tick.exchange_timestamp.toISOString();
@@ -684,9 +836,15 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
           return;
         }
 
-        const legacy: Record<string, number> | null = needEngines ? {} : null;
+        const legacy: Record<string, number> | null = needLegacy ? {} : null;
+        const fullBatch: Map<string, FullTick> | null = this.fullTickListeners.size > 0 ? new Map() : null;
         const quotes: MarketTick[] | null = needBrowser ? [] : null;
         const tsIso = needBrowser ? new Date(now).toISOString() : '';
+        let acctFullMap = this.fullQuotes.get(state.accountId);
+        if (!acctFullMap && needFull) {
+          acctFullMap = new Map<string, FullTick>();
+          this.fullQuotes.set(state.accountId, acctFullMap);
+        }
 
         for (const tick of ticks) {
           const info = lookupTokenInfo(tick.instrument_token);
@@ -702,6 +860,64 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
           if (legacy) {
             legacy[info.symbol] = tick.last_price;
             legacy[key] = tick.last_price;
+          }
+
+          if (needFull && acctFullMap) {
+            const buyLevels: { quantity: number; price: number }[] = Array.isArray(tick.depth?.buy) ? tick.depth.buy : [];
+            const sellLevels: { quantity: number; price: number }[] = Array.isArray(tick.depth?.sell) ? tick.depth.sell : [];
+            const bestBid = buyLevels[0]?.price > 0 ? Number(buyLevels[0].price) : null;
+            const bestBidQty = buyLevels[0]?.quantity > 0 ? Number(buyLevels[0].quantity) : null;
+            const bestAsk = sellLevels[0]?.price > 0 ? Number(sellLevels[0].price) : null;
+            const bestAskQty = sellLevels[0]?.quantity > 0 ? Number(sellLevels[0].quantity) : null;
+            let bidDepth3Qty = 0;
+            let askDepth3Qty = 0;
+            let bidDepth5Qty = 0;
+            let askDepth5Qty = 0;
+            for (let i = 0; i < 5; i++) {
+              const bq = Number(buyLevels[i]?.quantity || 0);
+              const aq = Number(sellLevels[i]?.quantity || 0);
+              bidDepth5Qty += bq;
+              askDepth5Qty += aq;
+              if (i < 3) {
+                bidDepth3Qty += bq;
+                askDepth3Qty += aq;
+              }
+            }
+            const depthSum = bidDepth5Qty + askDepth5Qty;
+            const imb5 = depthSum > 0 ? (bidDepth5Qty - askDepth5Qty) / depthSum : null;
+            const spread = bestBid != null && bestAsk != null && bestAsk >= bestBid ? Number((bestAsk - bestBid).toFixed(4)) : null;
+            const ft: FullTick = {
+              token: tick.instrument_token,
+              symbol: info.symbol,
+              exchange: info.exchange,
+              key,
+              ltp: tick.last_price,
+              open: tick.ohlc?.open > 0 ? Number(tick.ohlc.open) : null,
+              high: tick.ohlc?.high > 0 ? Number(tick.ohlc.high) : null,
+              low: tick.ohlc?.low > 0 ? Number(tick.ohlc.low) : null,
+              close: tick.ohlc?.close > 0 ? Number(tick.ohlc.close) : null,
+              volume: typeof tick.volume_traded === 'number' ? tick.volume_traded : null,
+              avgPrice: typeof tick.average_traded_price === 'number' && tick.average_traded_price > 0 ? tick.average_traded_price : null,
+              oi: typeof tick.oi === 'number' ? tick.oi : null,
+              oiDayHigh: typeof tick.oi_day_high === 'number' ? tick.oi_day_high : null,
+              oiDayLow: typeof tick.oi_day_low === 'number' ? tick.oi_day_low : null,
+              totalBuyQty: typeof tick.total_buy_quantity === 'number' ? tick.total_buy_quantity : null,
+              totalSellQty: typeof tick.total_sell_quantity === 'number' ? tick.total_sell_quantity : null,
+              bestBid,
+              bestBidQty,
+              bestAsk,
+              bestAskQty,
+              askDepth3Qty,
+              bidDepth3Qty,
+              bidDepth5Qty,
+              askDepth5Qty,
+              imb5,
+              spread,
+              exchangeTs: tick.exchange_timestamp instanceof Date ? tick.exchange_timestamp.getTime() : null,
+              receivedAt: now,
+            };
+            acctFullMap.set(key, ft);
+            if (fullBatch) fullBatch.set(key, ft);
           }
 
           if (quotes) {
@@ -729,6 +945,11 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
         if (legacy && Object.keys(legacy).length > 0) {
           this.listeners.forEach((cb) => {
             try { cb(legacy); } catch (e) { this.logger.error(e); }
+          });
+        }
+        if (fullBatch && fullBatch.size > 0) {
+          this.fullTickListeners.forEach((cb) => {
+            try { cb(state.accountId, fullBatch); } catch (e) { this.logger.error(e); }
           });
         }
       });
@@ -776,10 +997,11 @@ export class TickerService implements OnModuleInit, OnModuleDestroy {
         state.connected = true;
         state.lastMessageAt = Date.now();
         if (state.tokens.length > 0) {
-          const quoteTokens = state.tokens.filter((t: number) => t !== state.clockToken);
+          const fullTokens = state.tokens.filter((t: number) => state.fullTokens.has(t));
+          const quoteTokens = state.tokens.filter((t: number) => !state.fullTokens.has(t));
           ticker.subscribe(state.tokens);
           if (quoteTokens.length > 0) ticker.setMode(ticker.modeQuote, quoteTokens);
-          if (state.clockToken) ticker.setMode(ticker.modeFull, [state.clockToken]);
+          if (fullTokens.length > 0) ticker.setMode(ticker.modeFull, fullTokens);
         }
       });
 

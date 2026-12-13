@@ -720,6 +720,92 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
         </div>
       )}
 
+      {/* ── INDEX OPTION CHAIN SCALPER CONTROLS ── */}
+      {form.type === "NIFTY_OPTIONS_SCALPER" && (
+        <div className="space-y-4">
+          <div className="p-4 rounded-lg border border-border bg-card space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Live Kite Signal &amp; Microstructure Gates
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {[
+                { key: "scalperEnableTrendPullback" as const, title: "5m Futures Trend Pullback", desc: "ADX14 >= threshold, EMA15/50 aligned, VWAP side, RVOL >= 1.25x.", def: true },
+                { key: "scalperEnableTrapReclaim" as const, title: "1m Trap Sweep & Reclaim", desc: "Liquidity sweep beyond ORH/ORL/PDH/PDL followed by fast reclaim + 3-bar shift.", def: true },
+                { key: "scalperEnableChainFilter" as const, title: "Option Chain ΔOI & Straddle Gate", desc: "Requires writer support/short-covering across ATM±2 and blocks IV straddle crush.", def: true },
+                { key: "scalperEnableDepthGate" as const, title: "5-Level Depth & Spread Gate", desc: "Blocks wide spreads, thin top-3 ask liquidity, stale feeds (>5s), or ask walls.", def: true },
+                { key: "scalperEnableSrTargetGate" as const, title: "Market S/R Room & Target Tightening", desc: "Skips entries right into PDH/PDL/ORH/ORL or Max-OI walls; exits or tightens SL when tagged in profit.", def: true },
+              ].map((item) => (
+                <label key={item.key} className="flex items-start justify-between gap-3 p-3 rounded-lg border border-border bg-secondary/30 cursor-pointer">
+                  <div>
+                    <p className="text-xs font-semibold text-foreground">{item.title}</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">{item.desc}</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={form[item.key] ?? item.def}
+                    onChange={(e) => set(item.key, e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                  />
+                </label>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+              <NumberField
+                label="Max Bid-Ask Spread (pts)"
+                value={form.scalperMaxSpreadPts ?? "0.5"}
+                onChange={(v) => set("scalperMaxSpreadPts", v)}
+                min={0.05}
+                decimal
+                hint="0.50 NIFTY / 1.75 SENSEX"
+              />
+              <NumberField
+                label="Min 5m ADX(14)"
+                value={form.scalperAdxThreshold ?? "22"}
+                onChange={(v) => set("scalperAdxThreshold", v)}
+                min={10}
+                decimal
+                hint="Trend pullback threshold"
+              />
+              <NumberField
+                label="Stagnation Exit (min)"
+                value={form.scalperStagnationMin ?? "12"}
+                onChange={(v) => set("scalperStagnationMin", v)}
+                min={0}
+                hint="Exit flat option (0 = off)"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-border bg-secondary/30 cursor-pointer">
+                <div>
+                  <p className="text-xs font-semibold text-foreground">Midday Dead-Zone Filter (12:15–13:15 IST)</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">Skips low-liquidity midday chop.</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={form.b15EnableMiddayChopFilter !== false}
+                  onChange={(e) => set("b15EnableMiddayChopFilter", e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                />
+              </label>
+              <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-border bg-secondary/30 cursor-pointer">
+                <div>
+                  <p className="text-xs font-semibold text-foreground">Allow Expiry-Day Contracts</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">Off = automatically rolls to next expiry on expiry day.</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={form.scalperAllowExpiryDay === true}
+                  onChange={(e) => set("scalperAllowExpiryDay", e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── STANDARD RISK FOR EMA-VWAP & OPTIONS ── */}
       {(form.type === "EMA_VWAP_CROSSOVER" || form.type === "EMA_RSI_OPTIONS") && (
         <div className="space-y-4">

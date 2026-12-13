@@ -4,6 +4,7 @@ import { PositionFlattener } from '../order-gateway/position-flattener.service';
 import { Breakout15MinEngine } from './breakout15min.engine';
 import { EmaVwapCrossoverEngine } from './emavwap.engine';
 import { StocksInPlayEngine } from './stocks-in-play.engine';
+import { OptionScalperEngine } from './option-scalper.engine';
 import { RiskService } from '../risk/risk.service';
 import { isTradingDay, closedReason } from '../market/market-calendar';
 import { sendAlert } from '../common/utils/alert';
@@ -79,6 +80,7 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
     private readonly breakoutEngine: Breakout15MinEngine,
     private readonly emaVwapEngine: EmaVwapCrossoverEngine,
     private readonly stocksInPlayEngine: StocksInPlayEngine,
+    private readonly optionScalperEngine: OptionScalperEngine,
     @Inject(forwardRef(() => RiskService))
     private readonly riskService: RiskService,
   ) { }
@@ -556,6 +558,7 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
     if (type === 'BREAKOUT_15MIN') return this.breakoutEngine;
     if (type === 'EMA_VWAP_CROSSOVER') return this.emaVwapEngine;
     if (type === 'STOCKS_IN_PLAY') return this.stocksInPlayEngine;
+    if (type === 'NIFTY_OPTIONS_SCALPER') return this.optionScalperEngine;
     return null;
   }
 }

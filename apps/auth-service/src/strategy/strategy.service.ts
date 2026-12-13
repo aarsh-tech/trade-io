@@ -383,6 +383,34 @@ export class StrategyService {
         continue;
       }
 
+      if (strategyType === 'NIFTY_OPTIONS_SCALPER') {
+        const entryMatch = line.match(/ENTERED\s+\S+\s+\((?:CE|PE)\):\s+(\S+)\s+\|\s+Qty:\s+(\d+)\s+\|\s+Entry:\s+₹([\d.]+)/i);
+        if (entryMatch) {
+          openTrade = {
+            side: 'BUY',
+            symbol: entryMatch[1],
+            qty: parseInt(entryMatch[2], 10),
+            entryPrice: parseFloat(entryMatch[3]),
+          };
+        }
+        const exitMatch = line.match(/🏁\s+(\S+)\s+—\s+(\S+)\s+exit @ ₹([\d.]+).*?Net \(after charges\):\s+₹(-?[\d.]+)/i);
+        if (exitMatch && openTrade) {
+          const pnl = parseFloat(exitMatch[4]);
+          trades.push({
+            symbol: openTrade.symbol,
+            entryPrice: openTrade.entryPrice,
+            exitPrice: parseFloat(exitMatch[3]),
+            qty: openTrade.qty,
+            side: openTrade.side,
+            pnl,
+            isWin: pnl > 0,
+            reason: exitMatch[1],
+            source: 'log',
+          });
+          openTrade = null;
+        }
+      }
+
       if (strategyType === 'BREAKOUT_15MIN') {
         const entryMatch = line.match(/Placing\s+(?:🚀\s+BREAKOUT|⚡\s+REVERSAL)?:\s+(\S+)\s+—\s+Entry:\s+₹([\d.]+)/i);
         if (entryMatch) {

@@ -70,6 +70,8 @@ const RANGES: [string, string, number, number, boolean][] = [
   ['maxStopPct', 'Max stop-loss distance (%)', 0.85, 5, false],
   ['minDayMovePct', 'Min move from previous close (%)', 0, 5, false],
   ['minVolumeMultiple', 'Crossover volume multiple', 0, 10, false],
+  ['maxSpreadPts', 'Max bid/ask spread (pts)', 0.05, 25, false],
+  ['adxThreshold', 'ADX threshold', 10, 60, false],
 ];
 
 const TIME_FIELDS: [string, string][] = [
@@ -87,6 +89,7 @@ const REQUIRED_BY_TYPE: Record<string, string[]> = {
   STOCKS_IN_PLAY: ['stopLossRs'],
   EMA_RSI_OPTIONS: ['symbol', 'stopLossRs', 'targetRs'],
   DAILY_SCALPER: ['symbol'],
+  NIFTY_OPTIONS_SCALPER: ['symbol', 'stopLossRs', 'targetRs'],
 };
 
 const PRODUCTS = ['MIS', 'NRML', 'CNC'];

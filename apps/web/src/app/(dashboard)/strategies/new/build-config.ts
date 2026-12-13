@@ -108,6 +108,38 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
         maxPremium: Number(form.maxPremium),
       }),
     };
+  } else if (form.type === "NIFTY_OPTIONS_SCALPER") {
+    const isSensex = form.symbol.toUpperCase().includes("SENSEX");
+    config = {
+      symbol: isSensex ? "SENSEX" : "NIFTY 50",
+      exchange: isSensex ? "BSE" : "NSE",
+      instrumentType: "INDEX",
+      qty,
+      lots: Number(form.lots || 1),
+      product: form.product,
+      stopLossRs: Number(form.stopLossRs || (isSensex ? 700 : 650)),
+      targetRs: Number(form.targetRs || (isSensex ? 1050 : 975)),
+      maxTradesPerDay: Number(form.maxTradesPerDay || 1),
+      maxLossesPerDay: Number(form.b15MaxLossesPerDay || 1),
+      moneyness: form.b15Moneyness === "ATM" ? "ATM" : "ITM",
+      minPremium: Number(form.minPremium || 80),
+      maxPremium: Number(form.maxPremium || 400),
+      allowExpiryDay: form.scalperAllowExpiryDay === true,
+      enableTrendPullback: form.scalperEnableTrendPullback !== false,
+      enableTrapReclaim: form.scalperEnableTrapReclaim !== false,
+      enableChainFilter: form.scalperEnableChainFilter !== false,
+      enableDepthGate: form.scalperEnableDepthGate !== false,
+      enableSrTargetGate: form.scalperEnableSrTargetGate !== false,
+      maxSpreadPts: Number(form.scalperMaxSpreadPts || (isSensex ? 1.75 : 0.5)),
+      adxThreshold: Number(form.scalperAdxThreshold || 22),
+      stagnationMinutes: Number(form.scalperStagnationMin ?? 12),
+      enableBreakevenTrail: form.b15EnableBreakevenTrail !== false,
+      enableMiddayChopFilter: form.b15EnableMiddayChopFilter !== false,
+      middayDeadZoneStart: form.b15MiddayDeadZoneStart || "12:15",
+      middayDeadZoneEnd: form.b15MiddayDeadZoneEnd || "13:15",
+      startTime: "09:30",
+      entryCutoffTime: form.entryCutoffTime || "14:30",
+    };
   } else {
     // EMA-VWAP Crossover trades stocks only ; the switch still applies to legacy types.
     const optionMode = form.type !== "EMA_VWAP_CROSSOVER" && form.isOptionBuyingOnly;
