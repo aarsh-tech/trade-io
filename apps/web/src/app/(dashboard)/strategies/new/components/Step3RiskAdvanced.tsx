@@ -876,16 +876,17 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
             <NumberField label="Max hold (days)" value={form.icMaxHoldDays ?? "10"} onChange={(v) => set("icMaxHoldDays", v)} min={1} hint="Rotate even if neither TP nor SL hit" />
             <NumberField label="Min turnover (₹ Cr)" value={form.icMinAvgValueCr ?? "250"} onChange={(v) => set("icMinAvgValueCr", v)} min={10} hint="20-day average daily traded value" />
             <NumberField label="Max ATR (%)" value={form.icMaxAtrPct ?? "2.4"} onChange={(v) => set("icMaxAtrPct", v)} min={0.5} decimal hint="Skip volatile high-ATR stocks" />
+            <NumberField label="Max 20d HV (decimal)" value={form.icMaxHv ?? "0.30"} onChange={(v) => set("icMaxHv", v)} min={0} decimal hint="0.30 = 30% annualised vol cap (0 = off)" />
             <NumberField label="Monthly loss limit (₹)" value={form.icMonthlyLossLimitRs ?? "5000"} onChange={(v) => set("icMonthlyLossLimitRs", v)} min={0} hint="Recommended ₹5,000 for ₹1L capital (0 = off)" />
           </div>
           <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-border bg-secondary/30 cursor-pointer">
             <div>
               <p className="text-xs font-semibold text-foreground">Scale Lots as Equity Compounds</p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">Allocates 46% of current compounded capital per slot to scale 1 → 2 → 3 lots on the top-2 blue chips.</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Keep off (1 lot) at ₹1L capital; turn on at ₹2L+ to scale 2–3 lots automatically.</p>
             </div>
             <input
               type="checkbox"
-              checked={form.icScaleLots !== false}
+              checked={form.icScaleLots === true}
               onChange={(e) => set("icScaleLots", e.target.checked)}
               className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
             />

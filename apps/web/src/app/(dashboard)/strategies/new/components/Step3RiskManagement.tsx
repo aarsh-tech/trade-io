@@ -93,7 +93,7 @@ export function Step3RiskManagement({ form, set, errors }: Step3Props) {
             <NumberField
               label="Book profit per lot"
               prefix={"₹"}
-              value={form.icBookProfitPerLot ?? "2500"}
+              value={form.icBookProfitPerLot ?? "3000"}
               onChange={(v) => set("icBookProfitPerLot", v)}
               min={500}
               required

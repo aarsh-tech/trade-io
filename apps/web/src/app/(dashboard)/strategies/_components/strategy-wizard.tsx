@@ -374,7 +374,7 @@ function LiveSummary({ form }: { form: StrategyFormState }) {
           {form.type === "STOCKS_IN_PLAY"
             ? `${form.sipSetup === "FADE" ? "In-play Fade: " : form.sipSetup === "TREND" ? "15/40 EMA trend: " : form.sipSetup === "OI" ? "OI short build-up: " : form.sipSetup === "OI_LIVE" ? "OI build-up live: " : ""}Risk and capital based, up to ${form.maxTradesPerDay || 2} position${form.maxTradesPerDay === "1" ? "" : "s"}`
             : form.type === "STOCK_IRON_CONDOR"
-            ? `${form.icScaleLots !== false ? "Auto-scaled" : "1 lot"}, max ${form.icMaxPositions || 2} condor${form.icMaxPositions === "1" ? "" : "s"}`
+            ? `${form.icScaleLots === true ? "Auto-scaled" : "1 lot"}, max ${form.icMaxPositions || 2} condor${form.icMaxPositions === "1" ? "" : "s"}`
             : `${form.lots || 0} lot${auto ? "" : ` (${(Number(form.lots) || 0) * lotSize} qty)`}`}
         </SummaryRow>
         <SummaryRow label={risk.perTradeLabel ?? "Max loss / trade"}><span className="text-loss">{risk.perTradeText ?? inr(risk.perTrade)}</span></SummaryRow>

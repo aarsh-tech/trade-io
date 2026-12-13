@@ -128,7 +128,7 @@ export const STRATEGY_TYPES: StrategyTypeMeta[] = [
   {
     type: "STOCK_IRON_CONDOR",
     label: "Stock Iron Condor (Hedged)",
-    tagline: "Always-hedged 4% OTM + 5% Wing Iron Condors on top-2 liquid F&O blue chips. Books ₹2,500/lot quick profit and rotates, scales lots as equity grows, and enforces NSE earnings/ban & T-5 cutoffs.",
+    tagline: "Always-hedged 4% OTM + 5% Wing Iron Condors on calm (HV ≤ 30%) top-2 liquid F&O blue chips. Books ₹3,000/lot and rotates, with NSE earnings/ban, ₹5,000 monthly limit, and T-5 cutoffs.",
     risk: "Medium",
     riskNote: "Protection wings are always bought first (never naked). Touch of short strike, pre-event 1d, and T-5 expiry cutoffs limit drawdowns.",
     instrument: "Stock options (NFO, NRML)",
@@ -144,8 +144,10 @@ export const STRATEGY_TYPES: StrategyTypeMeta[] = [
       product: "NRML",
       icMaxCapital: "100000",
       icMaxPositions: "2",
-      icScaleLots: true,
-      icBookProfitPerLot: "2500",
+      icScaleLots: false,
+      icBookProfitPerLot: "3000",
+      icMaxHv: "0.30",
+      icMonthlyLossLimitRs: "5000",
       icOtmPct: "4",
       icWingPct: "5",
     },
@@ -206,8 +208,8 @@ const PRESETS: Record<string, Record<PresetLevel, P>> = {
   },
   STOCK_IRON_CONDOR: {
     Conservative: { icBookProfitPerLot: "2000", icMaxHv: "0.30", icMonthlyLossLimitRs: "5000", icScaleLots: false },
-    Balanced: { icBookProfitPerLot: "2500", icMaxHv: "0", icMonthlyLossLimitRs: "5000", icScaleLots: true },
-    Aggressive: { icBookProfitPerLot: "3000", icMaxHv: "0", icMonthlyLossLimitRs: "0", icScaleLots: true },
+    Balanced: { icBookProfitPerLot: "3000", icMaxHv: "0.30", icMonthlyLossLimitRs: "5000", icScaleLots: false },
+    Aggressive: { icBookProfitPerLot: "2500", icMaxHv: "0", icMonthlyLossLimitRs: "0", icScaleLots: true },
   },
 };
 PRESETS.EMA_RSI_OPTIONS = PRESETS.EMA_VWAP_CROSSOVER;
@@ -300,7 +302,7 @@ export function estimateRisk(form: StrategyFormState): RiskEstimate {
     }
     case "STOCK_IRON_CONDOR": {
       const pos = Math.max(1, Math.floor(n(form.icMaxPositions) || 2));
-      const book = n(form.icBookProfitPerLot) || 2500;
+      const book = n(form.icBookProfitPerLot) || 3000;
       const otm = n(form.icOtmPct) || 4;
       const wing = n(form.icWingPct) || 5;
       const monthlyRaw = form.icMonthlyLossLimitRs ?? "5000";

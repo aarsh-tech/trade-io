@@ -134,7 +134,7 @@ export function Step4BrokerReview({ form, set, brokers, errors, liveAck, onLiveA
             <SummaryRow label="Instrument">{isAuto ? "Auto-selected each day" : `${form.symbol} (${form.exchange})`}</SummaryRow>
             <SummaryRow label="Position size">
               {form.type === "STOCK_IRON_CONDOR"
-                ? `Auto-scaled (${form.icScaleLots !== false ? "compounding" : "1 lot"}, max ${form.icMaxPositions || 2} condors)`
+                ? `${form.icScaleLots === true ? "compounding" : "1 lot"}, max ${form.icMaxPositions || 2} condors`
                 : isAuto
                 ? `${form.lots} lot(s)`
                 : `${form.lots} lot(s), ${totalQty} qty`}
