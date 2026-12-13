@@ -764,12 +764,13 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[
-                { key: "scalperEnableTrendPullback" as const, title: "5m Futures Trend + Xover Breakout", desc: "Strict ADX14 >= 22, VWAP-aligned EMA15 (0.15–2.0×ATR), RVOL >= 0.9x + Armed EMA15×VWAP Breakouts.", def: true },
+                { key: "scalperEnableTrendPullback" as const, title: "5m Futures Trend + Direct EMA×VWAP Cross", desc: "Strict ADX >= 22 pullback (0.15–2.0×ATR from VWAP) + Direct EMA15×VWAP cross (ADX >= 20).", def: true },
+                { key: "scalperEnableArmedXover" as const, title: "Armed 5m Xover Coiled Breakout (Opt-in)", desc: "Off by default for NIFTY lower drawdown (avoids late breakout traps); optional for high-beta indices.", def: false },
                 { key: "scalperEnableTrapReclaim" as const, title: "1m Trap Sweep & Reclaim (Opt-in)", desc: "Off by default (counter-trend 1m liquidity sweeps cut winrate in backtesting); enable only for mean-reversion scalping.", def: false },
                 { key: "scalperEnableChainFilter" as const, title: "Option Chain ΔOI & Straddle Gate", desc: "Requires writer support/short-covering across ATM±2 and blocks IV straddle crush.", def: true },
                 { key: "scalperEnableDepthGate" as const, title: "5-Level Depth & Spread Gate", desc: "Blocks wide spreads, thin top-3 ask liquidity, stale feeds (>5s), or ask walls.", def: true },
                 { key: "scalperEnableSrTargetGate" as const, title: "Market S/R Room & Target Tightening", desc: "Skips entries right into PDH/PDL/ORH/ORL or Max-OI walls; exits or tightens SL when tagged in profit.", def: true },
-                { key: "scalperEnableDynamicSl" as const, title: "Dynamic ATR Stop-Loss + Budget Guard", desc: "Sizes SL from Futures 5m ATR (0.50× NIFTY / 0.62× SENSEX); skips if 1 lot exceeds max ₹ loss.", def: true },
+                { key: "scalperEnableDynamicSl" as const, title: "Dynamic ATR SL (Scalp Mode only)", desc: "Used in Quick Scalp mode; Trend Runner anchors SL on Futures 1.0×ATR with stopLossRs as hard safety cap.", def: true },
               ].map((item) => (
                 <label key={item.key} className="flex items-start justify-between gap-3 p-3 rounded-lg border border-border bg-secondary/30 cursor-pointer">
                   <div>
@@ -801,15 +802,36 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                 onChange={(v) => set("scalperAdxThreshold", v)}
                 min={10}
                 decimal
-                hint="Trend pullback threshold (≥1.5x RVOL bypasses)"
+                hint="Strict trend filter (default 22)"
               />
               <NumberField
                 label="Stagnation Exit (min)"
                 value={form.scalperStagnationMin ?? "20"}
                 onChange={(v) => set("scalperStagnationMin", v)}
                 min={0}
-                hint="Exit flat option (0 = off)"
+                hint="Scalp mode only (Runner ignores)"
               />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-medium text-foreground block mb-1">Entry Start Time (IST)</label>
+                <input
+                  type="time"
+                  value={form.scalperStartTime ?? "09:45"}
+                  onChange={(e) => set("scalperStartTime", e.target.value)}
+                  className="flex h-9 w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-foreground block mb-1">Entry Cutoff Time (IST)</label>
+                <input
+                  type="time"
+                  value={form.scalperEntryCutoffTime ?? "13:45"}
+                  onChange={(e) => set("scalperEntryCutoffTime", e.target.value)}
+                  className="flex h-9 w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

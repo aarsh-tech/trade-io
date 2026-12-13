@@ -179,7 +179,8 @@ export interface OptionScalperConfig {
   maxPremium?: number;                 // Max option premium ₹ (default 400)
   allowExpiryDay?: boolean;            // Trade same-day expiring contracts (default false -> rolls to next expiry)
   enableTrendPullback?: boolean;       // 5m Futures ADX + EMA15/50 + VWAP pullback (default true)
-  enableTrapReclaim?: boolean;         // 1m Futures ORH/ORL/PDH/PDL liquidity sweep & reclaim (default true)
+  enableArmedXover?: boolean;        // Optional 6-bar coiled EMA15×VWAP breakout (default false -> PB + Direct Xover)
+  enableTrapReclaim?: boolean;         // 1m Futures ORH/ORL/PDH/PDL liquidity sweep & reclaim (default false)
   enableChainFilter?: boolean;         // Live Kite ATM±2 Option Chain ΔOI + wall + straddle check (default true)
   enableDepthGate?: boolean;           // Live Kite 5-level bid/ask spread + top-3 depth + imb5 gate (default true)
   enableSrTargetGate?: boolean;        // Market S/R (PDH/PDL/ORH/ORL + OI Wall) room check & target/trail tightening (default true)
@@ -194,8 +195,8 @@ export interface OptionScalperConfig {
   enableMiddayChopFilter?: boolean;    // Skip new entries during 12:15-13:15 IST chop (default true)
   middayDeadZoneStart?: string;        // Default '12:15'
   middayDeadZoneEnd?: string;          // Default '13:15'
-  startTime?: string;                  // Entry window start IST (default '09:30')
-  entryCutoffTime?: string;            // Entry window end IST (default '14:30')
+  startTime?: string;                  // Entry window start IST (default '09:45')
+  entryCutoffTime?: string;            // Entry window end IST (default '13:45')
 }
 
 

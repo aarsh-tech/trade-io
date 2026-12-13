@@ -123,7 +123,10 @@ export interface StrategyFormState {
   // Index Option Chain Scalper (NIFTY / SENSEX)
   scalperAllowExpiryDay?: boolean;
   scalperEnableTrendPullback?: boolean;
+  scalperEnableArmedXover?: boolean;
   scalperEnableTrapReclaim?: boolean;
+  scalperStartTime?: string;
+  scalperEntryCutoffTime?: string;
   scalperEnableChainFilter?: boolean;
   scalperEnableDepthGate?: boolean;
   scalperEnableSrTargetGate?: boolean;

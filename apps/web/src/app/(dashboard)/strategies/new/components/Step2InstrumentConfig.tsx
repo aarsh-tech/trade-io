@@ -374,7 +374,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
             <label className="text-xs sm:text-sm font-semibold text-foreground mb-2 block">Choose Index</label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[
-                { label: "NIFTY 50 (NFO Options)", sym: "NIFTY 50", exch: "NSE", lot: 65, sl: "1400", tgt: "2100", maxPrem: "400", spread: "0.5", autoName: "NIFTY Option Chain Scalper" },
+                { label: "NIFTY 50 (NFO Options)", sym: "NIFTY 50", exch: "NSE", lot: 65, sl: "1200", tgt: "1800", maxPrem: "400", spread: "0.5", autoName: "NIFTY Option Chain Scalper" },
                 { label: "SENSEX (BFO Options)", sym: "SENSEX", exch: "BSE", lot: 20, sl: "1500", tgt: "2250", maxPrem: "1200", spread: "1.75", autoName: "SENSEX Option Chain Scalper" },
               ].map((p) => {
                 const selected = form.symbol.toUpperCase().includes(p.sym === "SENSEX" ? "SENSEX" : "NIFTY");

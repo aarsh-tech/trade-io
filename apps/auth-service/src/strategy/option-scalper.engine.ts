@@ -207,15 +207,16 @@ export class OptionScalperEngine {
       instrumentType: 'INDEX',
       product: rawCfg.product === 'NRML' ? 'NRML' : 'MIS',
       lots: Math.max(1, Number(rawCfg.lots || 1)),
-      stopLossRs: Number(rawCfg.stopLossRs || (spec.id === 'SENSEX' ? 1500 : 1400)),
-      targetRs: Number(rawCfg.targetRs || (spec.id === 'SENSEX' ? 2250 : 2100)),
-      maxTradesPerDay: Math.max(1, Number(rawCfg.maxTradesPerDay || 2)),
-      maxLossesPerDay: Math.max(1, Number(rawCfg.maxLossesPerDay || 2)),
+      stopLossRs: Number(rawCfg.stopLossRs || (spec.id === 'SENSEX' ? 1500 : 1200)),
+      targetRs: Number(rawCfg.targetRs || (spec.id === 'SENSEX' ? 2250 : 1800)),
+      maxTradesPerDay: Math.max(1, Number(rawCfg.maxTradesPerDay || (spec.id === 'SENSEX' ? 2 : 1))),
+      maxLossesPerDay: Math.max(1, Number(rawCfg.maxLossesPerDay || (spec.id === 'SENSEX' ? 2 : 1))),
       moneyness: rawCfg.moneyness === 'ATM' ? 'ATM' : 'ITM',
       minPremium: rawCfg.minPremium !== undefined ? Number(rawCfg.minPremium) : 80,
       maxPremium: rawCfg.maxPremium !== undefined ? Number(rawCfg.maxPremium) : (spec.id === 'SENSEX' ? 1200 : 400),
       allowExpiryDay: rawCfg.allowExpiryDay === true,
       enableTrendPullback: rawCfg.enableTrendPullback !== false,
+      enableArmedXover: rawCfg.enableArmedXover === true,
       enableTrapReclaim: rawCfg.enableTrapReclaim === true,
       enableChainFilter: rawCfg.enableChainFilter !== false,
       enableDepthGate: rawCfg.enableDepthGate !== false,
@@ -231,8 +232,8 @@ export class OptionScalperEngine {
       enableMiddayChopFilter: rawCfg.enableMiddayChopFilter === true,
       middayDeadZoneStart: rawCfg.middayDeadZoneStart || '12:15',
       middayDeadZoneEnd: rawCfg.middayDeadZoneEnd || '13:15',
-      startTime: rawCfg.startTime || '09:30',
-      entryCutoffTime: rawCfg.entryCutoffTime || '14:30',
+      startTime: rawCfg.startTime || '09:45',
+      entryCutoffTime: rawCfg.entryCutoffTime || '13:45',
     };
 
     const resumedLogs = await loadResumableLogs(this.prisma, strategyId);
@@ -673,7 +674,7 @@ export class OptionScalperEngine {
           if (state.entryTriggered && last5m && last5m.date.getTime() > state.lastEval5mMs) {
             state.lastEval5mMs = last5m.date.getTime();
             const rNow = state.initialRiskPts > 0 ? (exitRefLtp - state.entryPrice) / state.initialRiskPts : 0;
-            const emaExit = shouldExitOn5mEma(state.signalSide, state.bars5m, todayIst, rNow, state.entrySignalBarMs, true);
+            const emaExit = shouldExitOn5mEma(state.signalSide, state.bars5m, todayIst, rNow, state.entrySignalBarMs, false);
             if (emaExit.exit) {
               this.log(state, `📉 Runner Exit Triggered: ${emaExit.reason}`);
               await this.exitPosition(state, 'RUNNER_EMA15_EXIT', exitRefLtp);
@@ -699,8 +700,8 @@ export class OptionScalperEngine {
 
       if (Date.now() < state.cooldownUntilMs || state.isPlacingTrade) return;
 
-      const startMin = parseHhmmToMinutes(state.config.startTime, 9 * 60 + 30);
-      const cutoffMin = parseHhmmToMinutes(state.config.entryCutoffTime, 14 * 60 + 30);
+      const startMin = parseHhmmToMinutes(state.config.startTime, 9 * 60 + 45);
+      const cutoffMin = parseHhmmToMinutes(state.config.entryCutoffTime, 13 * 60 + 45);
       if (mins < startMin || mins >= cutoffMin) return;
 
       if (state.config.enableMiddayChopFilter === true) {
@@ -725,20 +726,24 @@ export class OptionScalperEngine {
         if (!signal) {
           signal = detectEmaVwapXover(state.bars5m, todayIst, 1.15);
         }
-        const armedStep = evaluateArmedXoverBreakout(state.bars5m, todayIst, state.armedXover, 6, 1.15);
-        state.armedXover = signal ? null : armedStep.armed;
-        if (!signal && armedStep.signal) {
-          signal = armedStep.signal;
-        }
-        if (state.armedXover && !signal) {
-          this.log(
-            state,
-            `🎯 Armed 5m Xover Level: ${state.armedXover.side} > ${state.armedXover.level.toFixed(1)} (waiting for breakout bar ${state.armedXover.barsElapsed}/6)`,
-          );
+        if (state.config.enableArmedXover === true) {
+          const armedStep = evaluateArmedXoverBreakout(state.bars5m, todayIst, state.armedXover, 6, 1.15);
+          state.armedXover = signal ? null : armedStep.armed;
+          if (!signal && armedStep.signal) {
+            signal = armedStep.signal;
+          }
+          if (state.armedXover && !signal) {
+            this.log(
+              state,
+              `🎯 Armed 5m Xover Level: ${state.armedXover.side} > ${state.armedXover.level.toFixed(1)} (waiting for breakout bar ${state.armedXover.barsElapsed}/6)`,
+            );
+          }
+        } else {
+          state.armedXover = null;
         }
       }
 
-      if (!signal && state.config.enableTrapReclaim !== false && last1m && last1m.date.getTime() > state.lastEval1mMs) {
+      if (!signal && state.config.enableTrapReclaim === true && last1m && last1m.date.getTime() > state.lastEval1mMs) {
         state.lastEval1mMs = last1m.date.getTime();
         signal = detectTrapReclaim(state.bars1m, state.bars5m, todayIst, {
           minRvol: Math.max(1.15, state.config.minRvol ?? 1.15),
