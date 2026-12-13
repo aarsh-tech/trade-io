@@ -99,7 +99,7 @@ export const STRATEGY_TYPES: StrategyTypeMeta[] = [
     riskNote: "Selective entries with fixed ₹ stop-loss, stagnation exit, and 1-loss-and-done protection. Forward-test in Paper mode first.",
     instrument: "Index options (NIFTY / SENSEX)",
     bestFor: "High-selectivity scalps using live Kite chain + depth",
-    timing: "09:30 to 14:30 IST (skips 12:15–13:15 chop); 15:05 square-off",
+    timing: "09:30 to 14:30 IST (with 15m rolling ΔOI + EMA×VWAP); 15:05 square-off",
     icon: Layers,
     tile: "bg-info-subtle text-info border-info/30",
     defaultName: "NIFTY Option Chain Scalper",

@@ -17,6 +17,7 @@ import {
   ChainStrikeQuote,
   computeDynamicOptionSl,
   computeSessionLevels,
+  detectEmaVwapXover,
   detectTrapReclaim,
   detectTrendPullback,
   evaluateOptionChainGate,
@@ -68,6 +69,7 @@ interface ScalperState {
   watchedContracts: WatchedOptionContract[];
   watchedCenterStrike: number | null;
   baselineOi: Map<string, number>;
+  oiHistory: Map<string, { atMs: number; oi: number }[]>;
   straddleHistory: { atMs: number; value: number }[];
   lastSkipLogKey: string;
   lastSkipLogAt: number;
@@ -210,11 +212,11 @@ export class OptionScalperEngine {
       enableDynamicSl: rawCfg.enableDynamicSl !== false,
       riskRewardRatio: rawCfg.riskRewardRatio ? Number(rawCfg.riskRewardRatio) : 1.5,
       maxSpreadPts: rawCfg.maxSpreadPts ? Number(rawCfg.maxSpreadPts) : spec.defaultMaxSpreadPts,
-      adxThreshold: rawCfg.adxThreshold ? Number(rawCfg.adxThreshold) : 22,
-      minRvol: rawCfg.minRvol ? Number(rawCfg.minRvol) : 1.25,
+      adxThreshold: rawCfg.adxThreshold ? Number(rawCfg.adxThreshold) : 20,
+      minRvol: rawCfg.minRvol ? Number(rawCfg.minRvol) : 0.9,
       enableBreakevenTrail: rawCfg.enableBreakevenTrail !== false,
-      stagnationMinutes: rawCfg.stagnationMinutes !== undefined ? Number(rawCfg.stagnationMinutes) : 12,
-      enableMiddayChopFilter: rawCfg.enableMiddayChopFilter !== false,
+      stagnationMinutes: rawCfg.stagnationMinutes !== undefined ? Number(rawCfg.stagnationMinutes) : 20,
+      enableMiddayChopFilter: rawCfg.enableMiddayChopFilter === true,
       middayDeadZoneStart: rawCfg.middayDeadZoneStart || '12:15',
       middayDeadZoneEnd: rawCfg.middayDeadZoneEnd || '13:15',
       startTime: rawCfg.startTime || '09:30',
@@ -253,6 +255,7 @@ export class OptionScalperEngine {
       watchedContracts: [],
       watchedCenterStrike: null,
       baselineOi: new Map(),
+      oiHistory: new Map(),
       straddleHistory: [],
       lastSkipLogKey: '',
       lastSkipLogAt: 0,
@@ -522,8 +525,18 @@ export class OptionScalperEngine {
     const now = Date.now();
     for (const c of state.watchedContracts) {
       const ft = batch.get(c.key);
-      if (ft && ft.oi !== null && ft.oi > 0 && !state.baselineOi.has(c.key)) {
-        state.baselineOi.set(c.key, ft.oi);
+      if (ft && ft.oi !== null && ft.oi > 0) {
+        if (!state.baselineOi.has(c.key)) state.baselineOi.set(c.key, ft.oi);
+        let arr = state.oiHistory.get(c.key);
+        if (!arr) {
+          arr = [];
+          state.oiHistory.set(c.key, arr);
+        }
+        const last = arr[arr.length - 1];
+        if (!last || now - last.atMs >= 60_000) {
+          arr.push({ atMs: now, oi: ft.oi });
+          if (arr.length > 30) arr.shift();
+        }
       }
     }
 
@@ -614,7 +627,7 @@ export class OptionScalperEngine {
       const cutoffMin = parseHhmmToMinutes(state.config.entryCutoffTime, 14 * 60 + 30);
       if (mins < startMin || mins >= cutoffMin) return;
 
-      if (state.config.enableMiddayChopFilter !== false) {
+      if (state.config.enableMiddayChopFilter === true) {
         const dzStart = parseHhmmToMinutes(state.config.middayDeadZoneStart, 12 * 60 + 15);
         const dzEnd = parseHhmmToMinutes(state.config.middayDeadZoneEnd, 13 * 60 + 15);
         if (mins >= dzStart && mins < dzEnd) return;
@@ -633,12 +646,15 @@ export class OptionScalperEngine {
           adxThreshold: state.config.adxThreshold,
           minRvol: state.config.minRvol,
         });
+        if (!signal) {
+          signal = detectEmaVwapXover(state.bars5m, todayIst, 1.15);
+        }
       }
 
       if (!signal && state.config.enableTrapReclaim !== false && last1m && last1m.date.getTime() > state.lastEval1mMs) {
         state.lastEval1mMs = last1m.date.getTime();
         signal = detectTrapReclaim(state.bars1m, state.bars5m, todayIst, {
-          minRvol: state.config.minRvol,
+          minRvol: Math.max(1.15, state.config.minRvol ?? 1.15),
         });
       }
 
@@ -655,17 +671,21 @@ export class OptionScalperEngine {
 
   private async evaluateAndEnter(state: ScalperState, client: any, signal: ScalperSignal, spotPrice: number): Promise<void> {
     const nowMs = Date.now();
+    const rollingCutMs = nowMs - 15 * 60_000;
     const chainQuotes: ChainStrikeQuote[] = [];
     for (const c of state.watchedContracts) {
       const ft = this.tickerService.getFullQuote(state.brokerAccountId, c.key);
       if (!ft) continue;
+      // Prefer 15-minute rolling OI baseline so midday reversals don't stay locked to morning OI buildup
+      const hist = state.oiHistory.get(c.key);
+      const rollPt = hist ? [...hist].reverse().find((x) => x.atMs <= rollingCutMs) ?? hist[0] : null;
       chainQuotes.push({
         symbol: c.symbol,
         strike: c.strike,
         optionType: c.optionType,
         ltp: ft.ltp,
         oi: ft.oi,
-        baselineOi: state.baselineOi.get(c.key) ?? ft.oi,
+        baselineOi: rollPt?.oi ?? state.baselineOi.get(c.key) ?? ft.oi,
         volume: ft.volume,
         bestBid: ft.bestBid,
         bestAsk: ft.bestAsk,
@@ -700,8 +720,13 @@ export class OptionScalperEngine {
       const todayIst = getIstDateStr(new Date());
       const sessionLvls = computeSessionLevels(state.bars5m, todayIst);
       const oiWalls = extractChainOiWalls(chainQuotes, spotPrice, nowMs);
-      const minRoomPts = Math.max(state.spec.id === 'SENSEX' ? 35 : 12, signal.atr14 * 0.75);
-      srRes = evaluateSrRoomGate(signal.side, signal.futuresPrice, spotPrice, { ...sessionLvls, ...oiWalls }, minRoomPts);
+      const srLvls = signal.setup === 'TREND_PULLBACK' || signal.setup === 'EMA_VWAP_XOVER'
+        ? { orHigh: null, orLow: null, pdHigh: signal.side === 'CE' ? sessionLvls.pdHigh : null, pdLow: signal.side === 'PE' ? sessionLvls.pdLow : null, ...oiWalls }
+        : { ...sessionLvls, ...oiWalls };
+      if (srLvls.pdLow && Math.abs(signal.futuresPrice - srLvls.pdLow) <= 5) srLvls.pdLow = null;
+      if (srLvls.pdHigh && Math.abs(srLvls.pdHigh - signal.futuresPrice) <= 5) srLvls.pdHigh = null;
+      const minRoomPts = Math.max(state.spec.id === 'SENSEX' ? 35 : 12, signal.atr14 * 0.65);
+      srRes = evaluateSrRoomGate(signal.side, signal.futuresPrice, spotPrice, srLvls, minRoomPts);
       if (!srRes.passed) {
         this.logSkipped(state, `⏭️ Skipped ${signal.setup} (${signal.side}) — ${srRes.reason}`, signal, { gate: 'SR_ROOM', reason: srRes.reason });
         return;
@@ -970,7 +995,7 @@ export class OptionScalperEngine {
     }
 
     // 3. Stagnation exit (avoid theta bleed on dead options)
-    const stagMin = state.config.stagnationMinutes ?? 12;
+    const stagMin = state.config.stagnationMinutes ?? 20;
     if (stagMin > 0 && state.entryTimeMs && nowMs - state.entryTimeMs >= stagMin * 60_000) {
       const rNow = state.initialRiskPts > 0 ? pnlPts / state.initialRiskPts : 0;
       if (rNow >= -0.4 && rNow <= 0.4) {
@@ -984,19 +1009,19 @@ export class OptionScalperEngine {
       const rGain = (state.peakOptionPrice - state.entryPrice) / state.initialRiskPts;
       let newSl: number | null = null;
 
-      if (!state.isBreakevenTrailed && rGain >= 0.6) {
+      if (!state.isBreakevenTrailed && rGain >= 0.7) {
         state.isBreakevenTrailed = true;
         newSl = roundToInstrumentTick(state.entryPrice + Math.max(state.optionTickSize * 2, state.initialRiskPts * 0.08), state.optionTickSize);
-        this.log(state, `🛡 Breakeven locked (+0.6R reached): SL moved to ₹${newSl.toFixed(2)}`);
+        this.log(state, `🛡 Breakeven locked (+0.7R reached): SL moved to ₹${newSl.toFixed(2)}`);
       }
-      if (!state.isProfitLocked && rGain >= 1.0) {
+      if (!state.isProfitLocked && rGain >= 1.25) {
         state.isProfitLocked = true;
         const lockPx = roundToInstrumentTick(state.entryPrice + state.initialRiskPts * 0.4, state.optionTickSize);
         newSl = newSl ? Math.max(newSl, lockPx) : lockPx;
-        this.log(state, `🔒 Profit lock (+1.0R reached): SL moved to ₹${newSl.toFixed(2)}`);
+        this.log(state, `🔒 Profit lock (+1.25R reached): SL moved to ₹${newSl.toFixed(2)}`);
       }
       if (state.isProfitLocked) {
-        const trailPx = roundToInstrumentTick(state.peakOptionPrice - state.initialRiskPts * 0.55, state.optionTickSize);
+        const trailPx = roundToInstrumentTick(state.peakOptionPrice - state.initialRiskPts * 0.75, state.optionTickSize);
         if (state.stopLossPrice && trailPx > state.stopLossPrice + state.optionTickSize * 2) {
           newSl = newSl ? Math.max(newSl, trailPx) : trailPx;
         }

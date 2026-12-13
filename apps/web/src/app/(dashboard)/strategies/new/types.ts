@@ -128,6 +128,7 @@ export interface StrategyFormState {
   scalperEnableDepthGate?: boolean;
   scalperEnableSrTargetGate?: boolean;
   scalperEnableDynamicSl?: boolean;
+  scalperEnableMiddayChop?: boolean;
   scalperMaxSpreadPts?: string;
   scalperAdxThreshold?: string;
   scalperStagnationMin?: string;

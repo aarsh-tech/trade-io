@@ -42,7 +42,7 @@ export function resolveIndexScalperSpec(symbol: string): IndexScalperSpec {
 
 export interface ScalperSignal {
   side: 'CE' | 'PE';
-  setup: 'TREND_PULLBACK' | 'TRAP_RECLAIM';
+  setup: 'TREND_PULLBACK' | 'TRAP_RECLAIM' | 'EMA_VWAP_XOVER';
   barTimeMs: number;
   reason: string;
   futuresPrice: number;
@@ -249,8 +249,8 @@ export function detectTrendPullback(
   params: TrendPullbackParams = {},
 ): ScalperSignal | null {
   if (bars5m.length < 55) return null;
-  const adxThreshold = params.adxThreshold ?? 22;
-  const minRvol = params.minRvol ?? 1.25;
+  const adxThreshold = params.adxThreshold ?? 20;
+  const minRvol = params.minRvol ?? 0.9;
   const pullMult = params.emaPullbackAtrMult ?? 0.35;
 
   const ema15 = calculateEMA(bars5m, 15);
@@ -274,13 +274,17 @@ export function detectTrendPullback(
   const adx = adx14[i];
   const vw = vwap[i];
   if (e15 == null || e15Prev3 == null || e50 == null || atr == null || adx == null || vw == null) return null;
-  if (adx < adxThreshold || atr <= 0) return null;
+  if (atr <= 0) return null;
 
   const range = cur.high - cur.low;
   if (range < atr * 0.3) return null;
 
   const avgVol = avgPriorVolume(bars5m, i, 10);
-  if (avgVol <= 0 || cur.volume < avgVol * minRvol) return null;
+  if (avgVol <= 0) return null;
+  const rvol = cur.volume / avgVol;
+  // Allow either trending ADX with normal pullback volume (>= minRvol or > prev bar) OR high-volume consolidation breakout (rvol >= 1.5x)
+  const volOk = (adx >= adxThreshold && (rvol >= minRvol || cur.volume > prev.volume)) || rvol >= 1.5;
+  if (!volOk) return null;
 
   const pullBuf = Math.max(2, atr * pullMult);
   const closePos = (cur.close - cur.low) / range;
@@ -293,14 +297,14 @@ export function detectTrendPullback(
     cur.close > e15 &&
     cur.low <= e15 + pullBuf &&
     cur.close > cur.open &&
-    closePos >= 0.65 &&
+    closePos >= 0.6 &&
     cur.high > prev.high
   ) {
     return {
       side: 'CE',
       setup: 'TREND_PULLBACK',
       barTimeMs: cur.date.getTime(),
-      reason: `5m Futures Trend Pullback: ADX ${adx.toFixed(1)}, EMA15>${e50.toFixed(1)} & VWAP ${vw.toFixed(1)}, RVOL ${(cur.volume / avgVol).toFixed(2)}x`,
+      reason: `5m Futures Trend Pullback: ADX ${adx.toFixed(1)}, EMA15>${e50.toFixed(1)} & VWAP ${vw.toFixed(1)}, RVOL ${rvol.toFixed(2)}x`,
       futuresPrice: cur.close,
       vwap: vw,
       ema15: e15,
@@ -317,14 +321,14 @@ export function detectTrendPullback(
     cur.close < e15 &&
     cur.high >= e15 - pullBuf &&
     cur.close < cur.open &&
-    closePos <= 0.35 &&
+    closePos <= 0.4 &&
     cur.low < prev.low
   ) {
     return {
       side: 'PE',
       setup: 'TREND_PULLBACK',
       barTimeMs: cur.date.getTime(),
-      reason: `5m Futures Trend Pullback: ADX ${adx.toFixed(1)}, EMA15<${e50.toFixed(1)} & VWAP ${vw.toFixed(1)}, RVOL ${(cur.volume / avgVol).toFixed(2)}x`,
+      reason: `5m Futures Trend Pullback: ADX ${adx.toFixed(1)}, EMA15<${e50.toFixed(1)} & VWAP ${vw.toFixed(1)}, RVOL ${rvol.toFixed(2)}x`,
       futuresPrice: cur.close,
       vwap: vw,
       ema15: e15,
@@ -333,6 +337,72 @@ export function detectTrendPullback(
     };
   }
 
+  return null;
+}
+
+/**
+ * Setup C (5m Futures): EMA15 crossing session VWAP with strong volume & directional close.
+ * Catches intraday V-reversals before slow EMA50 catches up.
+ */
+export function detectEmaVwapXover(
+  bars5m: Candle[],
+  todayIst: string,
+  minRvol = 1.15,
+): ScalperSignal | null {
+  if (bars5m.length < 30) return null;
+  const ema15 = calculateEMA(bars5m, 15);
+  const atr14 = computeWilderAtr(bars5m, 14);
+  const adx14 = computeWilderAdx(bars5m, 14);
+  const vwap = computeSessionVwap(bars5m, todayIst);
+
+  const i = bars5m.length - 1;
+  const cur = bars5m[i];
+  const prev = bars5m[i - 1];
+  if (!prev || getIstDateStr(cur.date) !== todayIst || getIstDateStr(prev.date) !== todayIst) return null;
+  if (getIstHhmm(cur.date) < 9 * 60 + 30) return null;
+
+  const e15 = ema15[i];
+  const pe15 = ema15[i - 1];
+  const vw = vwap[i];
+  const pvw = vwap[i - 1];
+  const atr = atr14[i];
+  const adx = adx14[i] ?? 0;
+  if (e15 == null || pe15 == null || vw == null || pvw == null || atr == null || atr <= 0) return null;
+
+  const range = cur.high - cur.low;
+  if (range < atr * 0.35) return null;
+  const avgVol = avgPriorVolume(bars5m, i, 10);
+  if (avgVol <= 0) return null;
+  const rvol = cur.volume / avgVol;
+  if (rvol < minRvol) return null;
+
+  const closePos = (cur.close - cur.low) / range;
+  if (pe15 <= pvw && e15 > vw && cur.close > vw && cur.close > e15 && cur.close > cur.open && closePos >= 0.65) {
+    return {
+      side: 'CE',
+      setup: 'EMA_VWAP_XOVER',
+      barTimeMs: cur.date.getTime(),
+      reason: `5m EMA15×VWAP Bullish Cross: VWAP ${vw.toFixed(1)}, RVOL ${rvol.toFixed(2)}x`,
+      futuresPrice: cur.close,
+      vwap: vw,
+      ema15: e15,
+      adx14: adx,
+      atr14: atr,
+    };
+  }
+  if (pe15 >= pvw && e15 < vw && cur.close < vw && cur.close < e15 && cur.close < cur.open && closePos <= 0.35) {
+    return {
+      side: 'PE',
+      setup: 'EMA_VWAP_XOVER',
+      barTimeMs: cur.date.getTime(),
+      reason: `5m EMA15×VWAP Bearish Cross: VWAP ${vw.toFixed(1)}, RVOL ${rvol.toFixed(2)}x`,
+      futuresPrice: cur.close,
+      vwap: vw,
+      ema15: e15,
+      adx14: adx,
+      atr14: atr,
+    };
+  }
   return null;
 }
 
@@ -878,9 +948,10 @@ export function computeDynamicOptionSl(
   tickSize: number,
   riskRewardRatio = 1.5,
 ): DynamicOptionSlResult {
-  const floorPts = specId === 'SENSEX' ? 35 : 10;
+  const floorPts = specId === 'SENSEX' ? 40 : 10;
+  const atrMult = specId === 'SENSEX' ? 0.62 : 0.5;
   const maxAllowedPts = stopLossRs / Math.max(1, qty);
-  const rawAtrPts = Math.max(floorPts, futAtr14_5m * 0.65);
+  const rawAtrPts = Math.max(floorPts, futAtr14_5m * atrMult);
   const slPts = Math.ceil(rawAtrPts / tickSize) * tickSize;
   const slRupees = slPts * qty;
   const targetPts = Math.ceil((slPts * riskRewardRatio) / tickSize) * tickSize;
@@ -900,6 +971,6 @@ export function computeDynamicOptionSl(
     slPts: Number(slPts.toFixed(2)),
     targetPts: Number(targetPts.toFixed(2)),
     slRupees: Number(slRupees.toFixed(2)),
-    reason: `Dynamic SL: ${slPts.toFixed(1)} pts (₹${slRupees.toFixed(0)}, 0.65×ATR ${futAtr14_5m.toFixed(1)}) | Target: ${targetPts.toFixed(1)} pts (${riskRewardRatio}R)`,
+    reason: `Dynamic SL: ${slPts.toFixed(1)} pts (₹${slRupees.toFixed(0)}, ${atrMult}×ATR ${futAtr14_5m.toFixed(1)}) | Target: ${targetPts.toFixed(1)} pts (${riskRewardRatio}R)`,
   };
 }

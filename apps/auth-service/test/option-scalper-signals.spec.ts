@@ -258,14 +258,19 @@ describe('Market S/R room and target actions', () => {
   });
 
   it('scales option SL from futures ATR and skips when volatility exceeds rupee budget', () => {
-    // SENSEX ATR 73.7 -> 0.65 * 73.7 = 47.9 -> 47.95 pts (₹959 at 20 qty)
+    // SENSEX ATR 73.7 -> 0.62 * 73.7 = 45.694 -> 45.70 pts (₹914 at 20 qty)
     const ok = computeDynamicOptionSl('SENSEX', 73.7, 20, 1100, 0.05, 1.5);
     expect(ok.passed).toBe(true);
-    expect(ok.slPts).toBeCloseTo(47.95, 1);
+    expect(ok.slPts).toBeCloseTo(45.7, 1);
 
-    // Tight ₹700 budget (35 pts max) rejects 47.95 pts requirement instead of getting wicked out
+    // Tight ₹700 budget (35 pts max) rejects 45.7 pts requirement instead of getting wicked out
     const tooWide = computeDynamicOptionSl('SENSEX', 73.7, 20, 700, 0.05, 1.5);
     expect(tooWide.passed).toBe(false);
     expect(tooWide.reason).toContain('SL_TOO_WIDE');
+
+    // NIFTY ATR 29.8 -> 0.50 * 29.8 = 14.9 pts (₹969 at 65 qty)
+    const niftyOk = computeDynamicOptionSl('NIFTY', 29.8, 65, 1100, 0.05, 1.5);
+    expect(niftyOk.passed).toBe(true);
+    expect(niftyOk.slPts).toBeCloseTo(14.9, 1);
   });
 });

@@ -734,7 +734,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                 { key: "scalperEnableChainFilter" as const, title: "Option Chain ΔOI & Straddle Gate", desc: "Requires writer support/short-covering across ATM±2 and blocks IV straddle crush.", def: true },
                 { key: "scalperEnableDepthGate" as const, title: "5-Level Depth & Spread Gate", desc: "Blocks wide spreads, thin top-3 ask liquidity, stale feeds (>5s), or ask walls.", def: true },
                 { key: "scalperEnableSrTargetGate" as const, title: "Market S/R Room & Target Tightening", desc: "Skips entries right into PDH/PDL/ORH/ORL or Max-OI walls; exits or tightens SL when tagged in profit.", def: true },
-                { key: "scalperEnableDynamicSl" as const, title: "Dynamic ATR Stop-Loss + Budget Guard", desc: "Sizes SL at 0.65×Futures 5m ATR (approx p80 pullback); skips setup if 1 lot exceeds your max ₹ loss.", def: true },
+                { key: "scalperEnableDynamicSl" as const, title: "Dynamic ATR Stop-Loss + Budget Guard", desc: "Sizes SL from Futures 5m ATR (0.50× NIFTY / 0.62× SENSEX); skips if 1 lot exceeds max ₹ loss.", def: true },
               ].map((item) => (
                 <label key={item.key} className="flex items-start justify-between gap-3 p-3 rounded-lg border border-border bg-secondary/30 cursor-pointer">
                   <div>
@@ -762,15 +762,15 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               />
               <NumberField
                 label="Min 5m ADX(14)"
-                value={form.scalperAdxThreshold ?? "22"}
+                value={form.scalperAdxThreshold ?? "20"}
                 onChange={(v) => set("scalperAdxThreshold", v)}
                 min={10}
                 decimal
-                hint="Trend pullback threshold"
+                hint="Trend pullback threshold (≥1.5x RVOL bypasses)"
               />
               <NumberField
                 label="Stagnation Exit (min)"
-                value={form.scalperStagnationMin ?? "12"}
+                value={form.scalperStagnationMin ?? "20"}
                 onChange={(v) => set("scalperStagnationMin", v)}
                 min={0}
                 hint="Exit flat option (0 = off)"
@@ -781,12 +781,12 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-border bg-secondary/30 cursor-pointer">
                 <div>
                   <p className="text-xs font-semibold text-foreground">Midday Dead-Zone Filter (12:15–13:15 IST)</p>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">Skips low-liquidity midday chop.</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">Off by default so midday reversals/breakouts are caught.</p>
                 </div>
                 <input
                   type="checkbox"
-                  checked={form.b15EnableMiddayChopFilter !== false}
-                  onChange={(e) => set("b15EnableMiddayChopFilter", e.target.checked)}
+                  checked={form.scalperEnableMiddayChop === true}
+                  onChange={(e) => set("scalperEnableMiddayChop", e.target.checked)}
                   className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
                 />
               </label>
