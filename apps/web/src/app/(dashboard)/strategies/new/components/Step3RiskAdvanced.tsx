@@ -731,8 +731,8 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               {[
                 {
                   id: "RUNNER" as const,
-                  title: "Trend Runner (5m EMA15 + S/R Target)",
-                  desc: "Recommended: Hard rupee SL + breakeven at +1R; rides trends without 1m wick/1.5R caps until 5m closes across EMA15 or Market S/R is tagged.",
+                  title: "Trend Runner (5m EMA15 + Futures 1×ATR SL)",
+                  desc: "Recommended: Hard ₹ option cap + Futures 1.0×ATR stop (BE at +1.5R); rides full trends without 1m wick/BE shakeouts until 5m closes across EMA15 or Market S/R.",
                 },
                 {
                   id: "SCALP" as const,
@@ -764,8 +764,8 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[
-                { key: "scalperEnableTrendPullback" as const, title: "5m Futures Trend Pullback", desc: "ADX14 >= threshold, EMA15/50 aligned, VWAP side, RVOL >= 1.25x.", def: true },
-                { key: "scalperEnableTrapReclaim" as const, title: "1m Trap Sweep & Reclaim", desc: "Liquidity sweep beyond ORH/ORL/PDH/PDL followed by fast reclaim + 3-bar shift.", def: true },
+                { key: "scalperEnableTrendPullback" as const, title: "5m Futures Trend + Xover Breakout", desc: "Strict ADX14 >= 22, VWAP-aligned EMA15 (0.15–2.0×ATR), RVOL >= 0.9x + Armed EMA15×VWAP Breakouts.", def: true },
+                { key: "scalperEnableTrapReclaim" as const, title: "1m Trap Sweep & Reclaim (Opt-in)", desc: "Off by default (counter-trend 1m liquidity sweeps cut winrate in backtesting); enable only for mean-reversion scalping.", def: false },
                 { key: "scalperEnableChainFilter" as const, title: "Option Chain ΔOI & Straddle Gate", desc: "Requires writer support/short-covering across ATM±2 and blocks IV straddle crush.", def: true },
                 { key: "scalperEnableDepthGate" as const, title: "5-Level Depth & Spread Gate", desc: "Blocks wide spreads, thin top-3 ask liquidity, stale feeds (>5s), or ask walls.", def: true },
                 { key: "scalperEnableSrTargetGate" as const, title: "Market S/R Room & Target Tightening", desc: "Skips entries right into PDH/PDL/ORH/ORL or Max-OI walls; exits or tightens SL when tagged in profit.", def: true },
@@ -797,7 +797,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               />
               <NumberField
                 label="Min 5m ADX(14)"
-                value={form.scalperAdxThreshold ?? "20"}
+                value={form.scalperAdxThreshold ?? "22"}
                 onChange={(v) => set("scalperAdxThreshold", v)}
                 min={10}
                 decimal

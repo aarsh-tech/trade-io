@@ -88,6 +88,11 @@ interface ScalperState {
   signalSide: 'CE' | 'PE' | null;
   setupName: string | null;
   entrySignalBarMs: number | null;
+  futEntryPrice: number | null;
+  futRiskPts: number;
+  futStopLossPrice: number | null;
+  futPeakFavPts: number;
+  futBeTrailed: boolean;
   optionSymbol: string | null;
   optionKey: string | null;
   optionTickSize: number;
@@ -114,6 +119,7 @@ interface ScalperState {
 
   tradesPlacedToday: number;
   lossesToday: number;
+  winsToday: number;
   dailyRealizedPnlRs: number;
   cooldownUntilMs: number;
 
@@ -201,16 +207,16 @@ export class OptionScalperEngine {
       instrumentType: 'INDEX',
       product: rawCfg.product === 'NRML' ? 'NRML' : 'MIS',
       lots: Math.max(1, Number(rawCfg.lots || 1)),
-      stopLossRs: Number(rawCfg.stopLossRs || (spec.id === 'SENSEX' ? 1100 : 1000)),
-      targetRs: Number(rawCfg.targetRs || (spec.id === 'SENSEX' ? 1650 : 1500)),
-      maxTradesPerDay: Math.max(1, Number(rawCfg.maxTradesPerDay || 1)),
-      maxLossesPerDay: Math.max(1, Number(rawCfg.maxLossesPerDay || 1)),
+      stopLossRs: Number(rawCfg.stopLossRs || (spec.id === 'SENSEX' ? 1500 : 1400)),
+      targetRs: Number(rawCfg.targetRs || (spec.id === 'SENSEX' ? 2250 : 2100)),
+      maxTradesPerDay: Math.max(1, Number(rawCfg.maxTradesPerDay || 2)),
+      maxLossesPerDay: Math.max(1, Number(rawCfg.maxLossesPerDay || 2)),
       moneyness: rawCfg.moneyness === 'ATM' ? 'ATM' : 'ITM',
       minPremium: rawCfg.minPremium !== undefined ? Number(rawCfg.minPremium) : 80,
       maxPremium: rawCfg.maxPremium !== undefined ? Number(rawCfg.maxPremium) : (spec.id === 'SENSEX' ? 1200 : 400),
       allowExpiryDay: rawCfg.allowExpiryDay === true,
       enableTrendPullback: rawCfg.enableTrendPullback !== false,
-      enableTrapReclaim: rawCfg.enableTrapReclaim !== false,
+      enableTrapReclaim: rawCfg.enableTrapReclaim === true,
       enableChainFilter: rawCfg.enableChainFilter !== false,
       enableDepthGate: rawCfg.enableDepthGate !== false,
       enableSrTargetGate: rawCfg.enableSrTargetGate !== false,
@@ -218,7 +224,7 @@ export class OptionScalperEngine {
       enableDynamicSl: rawCfg.enableDynamicSl !== false,
       riskRewardRatio: rawCfg.riskRewardRatio ? Number(rawCfg.riskRewardRatio) : 1.5,
       maxSpreadPts: rawCfg.maxSpreadPts ? Number(rawCfg.maxSpreadPts) : spec.defaultMaxSpreadPts,
-      adxThreshold: rawCfg.adxThreshold ? Number(rawCfg.adxThreshold) : 20,
+      adxThreshold: rawCfg.adxThreshold ? Number(rawCfg.adxThreshold) : 22,
       minRvol: rawCfg.minRvol ? Number(rawCfg.minRvol) : 0.9,
       enableBreakevenTrail: rawCfg.enableBreakevenTrail !== false,
       stagnationMinutes: rawCfg.stagnationMinutes !== undefined ? Number(rawCfg.stagnationMinutes) : 20,
@@ -274,6 +280,11 @@ export class OptionScalperEngine {
       signalSide: null,
       setupName: null,
       entrySignalBarMs: null,
+      futEntryPrice: null,
+      futRiskPts: 0,
+      futStopLossPrice: null,
+      futPeakFavPts: 0,
+      futBeTrailed: false,
       optionSymbol: null,
       optionKey: null,
       optionTickSize: 0.05,
@@ -299,6 +310,7 @@ export class OptionScalperEngine {
       currentPnlPct: 0,
       tradesPlacedToday: day.trades,
       lossesToday: day.realizedPnlRs < 0 ? 1 : 0,
+      winsToday: day.realizedPnlRs > 0 ? 1 : 0,
       dailyRealizedPnlRs: day.realizedPnlRs,
       cooldownUntilMs: 0,
       isBusyTick: false,
@@ -614,18 +626,54 @@ export class OptionScalperEngine {
         await this.refreshWatchedChain(state, instruments, spotTick.ltp);
       }
 
-      // If in position, monitor LTP + (in RUNNER mode) check completed 5m Futures EMA(15) close exit
+      // If in position, monitor Option catastrophe/S-R/scalp + (in RUNNER mode) Futures 1m SL & 5m EMA(15) close
       if (state.entryTriggered) {
         const ltp = this.currentOptionLtp(state);
         if (ltp > 0) await this.monitorActivePosition(state, ltp, Date.now());
         if (state.entryTriggered && state.config.exitMode !== 'SCALP' && state.signalSide && state.entryPrice) {
           await this.refreshFuturesCandles(state, client);
+          const exitRefLtp = ltp > 0 ? ltp : state.currentLtp || state.entryPrice;
+
+          // Futures 1m close SL + +1.5R Futures BE tracking
+          const last1m = state.bars1m[state.bars1m.length - 1];
+          if (last1m && last1m.date.getTime() > state.lastEval1mMs && state.futEntryPrice && state.futStopLossPrice) {
+            state.lastEval1mMs = last1m.date.getTime();
+            if (state.signalSide === 'CE') {
+              if (last1m.close <= state.futStopLossPrice) {
+                const isBe = state.futStopLossPrice >= state.futEntryPrice;
+                this.log(state, `🛑 Futures ${isBe ? 'BE' : 'SL'} hit: 1m Close ${last1m.close.toFixed(1)} <= ${state.futStopLossPrice.toFixed(1)}`);
+                await this.exitPosition(state, isBe ? 'FUT_BE_HIT' : 'FUT_SL_HIT', exitRefLtp);
+                await this.persistLogs(state);
+                return;
+              }
+              state.futPeakFavPts = Math.max(state.futPeakFavPts, last1m.high - state.futEntryPrice);
+              if (!state.futBeTrailed && state.futRiskPts > 0 && state.futPeakFavPts >= state.futRiskPts * 1.5) {
+                state.futBeTrailed = true;
+                state.futStopLossPrice = Math.max(state.futStopLossPrice, state.futEntryPrice + state.futRiskPts * 0.25);
+                this.log(state, `🛡 Futures BE (+1.5R reached): Fut SL moved to ${state.futStopLossPrice.toFixed(1)}`);
+              }
+            } else {
+              if (last1m.close >= state.futStopLossPrice) {
+                const isBe = state.futStopLossPrice <= state.futEntryPrice;
+                this.log(state, `🛑 Futures ${isBe ? 'BE' : 'SL'} hit: 1m Close ${last1m.close.toFixed(1)} >= ${state.futStopLossPrice.toFixed(1)}`);
+                await this.exitPosition(state, isBe ? 'FUT_BE_HIT' : 'FUT_SL_HIT', exitRefLtp);
+                await this.persistLogs(state);
+                return;
+              }
+              state.futPeakFavPts = Math.max(state.futPeakFavPts, state.futEntryPrice - last1m.low);
+              if (!state.futBeTrailed && state.futRiskPts > 0 && state.futPeakFavPts >= state.futRiskPts * 1.5) {
+                state.futBeTrailed = true;
+                state.futStopLossPrice = Math.min(state.futStopLossPrice, state.futEntryPrice - state.futRiskPts * 0.25);
+                this.log(state, `🛡 Futures BE (+1.5R reached): Fut SL moved to ${state.futStopLossPrice.toFixed(1)}`);
+              }
+            }
+          }
+
           const last5m = state.bars5m[state.bars5m.length - 1];
-          if (last5m && last5m.date.getTime() > state.lastEval5mMs) {
+          if (state.entryTriggered && last5m && last5m.date.getTime() > state.lastEval5mMs) {
             state.lastEval5mMs = last5m.date.getTime();
-            const exitRefLtp = ltp > 0 ? ltp : state.currentLtp || state.entryPrice;
             const rNow = state.initialRiskPts > 0 ? (exitRefLtp - state.entryPrice) / state.initialRiskPts : 0;
-            const emaExit = shouldExitOn5mEma(state.signalSide, state.bars5m, todayIst, rNow, state.entrySignalBarMs);
+            const emaExit = shouldExitOn5mEma(state.signalSide, state.bars5m, todayIst, rNow, state.entrySignalBarMs, true);
             if (emaExit.exit) {
               this.log(state, `📉 Runner Exit Triggered: ${emaExit.reason}`);
               await this.exitPosition(state, 'RUNNER_EMA15_EXIT', exitRefLtp);
@@ -638,9 +686,13 @@ export class OptionScalperEngine {
         return;
       }
 
-      // Stop if daily limits reached
-      if (state.tradesPlacedToday >= state.config.maxTradesPerDay || state.lossesToday >= (state.config.maxLossesPerDay ?? 1)) {
-        this.log(state, `🏁 Daily limit reached (trades ${state.tradesPlacedToday}/${state.config.maxTradesPerDay}, losses ${state.lossesToday}). Completing session.`);
+      // Stop if daily limits reached (or 1 winning trade booked in Runner mode)
+      if (
+        state.tradesPlacedToday >= state.config.maxTradesPerDay ||
+        state.lossesToday >= (state.config.maxLossesPerDay ?? 2) ||
+        (state.config.exitMode !== 'SCALP' && state.winsToday >= 1)
+      ) {
+        this.log(state, `🏁 Daily limit reached (trades ${state.tradesPlacedToday}/${state.config.maxTradesPerDay}, wins ${state.winsToday}, losses ${state.lossesToday}). Completing session.`);
         await this.stopWithStatus(strategyId, 'COMPLETED');
         return;
       }
@@ -804,10 +856,10 @@ export class OptionScalperEngine {
     const refPrice = optQuote?.bestAsk && optQuote.bestAsk > 0 ? optQuote.bestAsk : optQuote?.ltp ?? 0;
     if (refPrice <= 0) return;
 
-    // 4. Dynamic ATR-Scaled SL Sizing vs Max ₹ Budget Guard
+    // 4. Stop-Loss Sizing: Futures-anchored (1.0× ATR) + Hard Option Cap in RUNNER; ATR Option SL in SCALP
     let slPts = Math.max(contract.tickSize * 4, state.config.stopLossRs / orderQty);
     let tgtPts = Math.max(slPts, state.config.targetRs / orderQty);
-    if (state.config.enableDynamicSl !== false) {
+    if (state.config.exitMode === 'SCALP' && state.config.enableDynamicSl !== false) {
       const dyn = computeDynamicOptionSl(
         state.spec.id,
         signal.atr14,
@@ -823,6 +875,8 @@ export class OptionScalperEngine {
       slPts = dyn.slPts;
       tgtPts = dyn.targetPts;
       this.log(state, `📐 ${dyn.reason}`);
+    } else if (state.config.exitMode !== 'SCALP') {
+      this.log(state, `🛡️ Runner Risk: Futures SL 1.0×ATR (${signal.atr14.toFixed(1)} pts) | Hard Option Cap ₹${state.config.stopLossRs} (-${slPts.toFixed(1)} pts)`);
     }
 
     await this.enterPosition(state, client, contract, signal, refPrice, orderQty, srRes, slPts, tgtPts);
@@ -938,6 +992,15 @@ export class OptionScalperEngine {
       state.signalSide = signal.side;
       state.setupName = signal.setup;
       state.entrySignalBarMs = signal.barTimeMs;
+      state.futEntryPrice = signal.futuresPrice;
+      state.futRiskPts = signal.atr14;
+      state.futStopLossPrice = isRunner
+        ? signal.side === 'CE'
+          ? signal.futuresPrice - signal.atr14
+          : signal.futuresPrice + signal.atr14
+        : null;
+      state.futPeakFavPts = 0;
+      state.futBeTrailed = false;
       state.armedXover = null;
       state.optionSymbol = contract.symbol;
       state.optionKey = contract.key;
@@ -1033,42 +1096,21 @@ export class OptionScalperEngine {
       return;
     }
 
-    // 3. Stagnation exit (avoid theta bleed on dead options)
-    const stagMin = state.config.stagnationMinutes ?? 20;
-    if (stagMin > 0 && state.entryTimeMs && nowMs - state.entryTimeMs >= stagMin * 60_000) {
-      const rNow = state.initialRiskPts > 0 ? pnlPts / state.initialRiskPts : 0;
-      if (rNow >= -0.4 && rNow <= 0.4) {
-        await this.exitPosition(state, `STAGNATION_${stagMin}M`, ltp);
-        return;
+    // 3. Stagnation & Option Trailing (SCALP mode only — Runner mode relies on Futures 1m SL/BE + 5m EMA15 + Market S/R)
+    const isRunner = state.config.exitMode !== 'SCALP';
+    if (!isRunner) {
+      const stagMin = state.config.stagnationMinutes ?? 20;
+      if (stagMin > 0 && state.entryTimeMs && nowMs - state.entryTimeMs >= stagMin * 60_000) {
+        if (rNow >= -0.4 && rNow <= 0.4) {
+          await this.exitPosition(state, `STAGNATION_${stagMin}M`, ltp);
+          return;
+        }
       }
-    }
 
-    // 4. Breakeven + Profit Lock Trailing
-    if (state.config.enableBreakevenTrail !== false && state.initialRiskPts > 0) {
-      const rGain = (state.peakOptionPrice - state.entryPrice) / state.initialRiskPts;
-      const isRunner = state.config.exitMode !== 'SCALP';
-      let newSl: number | null = null;
+      if (state.config.enableBreakevenTrail !== false && state.initialRiskPts > 0) {
+        const rGain = (state.peakOptionPrice - state.entryPrice) / state.initialRiskPts;
+        let newSl: number | null = null;
 
-      if (isRunner) {
-        // Runner mode: wider breathing room so 1m pullbacks never shake out a 5m EMA15 trend
-        if (!state.isBreakevenTrailed && rGain >= 1.0) {
-          state.isBreakevenTrailed = true;
-          newSl = roundToInstrumentTick(state.entryPrice + Math.max(state.optionTickSize * 2, state.initialRiskPts * 0.08), state.optionTickSize);
-          this.log(state, `🛡 Runner BE locked (+1.0R reached): SL moved to ₹${newSl.toFixed(2)}`);
-        }
-        if (!state.isProfitLocked && rGain >= 1.5) {
-          state.isProfitLocked = true;
-          const lockPx = roundToInstrumentTick(state.entryPrice + state.initialRiskPts * 0.5, state.optionTickSize);
-          newSl = newSl ? Math.max(newSl, lockPx) : lockPx;
-          this.log(state, `🔒 Runner lock (+1.5R reached): SL moved to ₹${newSl.toFixed(2)}`);
-        }
-        if (rGain >= 2.0) {
-          const trailPx = roundToInstrumentTick(state.peakOptionPrice - state.initialRiskPts * 1.0, state.optionTickSize);
-          if (state.stopLossPrice && trailPx > state.stopLossPrice + state.optionTickSize * 2) {
-            newSl = newSl ? Math.max(newSl, trailPx) : trailPx;
-          }
-        }
-      } else {
         if (!state.isBreakevenTrailed && rGain >= 0.7) {
           state.isBreakevenTrailed = true;
           newSl = roundToInstrumentTick(state.entryPrice + Math.max(state.optionTickSize * 2, state.initialRiskPts * 0.08), state.optionTickSize);
@@ -1086,13 +1128,13 @@ export class OptionScalperEngine {
             newSl = newSl ? Math.max(newSl, trailPx) : trailPx;
           }
         }
-      }
 
-      if (newSl !== null && (!state.stopLossPrice || newSl > state.stopLossPrice)) {
-        state.stopLossPrice = newSl;
-        if (!state.isPaperTrade && state.slOrderId && nowMs - state.lastBrokerSlModifyMs >= 2000) {
-          state.lastBrokerSlModifyMs = nowMs;
-          void this.modifyBrokerSl(state, newSl);
+        if (newSl !== null && (!state.stopLossPrice || newSl > state.stopLossPrice)) {
+          state.stopLossPrice = newSl;
+          if (!state.isPaperTrade && state.slOrderId && nowMs - state.lastBrokerSlModifyMs >= 2000) {
+            state.lastBrokerSlModifyMs = nowMs;
+            void this.modifyBrokerSl(state, newSl);
+          }
         }
       }
     }
@@ -1185,6 +1227,7 @@ export class OptionScalperEngine {
 
       state.dailyRealizedPnlRs += netPnl;
       if (netPnl < 0) state.lossesToday++;
+      else if (netPnl > 0) state.winsToday++;
 
       this.log(
         state,
@@ -1196,6 +1239,11 @@ export class OptionScalperEngine {
       state.signalSide = null;
       state.setupName = null;
       state.entrySignalBarMs = null;
+      state.futEntryPrice = null;
+      state.futRiskPts = 0;
+      state.futStopLossPrice = null;
+      state.futPeakFavPts = 0;
+      state.futBeTrailed = false;
       state.optionSymbol = null;
       state.optionKey = null;
       state.entryPrice = null;
@@ -1216,7 +1264,11 @@ export class OptionScalperEngine {
       await this.persistLogs(state, true);
       this.emitState(state, true);
 
-      if (state.tradesPlacedToday >= state.config.maxTradesPerDay || state.lossesToday >= (state.config.maxLossesPerDay ?? 1)) {
+      if (
+        state.tradesPlacedToday >= state.config.maxTradesPerDay ||
+        state.lossesToday >= (state.config.maxLossesPerDay ?? 2) ||
+        (state.config.exitMode !== 'SCALP' && state.winsToday >= 1)
+      ) {
         await this.stopWithStatus(state.strategyId, 'COMPLETED');
       }
     } finally {

@@ -244,6 +244,8 @@ export interface TrendPullbackParams {
   adxThreshold?: number;
   minRvol?: number;
   emaPullbackAtrMult?: number;
+  minVwapSepAtr?: number;
+  maxVwapSepAtr?: number;
 }
 
 /**
@@ -256,9 +258,11 @@ export function detectTrendPullback(
   params: TrendPullbackParams = {},
 ): ScalperSignal | null {
   if (bars5m.length < 55) return null;
-  const adxThreshold = params.adxThreshold ?? 20;
+  const adxThreshold = params.adxThreshold ?? 22;
   const minRvol = params.minRvol ?? 0.9;
   const pullMult = params.emaPullbackAtrMult ?? 0.35;
+  const minSep = params.minVwapSepAtr ?? 0.15;
+  const maxSep = params.maxVwapSepAtr ?? 2.0;
 
   const ema15 = calculateEMA(bars5m, 15);
   const ema50 = calculateEMA(bars5m, 50);
@@ -289,17 +293,21 @@ export function detectTrendPullback(
   const avgVol = avgPriorVolume(bars5m, i, 10);
   if (avgVol <= 0) return null;
   const rvol = cur.volume / avgVol;
-  // Allow either trending ADX with normal pullback volume (>= minRvol or > prev bar) OR high-volume consolidation breakout (rvol >= 1.5x)
-  const volOk = (adx >= adxThreshold && (rvol >= minRvol || cur.volume > prev.volume)) || rvol >= 1.5;
+  // Require strict trend strength (ADX >= threshold) so chop cannot trigger via an isolated volume spike
+  const volOk = adx >= adxThreshold && (rvol >= minRvol || cur.volume > prev.volume);
   if (!volOk) return null;
 
   const pullBuf = Math.max(2, atr * pullMult);
   const closePos = (cur.close - cur.low) / range;
+  const bullVwapSep = e15 - vw;
+  const bearVwapSep = vw - e15;
 
   // Bullish Trend Pullback -> CE
   if (
     e15 > e50 &&
     e15 >= e15Prev3 &&
+    bullVwapSep >= atr * minSep &&
+    bullVwapSep <= atr * maxSep &&
     cur.close > vw &&
     cur.close > e15 &&
     cur.low <= e15 + pullBuf &&
@@ -324,6 +332,8 @@ export function detectTrendPullback(
   if (
     e15 < e50 &&
     e15 <= e15Prev3 &&
+    bearVwapSep >= atr * minSep &&
+    bearVwapSep <= atr * maxSep &&
     cur.close < vw &&
     cur.close < e15 &&
     cur.high >= e15 - pullBuf &&
@@ -355,6 +365,7 @@ export function detectEmaVwapXover(
   bars5m: Candle[],
   todayIst: string,
   minRvol = 1.15,
+  minAdx = 20,
 ): ScalperSignal | null {
   if (bars5m.length < 30) return null;
   const ema15 = calculateEMA(bars5m, 15);
@@ -375,6 +386,7 @@ export function detectEmaVwapXover(
   const atr = atr14[i];
   const adx = adx14[i] ?? 0;
   if (e15 == null || pe15 == null || vw == null || pvw == null || atr == null || atr <= 0) return null;
+  if (adx < minAdx) return null;
 
   const range = cur.high - cur.low;
   if (range < atr * 0.35) return null;
@@ -424,6 +436,8 @@ export function evaluateArmedXoverBreakout(
   currentArmed: ArmedXoverState | null,
   maxWaitBars = 6,
   minRvol = 1.15,
+  minAdx = 20,
+  maxVwapExtAtr = 1.0,
 ): { armed: ArmedXoverState | null; signal: ScalperSignal | null } {
   if (bars5m.length < 30) return { armed: currentArmed, signal: null };
   const ema15 = calculateEMA(bars5m, 15);
@@ -464,11 +478,12 @@ export function evaluateArmedXoverBreakout(
       const avgVol = avgPriorVolume(bars5m, i, 10);
       const rvol = avgVol > 0 ? cur.volume / avgVol : 0;
       const closePos = range > 0 ? (cur.close - cur.low) / range : 0.5;
-      const validBar = range >= atr * 0.35 && rvol >= minRvol;
+      const validBar = range >= atr * 0.35 && rvol >= minRvol && adx >= minAdx;
 
       if (
         validBar &&
         armed.side === 'CE' &&
+        e15 - vw <= atr * maxVwapExtAtr &&
         cur.close > armed.level &&
         cur.close > vw &&
         cur.close > e15 &&
@@ -494,6 +509,7 @@ export function evaluateArmedXoverBreakout(
       if (
         validBar &&
         armed.side === 'PE' &&
+        vw - e15 <= atr * maxVwapExtAtr &&
         cur.close < armed.level &&
         cur.close < vw &&
         cur.close < e15 &&
@@ -1052,6 +1068,7 @@ export function shouldExitOn5mEma(
   todayIst: string,
   rNow: number,
   entryBarTimeMs: number | null = null,
+  unconditionalCross = false,
 ): { exit: boolean; reason: string | null } {
   if (bars5m.length < 20) return { exit: false, reason: null };
   const cur = bars5m[bars5m.length - 1];
@@ -1070,7 +1087,7 @@ export function shouldExitOn5mEma(
   if (!crossedEma) return { exit: false, reason: null };
 
   const crossedVwap = side === 'CE' ? cur.close < vw : cur.close > vw;
-  if (rNow >= 0.35 || crossedVwap) {
+  if (unconditionalCross || rNow >= 0.35 || crossedVwap) {
     return {
       exit: true,
       reason: `5m Close ${cur.close.toFixed(1)} crossed EMA15 ${e15.toFixed(1)}${crossedVwap ? ` & VWAP ${vw.toFixed(1)}` : ''}`,
