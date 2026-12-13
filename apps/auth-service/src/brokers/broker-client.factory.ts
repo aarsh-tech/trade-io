@@ -10,7 +10,6 @@ import { KiteRateLimiter } from './kite-rate-limiter';
 import { toKiteError } from './kite-errors';
 import { getSharedInstruments, InstrumentStore, resolveIndex } from './instrument-store';
 import { appliesQtyLimits } from '../order-gateway/order-rules';
-import { kiteRelayAgentFor, routeKiteWritesVia } from './kite-relay';
 
 // Persistent HTTP/HTTPS connection agents to reuse open sockets and eliminate TCP/TLS latency
 export const keepAliveHttpsAgent = new https.Agent({
@@ -60,7 +59,7 @@ export class BrokerClientFactory {
     let client: IBrokerClient;
     switch (account.broker) {
       case BrokerType.ZERODHA:
-        client = new ZerodhaClient(apiKey, accessToken, account.clientId);
+        client = new ZerodhaClient(apiKey, accessToken);
         break;
       default:
         throw new Error('Broker not supported yet');
@@ -92,7 +91,7 @@ class ZerodhaClient implements IBrokerClient {
   private positionsCache: { data: Position[]; expiresAt: number } | null = null;
   private positionsInflight: Promise<Position[]> | null = null;
 
-  constructor(apiKey: string, accessToken: string | null, clientId?: string | null) {
+  constructor(apiKey: string, accessToken: string | null) {
     this.apiKey = apiKey;
     this.accessToken = accessToken;
     this.limiter = KiteRateLimiter.forKey(apiKey);
@@ -102,9 +101,6 @@ class ZerodhaClient implements IBrokerClient {
       this.kite.requestInstance.defaults.httpsAgent = keepAliveHttpsAgent;
       this.kite.requestInstance.defaults.httpAgent = keepAliveHttpAgent;
     }
-    // An account whose Kite app is registered with a home static IP places its orders through tools/kite-relay.
-    const relay = kiteRelayAgentFor(apiKey, clientId);
-    if (relay) routeKiteWritesVia(this.kite, relay, clientId || `api key ${apiKey.slice(0, 4)}…`);
     // Engines and market services reach the raw client via client['kite'], so the limiter is
     // installed on the KiteConnect instance itself rather than on ZerodhaClient's methods.
     this.limiter.instrument(this.kite);
