@@ -170,17 +170,17 @@ export function Step3RiskManagement({ form, set, errors }: Step3Props) {
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="rounded-md border border-border bg-card p-3">
-            <p className="text-xs text-muted-foreground">Max loss per trade</p>
-            <p className="mt-0.5 text-lg font-semibold tabular-nums text-loss">{inr(risk.perTrade)}</p>
+            <p className="text-xs text-muted-foreground">{risk.perTradeLabel ?? "Max loss per trade"}</p>
+            <p className="mt-0.5 text-lg font-semibold tabular-nums text-loss">{risk.perTradeText ?? inr(risk.perTrade)}</p>
           </div>
           <div className="rounded-md border border-border bg-card p-3">
-            <p className="text-xs text-muted-foreground">Max loss per day</p>
-            <p className="mt-0.5 text-lg font-semibold tabular-nums text-loss">{inr(risk.perDay)}</p>
+            <p className="text-xs text-muted-foreground">{risk.perDayLabel ?? "Max loss per day"}</p>
+            <p className="mt-0.5 text-lg font-semibold tabular-nums text-loss">{risk.perDayText ?? inr(risk.perDay)}</p>
           </div>
         </div>
         {risk.targetPerTrade ? (
           <p className="mt-3 text-xs text-foreground">
-            Target per trade: <span className="font-semibold text-profit">{inr(risk.targetPerTrade)}</span>
+            Target per trade: <span className="font-semibold text-profit">{inr(risk.targetPerTrade)}{t === "STOCK_IRON_CONDOR" ? "/lot" : ""}</span>
           </p>
         ) : null}
         <p className="mt-1 text-xs text-muted-foreground">{risk.basis}</p>

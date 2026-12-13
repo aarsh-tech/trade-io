@@ -85,7 +85,12 @@ export function Step4BrokerReview({ form, set, brokers, errors, liveAck, onLiveA
           <div role="alert" className="space-y-3 rounded-lg border border-loss/40 bg-loss-subtle p-3.5">
             <p className="flex items-start gap-2 text-sm font-semibold text-loss">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              <span>This strategy will place real orders{broker ? ` on ${broker.broker.toUpperCase()}` : ""}. You can lose up to {inr(risk.perDay)} a day.</span>
+              <span>
+                This strategy will place real orders{broker ? ` on ${broker.broker.toUpperCase()}` : ""}.{" "}
+                {form.type === "STOCK_IRON_CONDOR"
+                  ? `Exits on ±${form.icOtmPct || 4}% short-strike touch${Number(form.icMonthlyLossLimitRs ?? 5000) > 0 ? ` and pauses new entries at ${inr(Number(form.icMonthlyLossLimitRs ?? 5000))} monthly loss` : ""}.`
+                  : `You can lose up to ${inr(risk.perDay)} a day.`}
+              </span>
             </p>
             {!form.brokerAccountId && (
               <p className="text-xs text-foreground">
@@ -142,8 +147,8 @@ export function Step4BrokerReview({ form, set, brokers, errors, liveAck, onLiveA
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Risk</h3>
               <EditLink step={2} onGoToStep={onGoToStep} label="risk" />
             </div>
-            <SummaryRow label="Max loss per trade"><span className="text-loss">{inr(risk.perTrade)}</span></SummaryRow>
-            <SummaryRow label="Max loss per day"><span className="text-loss">{inr(risk.perDay)}</span></SummaryRow>
+            <SummaryRow label={risk.perTradeLabel ?? "Max loss per trade"}><span className="text-loss">{risk.perTradeText ?? inr(risk.perTrade)}</span></SummaryRow>
+            <SummaryRow label={risk.perDayLabel ?? "Max loss per day"}><span className="text-loss">{risk.perDayText ?? inr(risk.perDay)}</span></SummaryRow>
             <SummaryRow label={form.type === "STOCK_IRON_CONDOR" ? "Max concurrent condors" : "Max trades per day"}>
               {form.type === "STOCK_IRON_CONDOR" ? (form.icMaxPositions || "2") : (form.maxTradesPerDay || "n/a")}
             </SummaryRow>

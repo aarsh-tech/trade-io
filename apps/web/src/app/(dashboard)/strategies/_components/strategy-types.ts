@@ -232,6 +232,10 @@ export function activePreset(form: StrategyFormState): PresetLevel | null {
 export interface RiskEstimate {
   perTrade: number | null;
   perDay: number | null;
+  perTradeLabel?: string;
+  perTradeText?: string;
+  perDayLabel?: string;
+  perDayText?: string;
   targetPerTrade: number | null;
   /** How the numbers were derived, shown under the summary. */
   basis: string;
@@ -295,15 +299,21 @@ export function estimateRisk(form: StrategyFormState): RiskEstimate {
       };
     }
     case "STOCK_IRON_CONDOR": {
-      const cap = n(form.icMaxCapital) || 100_000;
       const pos = Math.max(1, Math.floor(n(form.icMaxPositions) || 2));
       const book = n(form.icBookProfitPerLot) || 2500;
-      const maxPerTrade = Math.round(cap * 0.12);
+      const otm = n(form.icOtmPct) || 4;
+      const wing = n(form.icWingPct) || 5;
+      const monthlyRaw = form.icMonthlyLossLimitRs ?? "5000";
+      const monthlyLimit = n(monthlyRaw);
       return {
-        perTrade: maxPerTrade,
-        perDay: maxPerTrade * pos,
+        perTrade: null,
+        perDay: monthlyLimit > 0 ? monthlyLimit : null,
+        perTradeLabel: "Stop-loss trigger",
+        perTradeText: `Spot ±${otm}% touch`,
+        perDayLabel: "Monthly loss limit",
+        perDayText: monthlyLimit > 0 ? inr(monthlyLimit) : "Off",
         targetPerTrade: book,
-        basis: `Always-hedged ${form.icOtmPct || 4}% OTM + ${form.icWingPct || 5}% wing condors across up to ${pos} liquid F&O stocks (NRML). Touch-of-short-strike SL, NSE event blackout (${form.icPreEvBlockDays || 10}d), and T-${form.icExitDte || 5} expiry cutoff cap losses while booking ₹${book}/lot and rotating.`,
+        basis: `Hedged ${otm}% OTM + ${wing}% BUY wings across up to ${pos} F&O stock${pos === 1 ? "" : "s"} (NRML). Spot-touch SL exits if price touches ±${otm}%; NSE event blackout (${form.icPreEvBlockDays || 10}d) and T-${form.icExitDte || 5} expiry cutoff stay active while booking ${inr(book)}/lot and rotating.`,
       };
     }
     case "NIFTY_OPTIONS_SCALPER":
