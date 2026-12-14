@@ -217,6 +217,14 @@ const UNCERTAIN_NOT_FOUND_MS = 20_000;
 const ENTRY_FOLLOW_MS = 1000;
 /** A market entry gets this long to fill before what is left of it is cancelled. */
 const ENTRY_FILL_WAIT_MS = 5000;
+/** FADE: skip live entry when bid-ask spread exceeds this % (protects against wide/illiquid spreads). */
+const FADE_MAX_ENTRY_SPREAD_PCT = 0.10;
+/** FADE: marketable LIMIT entry collar (% beyond current bid/ask touch) to cap entry slippage. */
+const FADE_ENTRY_LIMIT_COLLAR_PCT = 0.06;
+/** Marketable LIMIT entry gets this long for its first fill before unfilled remainder is cancelled. */
+const LIMIT_ENTRY_FILL_WAIT_MS = 2500;
+/** Max wait for the pre-entry bid/ask quote read so a slow quote API never stalls an entry. */
+const ENTRY_QUOTE_TIMEOUT_MS = 800;
 /** A stop order rejected or cancelled at the broker is replaced this many times; after that the position is flattened. */
 const MAX_STOP_REPLACEMENTS = 2;
 /** The stop quantity cannot be matched to the position after this many tries: the position is flattened. */
@@ -447,6 +455,8 @@ interface EntryFill {
   qty: number;
   price: number;
   orderId: string;
+  orderType?: 'MARKET' | 'LIMIT';
+  limitPrice?: number;
   /** The order is not final at the broker: part of it may still fill. */
   remainderOpen?: boolean;
   /** When the rest of a still-working entry is cancelled (epoch ms). */
@@ -574,6 +584,24 @@ export function fadeStopPct(
     return Math.min(cfg.stopMaxPct, Math.max(cfg.stopMinPct, atrPct * cfg.stopAtrMult, FADE_FIRST_RANGE_SL_MULT * rangePct));
   }
   return cfg.stopPct;
+}
+
+/** Computes FADE bid-ask spread % and marketable LIMIT collar price from a live quote. */
+export function fadeLimitEntry(
+  quote: { bid: number; ask: number } | null | undefined,
+  side: 'BUY' | 'SELL',
+  tick: number,
+  maxSpreadPct = FADE_MAX_ENTRY_SPREAD_PCT,
+  collarPct = FADE_ENTRY_LIMIT_COLLAR_PCT,
+): { spreadPct: number; tooWide: boolean; limitPrice: number } | null {
+  if (!quote || !(quote.bid > 0) || !(quote.ask > 0) || quote.ask < quote.bid) return null;
+  const spreadPct = ((quote.ask - quote.bid) * 200) / (quote.ask + quote.bid);
+  const touch = side === 'BUY' ? quote.ask : quote.bid;
+  const rawLimit = side === 'BUY' ? touch * (1 + collarPct / 100) : touch * (1 - collarPct / 100);
+  const safeTick = tick > 0 ? tick : 0.05;
+  const limitPrice = roundTo(rawLimit, safeTick, side === 'BUY' ? 'up' : 'down');
+  if (!(limitPrice > 0)) return null;
+  return { spreadPct, tooWide: spreadPct > maxSpreadPct, limitPrice };
 }
 
 /** TREND: from the price to the day low/high, at least TREND_MIN_STOP_PCT away. */
@@ -2899,8 +2927,8 @@ export class StocksInPlayEngine {
     }
 
     // Hard daily cap: re-count today's trades from Zerodha's order book (paper: saved orders) before every entry.
-    // The bid/ask is only recorded for later study, so it is not waited for here; the two checks run together to get the order out sooner.
-    const quoteAtEntry = this.readBidAsk(client, c.symbol);
+    // The bid/ask quote runs in parallel with the book/margin checks; FADE also gates on spread and sets a marketable LIMIT collar.
+    const quoteAtEntry = !state.isPaperTrade ? this.readBidAsk(client, c.symbol) : null;
     const [tradesToday, liveCashNow, margin] = await Promise.all([
       countTodaysTradesForEntry({ prisma: this.prisma, factory: this.factory, strategyId: state.strategyId, brokerAccountId: state.brokerAccountId, isPaper: state.isPaperTrade }),
       this.liveCash(client),
@@ -2914,6 +2942,17 @@ export class StocksInPlayEngine {
     if (tradesToday >= tradeCap) {
       state.tradesToday = Math.max(state.tradesToday, tradesToday);
       this.log(state, `⛔ Daily trade limit reached: ${tradesToday}/${tradeCap} trades${reentry ? ' (re-entries included)' : ''} already taken today. Skipping ${c.symbol}.`);
+      return;
+    }
+
+    const entrySide: 'BUY' | 'SELL' = c.side === 'LONG' ? 'BUY' : 'SELL';
+    const resolvedQuote = fade && !state.isPaperTrade && quoteAtEntry
+      ? await Promise.race([quoteAtEntry, sleep(ENTRY_QUOTE_TIMEOUT_MS).then(() => null)])
+      : null;
+    const collar = fade && !state.isPaperTrade ? fadeLimitEntry(resolvedQuote, entrySide, c.tick) : null;
+    if (collar?.tooWide) {
+      this.log(state, `⏭ ${c.symbol} skipped: bid-ask spread ${collar.spreadPct.toFixed(3)}% (bid ₹${resolvedQuote!.bid.toFixed(2)}, ask ₹${resolvedQuote!.ask.toFixed(2)}) > ${FADE_MAX_ENTRY_SPREAD_PCT.toFixed(2)}% cap — protecting against slippage.`);
+      logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: cfg.setup, event: 'SKIP_WIDE_SPREAD', symbol: c.symbol, side: c.side, bid: resolvedQuote!.bid, ask: resolvedQuote!.ask, spreadPct: collar.spreadPct, isPaper: state.isPaperTrade });
       return;
     }
 
@@ -2958,7 +2997,6 @@ export class StocksInPlayEngine {
                 : `🚀 ${c.symbol} broke its first-candle high ₹${c.level} at ₹${ltp.toFixed(2)} after the oversold turn-up — buying ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
               : `🚀 ${c.symbol} broke ₹${c.level.toFixed(2)} at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`);
 
-    const entrySide: 'BUY' | 'SELL' = c.side === 'LONG' ? 'BUY' : 'SELL';
     let fill: EntryFill | null;
     if (state.isPaperTrade) {
       if (reentry) state.reentriesToday++;
@@ -2977,13 +3015,13 @@ export class StocksInPlayEngine {
       if (run) this.noteRunSent(state, c.symbol);
       state.enteringSymbol = normalizeSymbol(c.symbol);
       try {
-        fill = await this.placeLiveEntry(state, client, c, entrySide, qty, ltp);
+        fill = await this.placeLiveEntry(state, client, c, entrySide, qty, ltp, collar?.limitPrice);
       } finally {
         state.enteringSymbol = null;
       }
       if (!fill) return;
     }
-    await this.afterEntryFill(state, client, c, fill, now, quoteAtEntry);
+    await this.afterEntryFill(state, client, c, fill, now, resolvedQuote ? Promise.resolve(resolvedQuote) : quoteAtEntry);
   }
 
   /** Books a confirmed entry fill: the position, its stop and target, and (live) the exchange stop order. */
@@ -3047,7 +3085,7 @@ export class StocksInPlayEngine {
     } else {
       // The reply was lost, so the gateway never saved this order; without a row a restart could not re-adopt the position.
       if (fill.replyLost && fill.orderId !== 'UNKNOWN') {
-        await this.orderGateway.recordEngineOrder({ userId: state.userId, accountId: state.brokerAccountId, strategyId: state.strategyId, executionId: state.executionId, symbol: c.symbol, exchange: 'NSE', side: entrySide, orderType: 'MARKET', product: 'MIS', qty: fill.qty, price: fill.price, brokerOrderId: fill.orderId, status: 'COMPLETE', isPaper: false }).catch(() => undefined);
+        await this.orderGateway.recordEngineOrder({ userId: state.userId, accountId: state.brokerAccountId, strategyId: state.strategyId, executionId: state.executionId, symbol: c.symbol, exchange: 'NSE', side: entrySide, orderType: fill.orderType ?? 'MARKET', product: 'MIS', qty: fill.qty, price: fill.limitPrice ?? fill.price, brokerOrderId: fill.orderId, status: 'COMPLETE', isPaper: false }).catch(() => undefined);
       }
       await this.armStopLoss(state, p);
       if (!p.slOrderId) {
@@ -3087,15 +3125,21 @@ export class StocksInPlayEngine {
     } catch { /* recording must not disturb trading */ }
   }
 
-  /** MARKET order through the gateway, then the real fill from the order book. Null when nothing filled or the outcome is unknown. */
-  private async placeLiveEntry(state: EngineState, client: any, c: Candidate, side: 'BUY' | 'SELL', qty: number, ltp: number): Promise<EntryFill | null> {
+  /** Entry order through the gateway (LIMIT collar when bid/ask is available, else MARKET), then real fill. */
+  private async placeLiveEntry(state: EngineState, client: any, c: Candidate, side: 'BUY' | 'SELL', qty: number, ltp: number, limitPrice?: number): Promise<EntryFill | null> {
     const symbol = c.symbol;
     const kite = client['kite'] || client;
+    const useLimit = typeof limitPrice === 'number' && limitPrice > 0;
+    const orderType: 'LIMIT' | 'MARKET' = useLimit ? 'LIMIT' : 'MARKET';
+    const orderParams: OrderParams = useLimit
+      ? { symbol, exchange: 'NSE', product: 'MIS', qty, side, orderType: 'LIMIT', price: limitPrice, intent: 'ENTRY' }
+      : { symbol, exchange: 'NSE', product: 'MIS', qty, side, orderType: 'MARKET', intent: 'ENTRY' };
+    const fillWaitMs = useLimit ? LIMIT_ENTRY_FILL_WAIT_MS : ENTRY_FILL_WAIT_MS;
     let orderId: string;
     let replyLost = false;
     const t0 = Date.now();
     try {
-      orderId = await this.placeOrder(state, { symbol, exchange: 'NSE', product: 'MIS', qty, side, orderType: 'MARKET', intent: 'ENTRY' }, ltp);
+      orderId = await this.placeOrder(state, orderParams, ltp);
     } catch (e: any) {
       this.log(state, `❌ Entry order for ${symbol} failed: ${e?.message || e}`);
       if (isDefiniteRefusal(e)) return null;
@@ -3113,18 +3157,18 @@ export class StocksInPlayEngine {
 
     // Returns at the first fill, so even a part-filled position gets its stop at once; the rest is followed by managePosition.
     const placedAt = Date.now();
-    let order = await this.awaitFirstFill(client, orderId, ENTRY_FILL_WAIT_MS);
+    let order = await this.awaitFirstFill(client, orderId, fillWaitMs);
     const seenMs = Date.now() - t0;
     const viaPush = !!order && order === this.pushedOrder(orderId);
-    logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: state.config.setup, event: 'ENTRY_TIMING', symbol, orderId, sentMs, seenMs, viaPush, replyLost, isPaper: state.isPaperTrade });
+    logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: state.config.setup, event: 'ENTRY_TIMING', symbol, orderId, orderType, limitPrice: useLimit ? limitPrice : null, sentMs, seenMs, viaPush, replyLost, isPaper: state.isPaperTrade });
     if (order && order.filledQty === 0 && !isFinalOrder(order)) {
-      this.log(state, `⏳ Entry ${orderId} still ${order.status} with nothing filled — cancelling it.`);
+      this.log(state, `⏳ Entry ${orderId} (${orderType}${useLimit ? ` ₹${limitPrice!.toFixed(2)}` : ''}) still ${order.status} with nothing filled — cancelling it.`);
       order = (await this.cancelOrderUntilFinal(client, orderId)) ?? order;
     }
     if (order && order.filledQty > 0 && order.avgPrice > 0) {
       const remainderOpen = !isFinalOrder(order);
-      this.log(state, `✅ Entry ${orderId} filled ${order.filledQty}/${qty} @ ₹${order.avgPrice.toFixed(2)} (${order.status}) | order accepted in ${sentMs} ms, fill seen after ${seenMs} ms${viaPush ? ' (websocket)' : ''}${remainderOpen ? ' | the rest is still working and is followed up' : ''}`);
-      return { qty: order.filledQty, price: order.avgPrice, orderId, remainderOpen, cancelAfter: placedAt + ENTRY_FILL_WAIT_MS, replyLost };
+      this.log(state, `✅ Entry ${orderId} (${orderType}${useLimit ? ` ₹${limitPrice!.toFixed(2)}` : ''}) filled ${order.filledQty}/${qty} @ ₹${order.avgPrice.toFixed(2)} (${order.status}) | order accepted in ${sentMs} ms, fill seen after ${seenMs} ms${viaPush ? ' (websocket)' : ''}${remainderOpen ? ' | the rest is still working and is followed up' : ''}`);
+      return { qty: order.filledQty, price: order.avgPrice, orderId, orderType, limitPrice: useLimit ? limitPrice : undefined, remainderOpen, cancelAfter: placedAt + fillWaitMs, replyLost };
     }
     if (order && (order.status === 'REJECTED' || order.status === 'CANCELLED')) {
       this.log(state, `❌ Entry ${orderId} ${order.status}${order.message ? `: ${order.message}` : ''}. Not counted as a trade.`);
@@ -3136,7 +3180,7 @@ export class StocksInPlayEngine {
     const held = side === 'BUY' ? pos.netQty : -pos.netQty;
     if (held > 0 && avg > 0) {
       this.log(state, `✅ Entry ${orderId} confirmed from positions: ${held} qty @ ₹${avg.toFixed(2)}`);
-      return { qty: held, price: avg, orderId, remainderOpen: !(order && isFinalOrder(order)), cancelAfter: placedAt + ENTRY_FILL_WAIT_MS, replyLost };
+      return { qty: held, price: avg, orderId, orderType, limitPrice: useLimit ? limitPrice : undefined, remainderOpen: !(order && isFinalOrder(order)), cancelAfter: placedAt + fillWaitMs, replyLost };
     }
     this.markEntryUncertain(state, { symbol, side: c.side, qty, orderId, replyLost, candidate: c }, `🚨 Entry ${orderId} for ${symbol} could not be confirmed (order ${order?.status ?? 'not found'}, position ${pos.netQty}). Blocking new entries and watching it.`);
     return null;

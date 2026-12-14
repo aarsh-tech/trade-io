@@ -1410,3 +1410,39 @@ describe('OI build-up live (OI_LIVE)', () => {
     expect(late.s.completeReason).toMatch(/no trade today/);
   });
 });
+
+describe('FADE spread guard and marketable LIMIT collar', () => {
+  it('skips entry when live bid-ask spread exceeds 0.10%', async () => {
+    const w = makeWorld();
+    w.client.kite.getQuote = async () => ({ 'NSE:ABC': { depth: { buy: [{ price: 100.0 }], sell: [{ price: 100.2 }] } } });
+    const s = makeState(w);
+    const p = await enter(w, s);
+    expect(p).toBeUndefined();
+    expect(w.entryOrders()).toHaveLength(0);
+    expect(s.tradesToday).toBe(0);
+    expect(s.logs.some((l: string) => /0\.10% cap/.test(l))).toBe(true);
+  });
+
+  it('places a LIMIT collar order when live bid-ask spread is within 0.10%', async () => {
+    const w = makeWorld({ entryFill: 99.9 });
+    w.client.kite.getQuote = async () => ({ 'NSE:ABC': { depth: { buy: [{ price: 100.0 }], sell: [{ price: 100.05 }] } } });
+    const s = makeState(w);
+    const p = await enter(w, s);
+    expect(p).toBeDefined();
+    expect(w.entryOrders()).toHaveLength(1);
+    expect(w.entryOrders()[0]).toMatchObject({ symbol: 'ABC', side: 'SELL', orderType: 'LIMIT', price: 99.9 });
+    expect(w.workingStops()).toHaveLength(1);
+    expect(s.tradesToday).toBe(1);
+  });
+
+  it('cancels an unfilled LIMIT collar entry without counting a trade', async () => {
+    const w = makeWorld({ entryStatus: 'OPEN', entryPartial: 0 });
+    w.client.kite.getQuote = async () => ({ 'NSE:ABC': { depth: { buy: [{ price: 100.0 }], sell: [{ price: 100.05 }] } } });
+    const s = makeState(w);
+    const p = await enter(w, s);
+    expect(p).toBeUndefined();
+    expect(w.b.cancels).toBeGreaterThanOrEqual(1);
+    expect(s.positions).toHaveLength(0);
+    expect(s.tradesToday).toBe(0);
+  });
+});
