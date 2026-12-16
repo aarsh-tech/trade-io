@@ -182,6 +182,20 @@ const RUN_CUM_CANDLES = (RUN_LAST_CANDLE_HHMM - (9 * 60 + 15)) / 5 + 1;
 const RUN_MAX_SHORTLIST = 12;
 /** FADE long: after the oversold turn-up, the first-candle high must break within this long. */
 const FADE_LONG_BREAK_WINDOW_MS = 30 * 60_000;
+/**
+ * Tight 5-day range breakdown short fallback (rangeFallback; default on for FADE): activates ONLY after FADE finishes
+ * with 0 trades today (0 candidates at 09:20 or all candidates traded/expired unfilled), watching until 13:00 IST.
+ * Causal 550-session backtest (Rs500 risk, 1.5% SL, BE-Only +0.2R@+1R, 15:05 square-off): +Rs4,767 (0.03% slip) /
+ * +Rs3,796 (0.06% slip) over 77 trades, positive across Y1 (+2k), Y2 (+1k), and New (+1k).
+ */
+const RANGE_FB_SESSIONS = 5;
+const RANGE_FB_MAX_RANGE_PCT = 3.5;
+const RANGE_FB_MIN_VOL_PACE = 1.5;
+const RANGE_FB_STOP_PCT = 1.5;
+const RANGE_FB_LAST_CANDLE_HHMM = 12 * 60 + 55;
+const RANGE_FB_MAX_SHORTLIST = 15;
+const RANGE_FB_MIN_CIRCUIT_ROOM = 0.015;
+const MINUTES_PER_SESSION = 375;
 /** Retry a failed breakeven SL modification after this long. */
 const BREAKEVEN_RETRY_MS = 10_000;
 /** FADE profit lock after breakeven, as [profit reached in R, profit locked in R]. Backtest: same total as without
@@ -290,6 +304,8 @@ interface ResolvedConfig {
   fadeReentries: number;
   /** FADE: when the 09:20 scan finds no candidate at all, start the user's Intraday Stock Picker for the rest of the day. */
   pickerFallback: boolean;
+  /** FADE: when Fade finishes with 0 trades today (at 09:20 or after candidates expire), short tight 5-day range breakdowns until 13:00. */
+  rangeFallback: boolean;
   /** FADE: the run-up short add-on (RUN_MIN_UP_PCT), its own extra trade a day. See checkRunSignals. */
   runShort: boolean;
   stopLossRs: number;
@@ -322,6 +338,11 @@ interface Baseline {
   first?: { o: number; h: number; l: number; c: number; v: number };
   /** Run-up short: average volume from 09:15 through each 5m candle up to 10:10 (RUN_CUM_CANDLES values) over the previous sessions. */
   avgCumVol?: number[];
+  /** Tight 5-day range breakdown fallback: prior 5-session low, high, range %, and 10-session average full-day volume. */
+  range5Low?: number;
+  range5High?: number;
+  range5Pct?: number;
+  avgDayVol?: number;
 }
 
 interface Candidate {
@@ -358,6 +379,8 @@ interface Candidate {
   wickSl?: number | null;
   /** A run-up short add-on entry (its own trade slot). */
   run?: boolean;
+  /** Tight 5-day range breakdown fallback entry (uses RANGE_FB_STOP_PCT and same 1-trade Fade cap). */
+  rangeFallback?: boolean;
 }
 
 interface OpenPosition {
@@ -407,7 +430,20 @@ interface OpenPosition {
   alerted?: Set<string>;
   /** Opened by the run-up short add-on (no fade re-entry after it). */
   run?: boolean;
+  /** Opened by Tight 5-day range breakdown fallback (no fade re-entry after it). */
+  rangeFallback?: boolean;
 }
+
+/** FADE Tight 5-day range breakdown fallback: watches after Fade finishes with 0 trades today until 13:00. */
+interface RangeWatch {
+  active: boolean;
+  done: boolean;
+  checkedThrough: number;
+  loggedStart: boolean;
+  screen?: { target: number; list: RangeScreened[] } | null;
+}
+
+interface RangeScreened { sym: string; pace: number; lo5: number; rng5Pct: number; upper: number; lower: number }
 
 /** FADE run-up short add-on: the day's watch. */
 interface RunWatch {
@@ -495,6 +531,8 @@ interface EngineState {
   reentriesToday: number;
   /** FADE run-up short add-on watch (null = off). */
   run?: RunWatch | null;
+  /** FADE Tight 5-day range breakdown fallback watch (null = off). */
+  rangeWatch?: RangeWatch | null;
   /** Run-up add-on entries sent today (counted when sent: an unconfirmed or rejected one still uses the add-on's trade). */
   runTradesToday?: number;
   /** Run-up add-on positions actually opened today: these are the trades not counted against the fade's maxPositions. */
@@ -734,6 +772,7 @@ export class StocksInPlayEngine {
       reentry: null,
       reentriesToday: 0,
       run: config.runShort ? { done: false, checkedThrough: 0, hist: new Map(), loggedWaiting: false } : null,
+      rangeWatch: config.rangeFallback ? { active: false, done: false, checkedThrough: 0, loggedStart: false } : null,
       runTradesToday: 0,
       runBooked: 0,
       winsToday: 0,
@@ -789,7 +828,11 @@ export class StocksInPlayEngine {
           : ' | Profit lock: +0.4R at +1.5R, +1.4R at +2.5R';
       this.log(state, `▶ In-play Fade (${config.allowLongs ? 'short + long' : 'short'}) started | ${mode}`);
       this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close${config.maxGapPct > 0 ? ` (gap <= ${config.maxGapPct}%)` : ''} and whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} where MFI, Stochastic or CMF turns down from overbought (if > ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}% off day's high, wait for a red 5m close below VWAP and prior bar low up to ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)}) | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${profitLockDesc}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ₹${config.stopLossRs} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
-      if (config.pickerFallback) this.log(state, `⚙ No candidate at 09:20 → your Intraday Stock Picker (EMA-VWAP) runs for the rest of the day instead (still 1 trade/day: the fade has none that day)`);
+      if (config.rangeFallback) {
+        this.log(state, `⚙ Fallback (when Fade finishes with 0 trades today): short tight 5-day range breakdowns (5D range <= ${RANGE_FB_MAX_RANGE_PCT}%, 5m close < 5D low, vol pace >= ${RANGE_FB_MIN_VOL_PACE}x, up to ${hhmmText(RANGE_FB_LAST_CANDLE_HHMM + 5)} close) | Stop ${RANGE_FB_STOP_PCT}% | Same BE lock & 15:05 exit (max ${config.maxPositions} trade/day).`);
+      } else if (config.pickerFallback) {
+        this.log(state, `⚙ No candidate at 09:20 → your Intraday Stock Picker (EMA-VWAP) runs for the rest of the day instead (still 1 trade/day: the fade has none that day)`);
+      }
       if (config.allowLongs) this.log(state, `⚙ Longs: stocks that opened BELOW yesterday's close with the same volume | on an oversold turn-up (MFI, Stochastic or CMF) from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)}, BUY only when price breaks the first 5m candle's high within 30 min | same stop, target and stop ladder | ${config.maxPositions} trade(s) a day over both sides: the first entry, short or long, takes it`);
       if (config.runShort) this.log(state, `⚙ Run-up short add-on: any liquid stock up >= ${RUN_MIN_UP_PCT}% from today's open with >= ${RUN_MIN_VOL_X}x its usual volume so far | SHORT on the same overbought rollover on a 5m close from 09:30 to 10:15 | same stop, target and stop ladder | ${RUN_MAX_TRADES} extra trade a day, on top of the fade's ${config.maxPositions}`);
     } else if (config.setup === 'TREND') {
@@ -886,6 +929,7 @@ export class StocksInPlayEngine {
       fadeReentries: fade ? Math.min(FADE_MAX_REENTRIES, Math.floor(numOrZero(raw.fadeReentries, 0))) : 0,
       wickStopMaxPct: fade ? Math.min(6, numOrZero(raw.wickStopMaxPct, 0)) : 0,
       pickerFallback: fade && raw.pickerFallback !== false,
+      rangeFallback: fade && raw.rangeFallback !== false && raw.pickerFallback !== false,
       runShort: fade && raw.runShort === true,
       stopLossRs,
       maxPositions: perSideTrades,
@@ -1151,15 +1195,25 @@ export class StocksInPlayEngine {
       const sessionOver = hhmm >= SQUARE_OFF_HHMM;
       // FADE run-up short add-on: its own 09:30..10:15 closes, whether or not the fade has candidates or a trade.
       if (fade && state.run && !state.run.done && state.baselines && !sessionOver) await this.checkRunSignals(state, client, new Date());
+      if (fade && state.rangeWatch?.active && !state.rangeWatch.done && state.baselines && !sessionOver) {
+        await this.checkRangeFallbackSignals(state, client, new Date());
+      }
       // FADE only signals on the 09:20..10:00 closes, TREND on 09:25..14:30; started (or still without candidates) after that, nothing is left today.
       const windowOver = !state.candidates && ((fade && hhmm >= FADE_LAST_CANDLE_HHMM + 7) || (trend && hhmm >= TREND_LAST_CANDLE_HHMM + 7));
       if (sessionOver) {
         if (state.positions.length === 0) state.completeReason = `🏁 Session over (15:05). Strategy completed for today.`;
       } else if (windowOver) {
         if (state.positions.length === 0 && !state.completeReason) {
-          state.completeReason = fade
+          this.finishOrActivateRangeFallback(
+            state,
+            fade
               ? `🏁 The fade window (09:20–${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} closes) is over for today. Strategy completed.`
-              : `🏁 The crossover window (09:25–14:30 closes) is over for today. Strategy completed.`;
+              : `🏁 The crossover window (09:25–14:30 closes) is over for today. Strategy completed.`,
+            now,
+          );
+          if (fade && state.rangeWatch?.active && !state.rangeWatch.done && state.baselines) {
+            await this.checkRangeFallbackSignals(state, client, new Date());
+          }
         }
       } else if (state.oiLive) {
         // OI_LIVE: the OI board's minute readings; the baselines only give the tick size.
@@ -1171,7 +1225,7 @@ export class StocksInPlayEngine {
           state.candidatesTriedAt = now.getTime();
           await this.buildCandidates(state, client, now);
         }
-        if (state.candidates) {
+        if (state.candidates && !state.rangeWatch?.active) {
           if (fade) {
             await this.checkFadeSignals(state, client, new Date());
             if (state.config.allowLongs) await this.checkFadeLongBreaks(state, client, new Date());
@@ -1317,7 +1371,8 @@ export class StocksInPlayEngine {
     try {
       const cached = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, Baseline>;
       const map = new Map(Object.entries(cached));
-      if (map.size > 0) {
+      const sample = map.values().next().value;
+      if (map.size > 0 && typeof sample?.range5Low === 'number' && typeof sample?.avgDayVol === 'number') {
         ctx.log(`📦 Loaded today's volume baselines from cache (${map.size} stocks).`);
         // A cache written before 09:20 has no first candle; it is read from quotes at 09:20.
         return map;
@@ -1365,21 +1420,21 @@ export class StocksInPlayEngine {
     return out;
   }
 
-  /** Previous sessions' first-candle volume, 14-day ATR and traded value from 5m candles; plus today's first candle. */
+  /** Previous sessions' first-candle volume, 14-day ATR, traded value, and 5-day range / avg daily volume from 5m candles. */
   private baselineFrom(raw: any[], today: string, tick: number): Baseline | null {
-    const days = new Map<string, { first: number | null; h: number; l: number; c: number; value: number; f?: any; vols: number[] }>();
+    const days = new Map<string, { first: number | null; h: number; l: number; c: number; value: number; dayVol: number; f?: any; vols: number[] }>();
     for (const k of raw || []) {
       const d = new Date(k.date);
       const dayStr = getIstDateStr(d);
       const hhmm = getIstHhmm(d);
       if (hhmm < 9 * 60 + 15 || hhmm >= 15 * 60 + 30) continue;
       let r = days.get(dayStr);
-      if (!r) { r = { first: null, h: -Infinity, l: Infinity, c: 0, value: 0, vols: new Array(RUN_CUM_CANDLES).fill(0) }; days.set(dayStr, r); }
+      if (!r) { r = { first: null, h: -Infinity, l: Infinity, c: 0, value: 0, dayVol: 0, vols: new Array(RUN_CUM_CANDLES).fill(0) }; days.set(dayStr, r); }
       const o = Number(k.open), h = Number(k.high), l = Number(k.low), c = Number(k.close), v = Number(k.volume) || 0;
       if (hhmm === 9 * 60 + 15) { r.first = v; r.f = { o, h, l, c, v }; }
       const slot = (hhmm - (9 * 60 + 15)) / 5;
       if (Number.isInteger(slot) && slot < RUN_CUM_CANDLES) r.vols[slot] = v;
-      r.h = Math.max(r.h, h); r.l = Math.min(r.l, l); r.c = c; r.value += c * v;
+      r.h = Math.max(r.h, h); r.l = Math.min(r.l, l); r.c = c; r.value += c * v; r.dayVol += v;
     }
     const prior = Array.from(days.keys()).filter((d) => d < today).sort();
     if (prior.length < BASELINE_SESSIONS - 2) return null;
@@ -1394,6 +1449,12 @@ export class StocksInPlayEngine {
     if (trN < 8) return null;
     const last = days.get(prior[prior.length - 1])!;
     const todayRow = days.get(today);
+    const last5 = prior.slice(-RANGE_FB_SESSIONS).map((d) => days.get(d)!);
+    const range5Low = Math.min(...last5.map((r) => r.l));
+    const range5High = Math.max(...last5.map((r) => r.h));
+    const range5Pct = range5Low > 0 ? ((range5High - range5Low) / range5Low) * 100 : Infinity;
+    const dayVolSessions = prior.slice(-BASELINE_SESSIONS).map((d) => days.get(d)!.dayVol);
+    const avgDayVol = dayVolSessions.reduce((a, b) => a + b, 0) / Math.max(1, dayVolSessions.length);
     // Run-up short: the usual volume from 09:15 through each 5m candle, over the same sessions as the first-candle average.
     const cumSessions = prior.slice(-BASELINE_SESSIONS).map((d) => days.get(d)!).filter((r) => !!r.first);
     const avgCumVol = Array.from({ length: RUN_CUM_CANDLES }, (_, j) =>
@@ -1405,6 +1466,10 @@ export class StocksInPlayEngine {
       prevClose: last.c,
       tick,
       avgCumVol,
+      range5Low,
+      range5High,
+      range5Pct,
+      avgDayVol,
       ...(todayRow?.f ? { first: todayRow.f } : {}),
     };
   }
@@ -1526,6 +1591,10 @@ export class StocksInPlayEngine {
         : trend
           ? `📭 No first 5m candle could be read for the ${eligible.length} liquid stocks — nothing to watch today.`
           : `📭 No stock in play today (no first candle >= ${cfg.minRvol}x its usual volume in the ${eligible.length} liquid stocks${cfg.allowLongs ? '' : ' with a red candle'}).`);
+      if (fade && cfg.rangeFallback) {
+        this.finishOrActivateRangeFallback(state, `🏁 Nothing to trade today. Strategy completed.`, now);
+        return;
+      }
       if (fade && cfg.pickerFallback && state.positions.length === 0 && this.fadeTrades(state) === 0) await this.startPickerFallback(state);
       if (state.positions.length === 0) state.completeReason = `🏁 Nothing to trade today. Strategy completed.`;
       return;
@@ -1711,15 +1780,16 @@ export class StocksInPlayEngine {
     const armed = state.candidates.some((c) => !c.done && c.armedUntil > 0);
 
     if (hitCap || (live.length === 0 && baseWindowExpired)) {
-      if (state.positions.length === 0 && !state.completeReason && !armed) {
-        state.completeReason = hitCap
+      if (!armed) {
+        const reason = hitCap
           ? `⛔ Max ${cfg.maxPositions} trade(s) done for today. Strategy completed.`
           : `🏁 No ${cfg.allowLongs ? 'fade setup' : 'overbought rollover'} in the candidates by the ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} close — no ${state.tradesToday > 0 ? 'more fade trades' : 'fade trade'} today. Strategy completed.`;
+        this.finishOrActivateRangeFallback(state, reason, now);
       }
       return;
     }
     if (live.length === 0) {
-      if (state.positions.length === 0 && !state.completeReason && !armed) state.completeReason = `🏁 Every fade candidate has been traded or dropped. Strategy completed.`;
+      if (!armed) this.finishOrActivateRangeFallback(state, `🏁 Every fade candidate has been traded or dropped. Strategy completed.`, now);
       return;
     }
 
@@ -1879,9 +1949,184 @@ export class StocksInPlayEngine {
       if (c.ltp === null || now.getTime() - c.ltpAt > 10_000 || c.ltp < c.level) continue;
       await this.enterTrade(state, client, c, now);
     }
-    if (state.positions.length === 0 && !state.completeReason && state.candidates.every((c) => c.done) && getIstHhmm(now) >= FADE_LAST_CANDLE_HHMM + 5) {
-      state.completeReason = `🏁 Every fade candidate has been traded or dropped. Strategy completed.`;
+    if (state.candidates.every((c) => c.done) && getIstHhmm(now) >= FADE_LAST_CANDLE_HHMM + 5) {
+      this.finishOrActivateRangeFallback(state, `🏁 Every fade candidate has been traded or dropped. Strategy completed.`, now);
     }
+  }
+
+  /** Completes the FADE day or hands over to Tight 5-Day Range Breakdown fallback when 0 Fade trades occurred. */
+  private finishOrActivateRangeFallback(state: EngineState, reason: string, now: Date) {
+    if (state.positions.length > 0 || state.completeReason) return;
+    const rw = state.rangeWatch;
+    if (
+      state.config.setup === 'FADE'
+      && state.config.rangeFallback
+      && rw
+      && !rw.done
+      && this.fadeTrades(state) === 0
+      && !state.uncertainEntry
+      && !state.reentry
+    ) {
+      if (getIstHhmm(now) <= RANGE_FB_LAST_CANDLE_HHMM + 7) {
+        rw.active = true;
+        if (!rw.loggedStart) {
+          rw.loggedStart = true;
+          this.log(state, `🔀 No Fade trade today → activating Tight 5D Range Breakdown fallback (5D range <= ${RANGE_FB_MAX_RANGE_PCT}%, close < 5D low, vol pace >= ${RANGE_FB_MIN_VOL_PACE}x) until ${hhmmText(RANGE_FB_LAST_CANDLE_HHMM + 5)}.`);
+        }
+        return;
+      }
+      rw.done = true;
+      rw.active = false;
+    }
+    state.completeReason = reason;
+  }
+
+  /** Tight 5-day range breakdown short fallback: scans liquid <= 3.5% range stocks on every 5m close up to 13:00. */
+  private async checkRangeFallbackSignals(state: EngineState, client: any, now: Date) {
+    const rw = state.rangeWatch;
+    if (!rw || !rw.active || rw.done || state.stopping) return;
+    const cfg = state.config;
+    if (state.positions.length > 0 || this.fadeTrades(state) >= cfg.maxPositions) {
+      rw.done = true;
+      rw.active = false;
+      return;
+    }
+    const nowMs = now.getTime();
+    const scanStartedAt = Date.now();
+    const dayOpenMs = new Date(`${getIstDateStr(now)}T09:15:00.000+05:30`).getTime();
+    const lastStart = dayOpenMs + (RANGE_FB_LAST_CANDLE_HHMM - FADE_FIRST_CANDLE_HHMM) * 60_000;
+    const hhmmOf = (ms: number) => { const m = getIstHhmm(new Date(ms)); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
+    if (rw.checkedThrough >= lastStart || nowMs > lastStart + FIVE_MIN_MS + FADE_CANDLE_WAIT_MS) {
+      rw.done = true;
+      rw.active = false;
+      if (state.positions.length === 0 && !state.completeReason) {
+        state.completeReason = `🏁 Tight 5D range breakdown fallback window (until ${hhmmText(RANGE_FB_LAST_CANDLE_HHMM + 5)} close) is over — no trade today. Strategy completed.`;
+      }
+      return;
+    }
+    const closedStart = Math.floor((nowMs - FADE_SETTLE_MS) / FIVE_MIN_MS) * FIVE_MIN_MS - FIVE_MIN_MS;
+    if (closedStart < dayOpenMs) return;
+    const target = Math.min(closedStart, lastStart);
+    if (rw.checkedThrough >= target) return;
+    const closeMs = target + FIVE_MIN_MS;
+    if (nowMs - closeMs > FADE_MAX_ENTRY_DELAY_MS) {
+      rw.checkedThrough = target;
+      this.log(state, `⏭ Range fallback: the ${hhmmOf(closeMs)} close was seen over ${FADE_MAX_ENTRY_DELAY_MS / 60_000} min late — waiting for the next close.`);
+      return;
+    }
+    if (state.uncertainEntry) return;
+
+    const elapsedMin = Math.max(5, Math.round((closeMs - dayOpenMs) / 60_000));
+    const base = state.baselines!;
+    const kite = client['kite'] || client;
+    const held = new Set(state.positions.map((p) => normalizeSymbol(p.symbol)));
+    const surv = state.surveillance;
+    const pool = Array.from(base.entries()).filter(([s, b]) =>
+      b.avgValueCr >= cfg.minAvgValueCr
+      && b.prevClose >= cfg.minPrice
+      && (b.range5Pct ?? Infinity) <= RANGE_FB_MAX_RANGE_PCT
+      && (b.range5Low ?? 0) > 0
+      && (b.avgDayVol ?? 0) > 0
+      && !state.tradedSymbols.has(s)
+      && !held.has(s)
+      && !surv?.bySymbol.has(s));
+
+    if (pool.length === 0) {
+      rw.checkedThrough = target;
+      return;
+    }
+
+    if (rw.screen?.target !== target) {
+      const list = await this.rangeScreen(state, kite, pool, elapsedMin);
+      if (!list) return;
+      rw.screen = { target, list };
+    }
+    const shortlist = rw.screen.list.slice(0, RANGE_FB_MAX_SHORTLIST);
+    if (shortlist.length === 0) {
+      rw.checkedThrough = target;
+      return;
+    }
+
+    const from = new Date(dayOpenMs);
+    const signals: { s: RangeScreened; candles: FadeCandle[]; idx: number; pace: number }[] = [];
+    let waiting = false;
+    for (let i = 0; i < shortlist.length; i += 3) {
+      await Promise.all(shortlist.slice(i, i + 3).map(async (s) => {
+        try {
+          const candles = toCompletedCandles(await client.getHistoricalData(s.sym, 'NSE', '5minute', from, new Date()), Date.now());
+          const idx = candles.findIndex((k) => k.t === target);
+          if (idx < 0) { waiting = true; return; }
+          const today = candles.filter((k) => k.t >= dayOpenMs && k.t <= target);
+          if (today.length === 0) return;
+          const k = candles[idx];
+          const cumVol = today.reduce((sum, x) => sum + x.v, 0);
+          const pace = (cumVol / (elapsedMin / MINUTES_PER_SESSION)) / base.get(s.sym)!.avgDayVol!;
+          if (k.c < s.lo5 && pace >= RANGE_FB_MIN_VOL_PACE) signals.push({ s, candles, idx, pace });
+        } catch (e: any) {
+          this.logger.warn(`[${state.strategyId}] ${s.sym} 5m history failed (range fallback): ${e?.message || e}`);
+          waiting = true;
+        }
+      }));
+    }
+    if (waiting && signals.length === 0 && nowMs - closeMs < FADE_CANDLE_WAIT_MS) return;
+    rw.checkedThrough = target;
+    if (signals.length === 0) return;
+
+    signals.sort((a, b) => b.pace - a.pace);
+    for (const g of signals) {
+      if (state.positions.length > 0 || this.fadeTrades(state) >= cfg.maxPositions || state.stopping || state.uncertainEntry) break;
+      if (nowMs + (Date.now() - scanStartedAt) - closeMs > FADE_MAX_ENTRY_DELAY_MS) {
+        this.log(state, `⏭ ${g.s.sym} tight 5D breakdown signal is over ${FADE_MAX_ENTRY_DELAY_MS / 60_000} min old — not entering late.`);
+        break;
+      }
+      const k = g.candles[g.idx];
+      const f = g.candles[0];
+      this.log(state, `📉 [5D RANGE BREAKDOWN] ${g.s.sym} ${hhmmOf(closeMs)} close ₹${k.c} < 5D low ₹${g.s.lo5.toFixed(2)} (5D range ${g.s.rng5Pct.toFixed(1)}%), volume pace ${g.pace.toFixed(1)}x usual`);
+      logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: 'FADE', event: 'RANGE_FALLBACK_SIGNAL', symbol: g.s.sym, side: 'SHORT', candle: k, lo5: g.s.lo5, rng5Pct: g.s.rng5Pct, pace: g.pace, isPaper: state.isPaperTrade });
+      const b = base.get(g.s.sym)!;
+      const cand: Candidate = {
+        symbol: g.s.sym, side: 'SHORT', level: g.s.lo5, stopDist: 0, rvol: g.pace, tick: b.tick || 0.05,
+        first: { o: f.o, h: f.h, l: f.l, c: f.c, v: f.v }, ltp: null, ltpAt: 0, done: false,
+        candles: g.candles, candlesAt: Date.now(), checkedThrough: k.t, armedUntil: 0, stopLevel: 0, crossSeen: new Set(),
+        upperCircuit: g.s.upper, lowerCircuit: g.s.lower, rangeFallback: true,
+      };
+      try { await this.tickerService.subscribeSymbol(state.brokerAccountId, cand.symbol); state.subscribed.add(cand.symbol); } catch { /* REST prices cover it */ }
+      state.marginCheck = this.checkMargins(state, client, [{ symbol: cand.symbol, side: 'SHORT', price: k.c, tick: cand.tick }]).catch(() => undefined);
+      await this.refreshCandidateLtp(state, client, cand);
+      await this.enterTrade(state, client, cand, now);
+    }
+    if (state.positions.length > 0 || this.fadeTrades(state) >= cfg.maxPositions) {
+      rw.done = true;
+      rw.active = false;
+    }
+  }
+
+  /** Tight 5D breakdown quote screen: stocks near/below 5-day low on elevated pace, excluding stocks near lower circuit. */
+  private async rangeScreen(state: EngineState, kite: any, pool: [string, Baseline][], elapsedMin: number): Promise<RangeScreened[] | null> {
+    const screened: RangeScreened[] = [];
+    for (let i = 0; i < pool.length; i += 500) {
+      const part = pool.slice(i, i + 500);
+      let q: Record<string, any>;
+      try {
+        q = await kite.getQuote(part.map(([s]) => `NSE:${s}`));
+      } catch (e: any) {
+        this.logger.warn(`[${state.strategyId}] Range fallback quotes failed: ${e?.message || e}`);
+        return null;
+      }
+      for (const [sym, b] of part) {
+        const x = q[`NSE:${sym}`];
+        const last = Number(x?.last_price) || 0, vol = Number(x?.volume) || 0;
+        if (!(last > 0) || !(vol > 0)) continue;
+        const lo5 = b.range5Low!;
+        if (last > lo5 * 1.003) continue;
+        const pace = (vol / (elapsedMin / MINUTES_PER_SESSION)) / b.avgDayVol!;
+        if (pace < RANGE_FB_MIN_VOL_PACE * 0.85) continue;
+        const lower = Number(x?.lower_circuit_limit) || 0;
+        if (lower > 0 && (last - lower) / last < RANGE_FB_MIN_CIRCUIT_ROOM) continue;
+        screened.push({ sym, pace, lo5, rng5Pct: b.range5Pct!, upper: Number(x?.upper_circuit_limit) || 0, lower });
+      }
+    }
+    return screened.sort((a, b) => b.pace - a.pace);
   }
 
   // ── FADE run-up short add-on (5m closes 09:30..10:15) ──────────────────────
@@ -2887,11 +3132,11 @@ export class StocksInPlayEngine {
     const trend = cfg.setup === 'TREND';
     // TREND: from the price to the day low/high (at least TREND_MIN_STOP_PCT), re-based on the real fill below.
     const trendStopDist = (px: number) => trendStopDistance(c, px);
-    // ORB: a fixed ₹ distance from the ATR. FADE: ATR-scaled or fixed % of the price (re-based on the real fill below).
+    // ORB: a fixed ₹ distance from the ATR. FADE: ATR-scaled or fixed % of the price (Range fallback uses fixed 1.5%).
     const dayOpenMs = new Date(`${getIstDateStr(now)}T09:15:00.000+05:30`).getTime();
-    const baseStopPct = fade ? fadeStopPct(cfg, state.baselines?.get(c.symbol), c.first) : cfg.stopPct;
+    const baseStopPct = c.rangeFallback ? RANGE_FB_STOP_PCT : fade ? fadeStopPct(cfg, state.baselines?.get(c.symbol), c.first) : cfg.stopPct;
     // FADE wick stop: past the day's high/low when that is beyond the base stop but within wickStopMaxPct. It then is the stop distance (1R) for the size, the room check and the exits.
-    const wick = fade ? wickStop(c, ltp, baseStopPct, cfg.wickStopMaxPct, dayOpenMs) : null;
+    const wick = fade && !c.rangeFallback ? wickStop(c, ltp, baseStopPct, cfg.wickStopMaxPct, dayOpenMs) : null;
     c.wickSl = wick ? wick.sl : null;
     const oiLive = cfg.setup === 'OI_LIVE';
     const stopDist = wick ? wick.dist : fade || oiLive ? (ltp * baseStopPct) / 100 : trend ? trendStopDist(ltp) : c.stopDist;
@@ -2916,7 +3161,7 @@ export class StocksInPlayEngine {
     }
 
     // FADE: no room to yesterday's low (short) / high (long). The stock is dropped; a later signal on another stock may still trade.
-    if (fade && cfg.skipNearPdlR > 0) {
+    if (fade && !c.rangeFallback && cfg.skipNearPdlR > 0) {
       const yday = prevDayHighLow(c.candles, new Date(`${getIstDateStr(now)}T09:15:00.000+05:30`).getTime());
       const lvl = yday ? (c.side === 'SHORT' ? yday.l : yday.h) : null;
       const roomR = lvl !== null && stopDist > 0 ? (sign * (lvl - ltp)) / stopDist : null;
@@ -2991,7 +3236,9 @@ export class StocksInPlayEngine {
           ? `🚀 ${c.symbol} run-up short at ₹${ltp.toFixed(2)} (add-on trade) — shorting ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
           : reentry
             ? `🔁 ${c.symbol} re-entry ${state.reentriesToday + 1}/${cfg.fadeReentries} at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
-            : fade
+            : c.rangeFallback
+              ? `📉 ${c.symbol} tight 5D breakdown (< ₹${c.level.toFixed(2)}, vol ${c.rvol.toFixed(1)}x) at ₹${ltp.toFixed(2)} — shorting ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
+              : fade
               ? c.side === 'SHORT'
                 ? `🚀 ${c.symbol} fade signal at ₹${ltp.toFixed(2)} — shorting ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
                 : `🚀 ${c.symbol} broke its first-candle high ₹${c.level} at ₹${ltp.toFixed(2)} after the oversold turn-up — buying ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
@@ -3037,7 +3284,7 @@ export class StocksInPlayEngine {
     // FADE wick stop: the price chosen when the order was sized stays the stop (the quantity was sized to it); 1R is its distance from the real fill.
     const wickSl = fade && c.wickSl != null && (fill.price - c.wickSl) * sign > 0 ? c.wickSl : null;
     const oiLive = cfg.setup === 'OI_LIVE';
-    const baseStopPct = fade ? fadeStopPct(cfg, state.baselines?.get(c.symbol), c.first) : cfg.stopPct;
+    const baseStopPct = c.rangeFallback ? RANGE_FB_STOP_PCT : fade ? fadeStopPct(cfg, state.baselines?.get(c.symbol), c.first) : cfg.stopPct;
     const fillStopDist = wickSl !== null ? Math.abs(fill.price - wickSl) : fade || oiLive ? (fill.price * baseStopPct) / 100 : trend ? trendStopDistance(c, fill.price) : c.stopDist;
     const sl = wickSl !== null ? wickSl : roundTo(fill.price - sign * fillStopDist, c.tick, c.side === 'LONG' ? 'down' : 'up');
     // Target rounded toward the entry, so it is never further than targetR x the stop.
@@ -3051,6 +3298,7 @@ export class StocksInPlayEngine {
       candles: trend ? c.candles : null, trendCheckedThrough: 0, trendFetchAt: 0,
       pendingEntry: fill.remainderOpen ? { orderId: fill.orderId, filledQty: fill.qty, lastCheck: 0, cancelAfter: fill.cancelAfter ?? 0 } : null,
       ...(c.run ? { run: true } : {}),
+      ...(c.rangeFallback ? { rangeFallback: true } : {}),
     };
     state.positions.push(p);
     const shownLocks = cfg.targetR === 0 && cfg.profitLock ? this.lockSteps(cfg).filter(([at]) => at <= 3.5) : this.lockSteps(cfg);
@@ -3887,7 +4135,7 @@ export class StocksInPlayEngine {
   /** FADE: after a full stop-out (the original stop, at a loss) watch the same stock for a re-entry, if any are left today. */
   private armFadeReentry(state: EngineState, p: OpenPosition, reason: ExitReason, pnl: number) {
     const cfg = state.config;
-    if (cfg.setup !== 'FADE' || !(cfg.fadeReentries > 0) || state.stopping || p.run) return;
+    if (cfg.setup !== 'FADE' || !(cfg.fadeReentries > 0) || state.stopping || p.run || p.rangeFallback) return;
     if ((reason !== 'SL' && reason !== 'BROKER_SL') || p.lockedR !== null || !(pnl < 0)) return;
     const now = new Date();
     if (getIstHhmm(now) >= FADE_REENTRY_LAST_CLOSE_HHMM) return;

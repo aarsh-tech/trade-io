@@ -1,0 +1,149 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { StocksInPlayEngine } = require('../dist/strategy/stocks-in-play.engine');
+const { OrderGateway } = require('../dist/order-gateway/order-gateway.service');
+const { getIstDateStr } = require('../dist/strategy/emavwap-signals');
+
+process.env.SIGNAL_LOG_DIR = require('path').join(require('os').tmpdir(), `range-fallback-test-${process.pid}`);
+
+const at = (hhmm) => new Date(`${getIstDateStr(new Date())}T${hhmm}:00.000+05:30`);
+
+function makeWorld(opts = {}) {
+  const placed = [];
+  const orders = [];
+  let seq = 0;
+  const client = {
+    placeOrder: async (p) => {
+      placed.push({ ...p });
+      seq++;
+      const orderId = `O${seq}`;
+      if (p.orderType === 'SL') {
+        orders.push({ order_id: orderId, tradingsymbol: p.symbol, exchange: 'NSE', product: 'MIS', order_type: 'SL', transaction_type: p.side, status: 'TRIGGER PENDING', quantity: p.qty, filled_quantity: 0, average_price: 0, price: p.price || 0, trigger_price: p.triggerPrice || 0, tag: p.tag });
+        return orderId;
+      }
+      orders.push({ order_id: orderId, tradingsymbol: p.symbol, exchange: 'NSE', product: 'MIS', order_type: p.orderType, transaction_type: p.side, status: 'COMPLETE', quantity: p.qty, filled_quantity: p.qty, average_price: opts.entryFill || p.price || 990, price: p.price || 0, trigger_price: 0, tag: p.tag });
+      return orderId;
+    },
+    cancelOrder: async () => undefined,
+    getOrders: async () => orders.map((x) => ({ orderId: x.order_id, symbol: x.tradingsymbol, exchange: 'NSE', type: x.order_type, side: x.transaction_type, product: 'MIS', status: x.status, qty: x.quantity, filledQty: x.filled_quantity, price: x.price, triggerPrice: x.trigger_price, avgPrice: x.average_price, tag: x.tag })),
+    getMargins: async () => ({ equity: { available: { live_balance: 100000 } } }),
+    getLTP: async (keys) => Object.fromEntries(keys.map((k) => [k, opts.ltp || 990])),
+    getTickSize: async () => 0.05,
+    getHistoricalData: async () => [],
+    kite: {
+      getQuote: opts.quoteFn || (async () => ({})),
+      getOrders: async () => orders,
+      getPositions: async () => ({ net: [], day: [] }),
+      getMargins: async () => ({ equity: { available: { live_balance: 100000 } } }),
+    },
+  };
+  const rows = [];
+  const prisma = {
+    user: { findUnique: async () => ({ id: 'u1', maxOrderValue: null, maxOrderQty: null, killSwitchActive: false }) },
+    brokerAccount: { findUnique: async () => ({ id: 'acct1', userId: 'u1', accessToken: 'tok', broker: 'ZERODHA' }) },
+    order: {
+      findMany: async () => rows,
+      findFirst: async () => null,
+      upsert: async ({ create }) => { rows.push(create); return create; },
+      create: async ({ data }) => { rows.push(data); return data; },
+    },
+  };
+  const factory = { createClient: () => client };
+  const gateway = new OrderGateway(prisma, factory);
+  const ticker = { subscribeSymbol: async () => undefined, registerListener: () => () => undefined, registerOrderListener: () => () => undefined };
+  const engine = new StocksInPlayEngine(prisma, factory, ticker, gateway);
+  const state = {
+    strategyId: 'strat-rfb', executionId: 'exec-rfb', userId: 'u1', brokerAccountId: 'acct1', isPaperTrade: false,
+    config: { setup: 'FADE', stopPct: 1.8, stopAtrMult: 0.4, stopMinPct: 1.2, stopMaxPct: 2.5, maxGapPct: 6, targetR: 0, breakevenAtR: 1, breakevenLockR: 0.2, skipNearPdlR: 0, profitLock: false, fadeReentries: 0, wickStopMaxPct: 0, pickerFallback: true, rangeFallback: true, runShort: false, stopLossRs: 500, maxPositions: 1, perSideTrades: 1, minRvol: 14, stopAtrFraction: 0.2, minAvgValueCr: 10, minPrice: 50, allowLongs: true, allowShorts: true, leverage: 4, entryCutoffTime: '15:00', watchCount: 1, withGapOnly: true },
+    baselines: null, baselineLoading: false, candidates: [], candidatesTriedAt: 0, tradedSymbols: new Set(), positions: [], enteringSymbol: null, uncertainEntry: null, alertedKeys: new Set(), tickErrors: 0, busySince: 0, margins: new Map(), marginCheck: null, surveillance: null, survLogged: false, tradesToday: 0, sideTrades: { LONG: 0, SHORT: 0 }, reentry: null, reentriesToday: 0, run: null, runTradesToday: 0, runBooked: 0, rangeWatch: { active: false, done: false, checkedThrough: 0, loggedStart: false }, winsToday: 0, lossesToday: 0, realizedTodayRs: 0, logs: [], busy: false, stopping: false, completeReason: null, client, clientCheckedAt: Date.now(), subscribed: new Set(), lastPnlLog: Number.MAX_SAFE_INTEGER, loggedNoSession: false, loggedCutoff: false, oi: null, oiLive: null,
+  };
+  return { engine, state, client, placed };
+}
+
+test('resolveConfig enables rangeFallback by default for FADE and respects opt-out', () => {
+  const { engine } = makeWorld();
+  assert.equal(engine.resolveConfig({ setup: 'FADE', stopLossRs: 500 }).rangeFallback, true);
+  assert.equal(engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, rangeFallback: false }).rangeFallback, false);
+  assert.equal(engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, pickerFallback: false }).rangeFallback, false);
+  assert.equal(engine.resolveConfig({ setup: 'ORB', stopLossRs: 500 }).rangeFallback, false);
+});
+
+test('baselineFrom computes prior 5-day range low/high/% and 10-day avg daily volume', () => {
+  const { engine } = makeWorld();
+  const todayOpen = at('09:15').getTime();
+  const today = getIstDateStr(new Date());
+  const raw = [];
+  for (let d = 12; d >= 1; d--) {
+    const base = todayOpen - d * 24 * 3600_000;
+    const lo = d <= 5 ? 100 : 80;
+    const hi = d <= 5 ? 102.5 : 120;
+    for (let slot = 0; slot < 4; slot++) {
+      raw.push({ date: new Date(base + slot * 300_000).toISOString(), open: lo + 1, high: hi, low: lo, close: lo + 1, volume: 25000 });
+    }
+  }
+  const b = engine.baselineFrom(raw, today, 0.05);
+  assert.ok(b);
+  assert.equal(b.range5Low, 100);
+  assert.equal(b.range5High, 102.5);
+  assert.ok(Math.abs(b.range5Pct - 2.5) < 1e-6);
+  assert.equal(b.avgDayVol, 100000);
+});
+
+test('activates rangeWatch cleanly when Fade candidates expire unfilled (SYNGENE case) and stays off if Fade traded', async () => {
+  const { engine, state } = makeWorld();
+  state.candidates = [{ symbol: 'SYNGENE', side: 'LONG', level: 444.25, stopDist: 0, rvol: 15.9, tick: 0.05, first: { o: 438, h: 444.25, l: 430, c: 436.75, v: 338800 }, ltp: 435, ltpAt: Date.now(), done: false, candles: null, candlesAt: 0, checkedThrough: 0, armedUntil: at('10:09').getTime(), stopLevel: 0, crossSeen: new Set() }];
+  await engine.checkFadeLongBreaks(state, makeWorld().client, at('10:10'));
+  assert.equal(state.candidates[0].done, true);
+  assert.equal(state.completeReason, null);
+  assert.equal(state.rangeWatch.active, true);
+  assert.ok(state.logs.some((l) => l.includes('Tight 5D Range Breakdown fallback')));
+
+  const { engine: e2, state: s2 } = makeWorld();
+  s2.tradesToday = 1;
+  s2.sideTrades.SHORT = 1;
+  e2.finishOrActivateRangeFallback(s2, 'done', at('10:10'));
+  assert.equal(s2.rangeWatch.active, false);
+  assert.equal(s2.completeReason, 'done');
+});
+
+test('checkRangeFallbackSignals shorts <=3.5% tight breakdown >=1.5x vol pace with fixed 1.5% SL and ends at 13:00', async () => {
+  const dayOpen = at('09:15').getTime();
+  const { engine, state, client, placed } = makeWorld({
+    entryFill: 990,
+    ltp: 990,
+    quoteFn: async (keys) => Object.fromEntries(keys.map((k) => {
+      if (k === 'NSE:SBIN') return [k, { last_price: 990, volume: 320000, lower_circuit_limit: 900, upper_circuit_limit: 1120, depth: { buy: [{ price: 990.0 }], sell: [{ price: 990.5 }] } }];
+      if (k === 'NSE:SLOW') return [k, { last_price: 192, volume: 120000, lower_circuit_limit: 170, upper_circuit_limit: 220 }];
+      return [k, { last_price: 480, volume: 400000, lower_circuit_limit: 430, upper_circuit_limit: 550 }];
+    })),
+  });
+  state.baselines = new Map([
+    ['SBIN', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1000000 }],
+    ['WIDE', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 500, tick: 0.05, range5Low: 490, range5High: 514.5, range5Pct: 5.0, avgDayVol: 500000 }],
+    ['SLOW', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 200, tick: 0.05, range5Low: 195, range5High: 200, range5Pct: 2.56, avgDayVol: 1000000 }],
+  ]);
+  client.getHistoricalData = async (sym) => Array.from({ length: 12 }, (_, j) => ({
+    date: new Date(dayOpen + j * 300000).toISOString(),
+    open: 1005 - j, high: 1006 - j, low: 989, close: sym === 'SBIN' ? 990 : 192,
+    volume: sym === 'SBIN' ? Math.round(320000 / 12) : 10000,
+  }));
+  state.rangeWatch = { active: true, done: false, checkedThrough: 0, loggedStart: true };
+
+  await engine.checkRangeFallbackSignals(state, client, new Date(dayOpen + 60 * 60000 + 3000)); // 10:15:03 IST
+  const entries = placed.filter((x) => x.intent === 'ENTRY');
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].symbol, 'SBIN');
+  assert.equal(entries[0].side, 'SELL');
+  assert.equal(state.positions.length, 1);
+  assert.equal(state.positions[0].rangeFallback, true);
+  assert.ok(Math.abs(state.positions[0].stopDist - 990 * 0.015) < 0.01);
+  assert.equal(state.rangeWatch.done, true);
+  assert.equal(state.rangeWatch.active, false);
+
+  const { engine: eEnd, state: sEnd } = makeWorld();
+  sEnd.baselines = new Map();
+  sEnd.rangeWatch = { active: true, done: false, checkedThrough: at('12:55').getTime(), loggedStart: true };
+  await eEnd.checkRangeFallbackSignals(sEnd, eEnd.client || makeWorld().client, at('13:01'));
+  assert.equal(sEnd.rangeWatch.done, true);
+  assert.match(sEnd.completeReason, /13:00/);
+});

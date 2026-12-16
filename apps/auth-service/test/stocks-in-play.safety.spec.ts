@@ -1446,3 +1446,116 @@ describe('FADE spread guard and marketable LIMIT collar', () => {
     expect(s.tradesToday).toBe(0);
   });
 });
+
+describe('fade: tight 5-day range breakdown fallback (rangeFallback)', () => {
+  it('resolves rangeFallback on by default for FADE and off when disabled', () => {
+    const w = makeWorld();
+    expect(w.engine.resolveConfig({ setup: 'FADE', stopLossRs: 500 }).rangeFallback).toBe(true);
+    expect(w.engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, rangeFallback: false }).rangeFallback).toBe(false);
+    expect(w.engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, pickerFallback: false }).rangeFallback).toBe(false);
+    expect(w.engine.resolveConfig({ setup: 'ORB', stopLossRs: 500 }).rangeFallback).toBe(false);
+  });
+
+  it('computes 5-day range low/high/% and 10-day avg daily volume in baselineFrom', () => {
+    const w = makeWorld();
+    const todayOpen = at('09:15').getTime();
+    const today = getIstDateStr(new Date());
+    const raw: any[] = [];
+    for (let d = 12; d >= 1; d--) {
+      const base = todayOpen - d * 24 * 3600_000;
+      const lo = d <= 5 ? 100 : 80;
+      const hi = d <= 5 ? 102.5 : 120;
+      for (let slot = 0; slot < 4; slot++) {
+        raw.push({ date: new Date(base + slot * 300_000).toISOString(), open: lo + 1, high: hi, low: lo, close: lo + 1, volume: 25_000 });
+      }
+    }
+    const b = w.engine.baselineFrom(raw, today, 0.05);
+    expect(b).toBeTruthy();
+    expect(b.range5Low).toBe(100);
+    expect(b.range5High).toBe(102.5);
+    expect(b.range5Pct).toBeCloseTo(2.5, 4);
+    expect(b.avgDayVol).toBe(100_000);
+  });
+
+  it('activates rangeWatch without completing when Fade candidates expire unfilled (SYNGENE case)', async () => {
+    const w = makeWorld();
+    const s = makeState(w, {
+      config: cfg({ rangeFallback: true, allowLongs: true }),
+      rangeWatch: { active: false, done: false, checkedThrough: 0, loggedStart: false },
+      candidates: [candidate({ symbol: 'SYNGENE', side: 'LONG', level: 444.25, armedUntil: at('10:09').getTime(), ltp: 435 })],
+    });
+    await w.engine.checkFadeLongBreaks(s, w.client, at('10:10'));
+    expect(s.candidates[0].done).toBe(true);
+    expect(s.completeReason).toBeNull();
+    expect(s.rangeWatch.active).toBe(true);
+    expect(s.logs.some((l: string) => /Tight 5D Range Breakdown fallback/.test(l))).toBe(true);
+  });
+
+  it('does NOT activate rangeWatch when Fade already traded today', async () => {
+    const w = makeWorld();
+    const s = makeState(w, {
+      config: cfg({ rangeFallback: true }),
+      rangeWatch: { active: false, done: false, checkedThrough: 0, loggedStart: false },
+      tradesToday: 1,
+      sideTrades: { LONG: 0, SHORT: 1 },
+      candidates: [candidate({ done: true })],
+    });
+    w.engine.finishOrActivateRangeFallback(s, 'done', at('10:10'));
+    expect(s.rangeWatch.active).toBe(false);
+    expect(s.completeReason).toBe('done');
+  });
+
+  it('shorts <=3.5% range breakdowns with >=1.5x vol pace, fixed 1.5% SL, and BE lock', async () => {
+    const w = makeWorld({ entryFill: 990 });
+    const dayOpen = at('09:15').getTime();
+    const baselines = new Map([
+      // Eligible tight coil: 2.5% range, lo5 = 1000, avgDayVol = 1,000,000 -> at 10:15 (60/375 = 0.16 of day), pace 2.0x = 320,000 cum vol.
+      ['SBIN', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1_000_000 }],
+      // Too wide: 5.0% range -> excluded from pool even though below lo5
+      ['WIDE', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 500, tick: 0.05, range5Low: 490, range5High: 514.5, range5Pct: 5.0, avgDayVol: 500_000 }],
+      // Tight range but weak pace (0.8x): skipped
+      ['SLOW', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 200, tick: 0.05, range5Low: 195, range5High: 200, range5Pct: 2.56, avgDayVol: 1_000_000 }],
+    ]);
+    w.client.getLTP = async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, 990]));
+    w.client.kite.getQuote = async (keys: string[]) => Object.fromEntries(keys.map((k) => {
+      if (k === 'NSE:SBIN') return [k, { last_price: 990, volume: 320_000, lower_circuit_limit: 900, upper_circuit_limit: 1120, depth: { buy: [{ price: 990.0 }], sell: [{ price: 990.5 }] } }];
+      if (k === 'NSE:SLOW') return [k, { last_price: 192, volume: 120_000, lower_circuit_limit: 170, upper_circuit_limit: 220 }];
+      return [k, { last_price: 480, volume: 400_000, lower_circuit_limit: 430, upper_circuit_limit: 550 }];
+    }));
+    w.client.getHistoricalData = async (sym: string) => Array.from({ length: 12 }, (_, j) => ({
+      date: new Date(dayOpen + j * 300_000).toISOString(),
+      open: 1005 - j, high: 1006 - j, low: 989, close: sym === 'SBIN' ? 990 : 192,
+      volume: sym === 'SBIN' ? Math.round(320_000 / 12) : 10_000,
+    }));
+
+    const s = makeState(w, {
+      config: cfg({ rangeFallback: true, stopPct: 1.8, stopAtrMult: 0.4, stopMinPct: 1.2, stopMaxPct: 2.5, targetR: 0, breakevenAtR: 1, breakevenLockR: 0.2, profitLock: false, maxPositions: 1 }),
+      baselines,
+      rangeWatch: { active: true, done: false, checkedThrough: 0, loggedStart: true },
+    });
+
+    await w.engine.checkRangeFallbackSignals(s, w.client, new Date(dayOpen + 60 * 60_000 + 3000)); // 10:15:03 IST
+    expect(w.entryOrders()).toHaveLength(1);
+    expect(w.entryOrders()[0].symbol).toBe('SBIN');
+    expect(w.entryOrders()[0].side).toBe('SELL');
+    expect(s.positions).toHaveLength(1);
+    expect(s.positions[0].rangeFallback).toBe(true);
+    // Uses fixed 1.5% SL, not 1.8% stopPct or ATR% (10/1010*0.4 -> 1.2% stopMinPct)
+    expect(s.positions[0].stopDist).toBeCloseTo(990 * 0.015, 2);
+    expect(s.rangeWatch.done).toBe(true);
+    expect(s.rangeWatch.active).toBe(false);
+  });
+
+  it('completes the day once the 13:00 fallback window ends with no trade', async () => {
+    const w = makeWorld();
+    const s = makeState(w, {
+      config: cfg({ rangeFallback: true }),
+      baselines: new Map(),
+      rangeWatch: { active: true, done: false, checkedThrough: at('12:55').getTime(), loggedStart: true },
+    });
+    await w.engine.checkRangeFallbackSignals(s, w.client, at('13:01'));
+    expect(s.rangeWatch.done).toBe(true);
+    expect(s.rangeWatch.active).toBe(false);
+    expect(s.completeReason).toMatch(/13:00/);
+  });
+});
