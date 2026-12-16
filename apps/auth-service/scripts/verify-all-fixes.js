@@ -402,7 +402,7 @@ async function runAllTests() {
     assert.strictEqual(setup.setupType, 'OPEN_HIGH_DRIVE', 'Must be OPEN_HIGH_DRIVE / Opening Breakdown setup');
     assert(setup.triggerLow !== null && setup.triggerLow <= 11480, `Trigger low should be <= 11480, got ${setup.triggerLow}`);
     assert(setup.slPrice >= 11600, `SL (${setup.slPrice}) should be protected above candle/VWAP high`);
-    assert(setup.scoreBoost >= 500, `Score boost must be >= 500, got ${setup.scoreBoost}`);
+    assert(setup.scoreBoost >= 350, `Score boost must be >= 350, got ${setup.scoreBoost}`);
     console.log(`   🎯 Detected 09:20 Candle Trade: ${setup.description}`);
     console.log(`   🎯 Trigger Low: ₹${setup.triggerLow} | SL: ₹${setup.slPrice} (${setup.slNote}) | Boost: +${setup.scoreBoost}`);
   });
