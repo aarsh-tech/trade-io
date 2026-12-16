@@ -456,8 +456,8 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
           </div>
           <div className="mb-4 flex flex-wrap gap-2">
             {([
-              { label: "Recommended: Infinite Trail + max 6% gap + BE", stop: "1.8", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "6", tgt: "0", at: "1", lock: "0.2", pl: true, re: "0", text: "max(0.40x ATR%, 0.2x R1) (1.0%–2.5%), max gap 6%, no target, +1.1R infinite trail" },
-              { label: "Fixed 3R target: ATR/R1 SL + max 6% gap + BE", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "6", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "max(0.40x ATR%, 0.2x R1) (1.0%–2.5%), max gap 6%, 3x target, BE +0.2R at +1R" },
+              { label: "Recommended: Infinite Trail + max 10% gap + BE", stop: "1.8", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "10", tgt: "0", at: "1", lock: "0.2", pl: true, re: "0", text: "max(0.40x ATR%, 0.2x R1) (1.0%–2.5%), max gap 10%, no target, +1.1R infinite trail" },
+              { label: "Fixed 3R target: ATR/R1 SL + max 10% gap + BE", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "10", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "max(0.40x ATR%, 0.2x R1) (1.0%–2.5%), max gap 10%, 3x target, BE +0.2R at +1R" },
               { label: "Fixed 1.2%: ride to 15:05 + re-entry", stop: "1.2", atr: "0", minP: "1.0", maxP: "2.5", gap: "0", tgt: "0", at: "0", lock: "0", pl: false, re: "2", text: "Fixed 1.2% SL, held to 15:05 square-off, up to 2 re-entries" },
             ] as const).map((p) => {
               const active = (form.sipStopAtrMult || "0") === p.atr && form.sipStopPct === p.stop && (form.sipMaxGapPct || "0") === p.gap && form.sipTargetR === p.tgt && form.sipBreakevenAtR === p.at && (form.sipBreakevenLockR || "0") === p.lock && (form.sipProfitLock !== false) === p.pl && (form.sipFadeReentries || "0") === p.re && (p.atr === "0" || ((form.sipStopMinPct || "1.0") === p.minP && (form.sipStopMaxPct || "2.5") === p.maxP));
@@ -509,7 +509,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipMaxGapPct}
               onChange={(v) => set("sipMaxGapPct", v)}
-              hint="Skips extreme gap spikes above this % (default: 6%)."
+              hint="Skips extreme gap spikes above this % (default: 10%)."
             />
             <NumberField
               label={Number(form.sipStopAtrMult || 0) > 0 ? "Fallback fixed stop" : "Stop distance"}
