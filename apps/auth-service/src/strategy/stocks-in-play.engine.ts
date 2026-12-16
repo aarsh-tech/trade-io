@@ -185,13 +185,13 @@ const FADE_LONG_BREAK_WINDOW_MS = 30 * 60_000;
 /**
  * Tight 5-day range breakdown short fallback (rangeFallback; default on for FADE): activates ONLY after FADE finishes
  * with 0 trades today (0 candidates at 09:20 or all candidates traded/expired unfilled), watching until 13:00 IST.
- * Causal 550-session backtest (Rs500 risk, 1.5% SL, BE-Only +0.2R@+1R, 15:05 square-off): +Rs4,767 (0.03% slip) /
- * +Rs3,796 (0.06% slip) over 77 trades, positive across Y1 (+2k), Y2 (+1k), and New (+1k).
+ * Requires 5D range <= 3.5%, red 5m close below 5D low and below 1m session VWAP, volume pace >= 1.5x, and Fade's
+ * own dynamic ATR/1st-bar SL + BE lock. Causal 550-session backtest (Rs500 risk): +Rs6,517 (0.03% slip) / +Rs5,496
+ * (0.06% slip) over 74 trades, positive across Y1 (+2k), Y2 (+3k), and New (+1k), lowering Max DD to Rs3,480.
  */
 const RANGE_FB_SESSIONS = 5;
 const RANGE_FB_MAX_RANGE_PCT = 3.5;
 const RANGE_FB_MIN_VOL_PACE = 1.5;
-const RANGE_FB_STOP_PCT = 1.5;
 const RANGE_FB_LAST_CANDLE_HHMM = 12 * 60 + 55;
 const RANGE_FB_MAX_SHORTLIST = 15;
 const RANGE_FB_MIN_CIRCUIT_ROOM = 0.015;
@@ -379,7 +379,7 @@ interface Candidate {
   wickSl?: number | null;
   /** A run-up short add-on entry (its own trade slot). */
   run?: boolean;
-  /** Tight 5-day range breakdown fallback entry (uses RANGE_FB_STOP_PCT and same 1-trade Fade cap). */
+  /** Tight 5-day range breakdown fallback entry (uses Fade dynamic SL and same 1-trade Fade cap). */
   rangeFallback?: boolean;
 }
 
@@ -829,7 +829,7 @@ export class StocksInPlayEngine {
       this.log(state, `▶ In-play Fade (${config.allowLongs ? 'short + long' : 'short'}) started | ${mode}`);
       this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close${config.maxGapPct > 0 ? ` (gap <= ${config.maxGapPct}%)` : ''} and whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} where MFI, Stochastic or CMF turns down from overbought (if > ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}% off day's high, wait for a red 5m close below VWAP and prior bar low up to ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)}) | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${profitLockDesc}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ₹${config.stopLossRs} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
       if (config.rangeFallback) {
-        this.log(state, `⚙ Fallback (when Fade finishes with 0 trades today): short tight 5-day range breakdowns (5D range <= ${RANGE_FB_MAX_RANGE_PCT}%, 5m close < 5D low, vol pace >= ${RANGE_FB_MIN_VOL_PACE}x, up to ${hhmmText(RANGE_FB_LAST_CANDLE_HHMM + 5)} close) | Stop ${RANGE_FB_STOP_PCT}% | Same BE lock & 15:05 exit (max ${config.maxPositions} trade/day).`);
+        this.log(state, `⚙ Fallback (when Fade finishes with 0 trades today): short tight 5-day range breakdowns (5D range <= ${RANGE_FB_MAX_RANGE_PCT}%, red 5m close < 5D low & < VWAP, vol pace >= ${RANGE_FB_MIN_VOL_PACE}x, up to ${hhmmText(RANGE_FB_LAST_CANDLE_HHMM + 5)} close) | Stop ${stopDesc} | Same BE lock & 15:05 exit (max ${config.maxPositions} trade/day).`);
       } else if (config.pickerFallback) {
         this.log(state, `⚙ No candidate at 09:20 → your Intraday Stock Picker (EMA-VWAP) runs for the rest of the day instead (still 1 trade/day: the fade has none that day)`);
       }
@@ -1971,7 +1971,7 @@ export class StocksInPlayEngine {
         rw.active = true;
         if (!rw.loggedStart) {
           rw.loggedStart = true;
-          this.log(state, `🔀 No Fade trade today → activating Tight 5D Range Breakdown fallback (5D range <= ${RANGE_FB_MAX_RANGE_PCT}%, close < 5D low, vol pace >= ${RANGE_FB_MIN_VOL_PACE}x) until ${hhmmText(RANGE_FB_LAST_CANDLE_HHMM + 5)}.`);
+          this.log(state, `🔀 No Fade trade today → activating Tight 5D Range Breakdown fallback (5D range <= ${RANGE_FB_MAX_RANGE_PCT}%, red close < 5D low & < VWAP, vol pace >= ${RANGE_FB_MIN_VOL_PACE}x) until ${hhmmText(RANGE_FB_LAST_CANDLE_HHMM + 5)}.`);
         }
         return;
       }
@@ -2048,7 +2048,7 @@ export class StocksInPlayEngine {
     }
 
     const from = new Date(dayOpenMs);
-    const signals: { s: RangeScreened; candles: FadeCandle[]; idx: number; pace: number }[] = [];
+    const signals: { s: RangeScreened; candles: FadeCandle[]; idx: number; pace: number; vwap: number }[] = [];
     let waiting = false;
     for (let i = 0; i < shortlist.length; i += 3) {
       await Promise.all(shortlist.slice(i, i + 3).map(async (s) => {
@@ -2061,7 +2061,11 @@ export class StocksInPlayEngine {
           const k = candles[idx];
           const cumVol = today.reduce((sum, x) => sum + x.v, 0);
           const pace = (cumVol / (elapsedMin / MINUTES_PER_SESSION)) / base.get(s.sym)!.avgDayVol!;
-          if (k.c < s.lo5 && pace >= RANGE_FB_MIN_VOL_PACE) signals.push({ s, candles, idx, pace });
+          if (k.c < s.lo5 && k.c < k.o && pace >= RANGE_FB_MIN_VOL_PACE) {
+            const mv = await this.minuteCloseAndVwap(state, client, s.sym, dayOpenMs, closeMs);
+            if (!mv) { waiting = true; return; }
+            if (k.c < mv.vwap) signals.push({ s, candles, idx, pace, vwap: mv.vwap });
+          }
         } catch (e: any) {
           this.logger.warn(`[${state.strategyId}] ${s.sym} 5m history failed (range fallback): ${e?.message || e}`);
           waiting = true;
@@ -2081,8 +2085,8 @@ export class StocksInPlayEngine {
       }
       const k = g.candles[g.idx];
       const f = g.candles[0];
-      this.log(state, `📉 [5D RANGE BREAKDOWN] ${g.s.sym} ${hhmmOf(closeMs)} close ₹${k.c} < 5D low ₹${g.s.lo5.toFixed(2)} (5D range ${g.s.rng5Pct.toFixed(1)}%), volume pace ${g.pace.toFixed(1)}x usual`);
-      logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: 'FADE', event: 'RANGE_FALLBACK_SIGNAL', symbol: g.s.sym, side: 'SHORT', candle: k, lo5: g.s.lo5, rng5Pct: g.s.rng5Pct, pace: g.pace, isPaper: state.isPaperTrade });
+      this.log(state, `📉 [5D RANGE BREAKDOWN] ${g.s.sym} ${hhmmOf(closeMs)} red close ₹${k.c} < 5D low ₹${g.s.lo5.toFixed(2)} & VWAP ₹${g.vwap.toFixed(2)} (5D range ${g.s.rng5Pct.toFixed(1)}%), volume pace ${g.pace.toFixed(1)}x usual`);
+      logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: 'FADE', event: 'RANGE_FALLBACK_SIGNAL', symbol: g.s.sym, side: 'SHORT', candle: k, lo5: g.s.lo5, vwap: g.vwap, rng5Pct: g.s.rng5Pct, pace: g.pace, isPaper: state.isPaperTrade });
       const b = base.get(g.s.sym)!;
       const cand: Candidate = {
         symbol: g.s.sym, side: 'SHORT', level: g.s.lo5, stopDist: 0, rvol: g.pace, tick: b.tick || 0.05,
@@ -2115,10 +2119,11 @@ export class StocksInPlayEngine {
       }
       for (const [sym, b] of part) {
         const x = q[`NSE:${sym}`];
-        const last = Number(x?.last_price) || 0, vol = Number(x?.volume) || 0;
+        const last = Number(x?.last_price) || 0, vol = Number(x?.volume) || 0, avgPx = Number(x?.average_price) || 0;
         if (!(last > 0) || !(vol > 0)) continue;
         const lo5 = b.range5Low!;
         if (last > lo5 * 1.003) continue;
+        if (avgPx > 0 && last > avgPx * 1.003) continue;
         const pace = (vol / (elapsedMin / MINUTES_PER_SESSION)) / b.avgDayVol!;
         if (pace < RANGE_FB_MIN_VOL_PACE * 0.85) continue;
         const lower = Number(x?.lower_circuit_limit) || 0;
@@ -3132,9 +3137,9 @@ export class StocksInPlayEngine {
     const trend = cfg.setup === 'TREND';
     // TREND: from the price to the day low/high (at least TREND_MIN_STOP_PCT), re-based on the real fill below.
     const trendStopDist = (px: number) => trendStopDistance(c, px);
-    // ORB: a fixed ₹ distance from the ATR. FADE: ATR-scaled or fixed % of the price (Range fallback uses fixed 1.5%).
+    // ORB: a fixed ₹ distance from the ATR. FADE: ATR-scaled or fixed % of the price (re-based on the real fill below).
     const dayOpenMs = new Date(`${getIstDateStr(now)}T09:15:00.000+05:30`).getTime();
-    const baseStopPct = c.rangeFallback ? RANGE_FB_STOP_PCT : fade ? fadeStopPct(cfg, state.baselines?.get(c.symbol), c.first) : cfg.stopPct;
+    const baseStopPct = fade ? fadeStopPct(cfg, state.baselines?.get(c.symbol), c.first) : cfg.stopPct;
     // FADE wick stop: past the day's high/low when that is beyond the base stop but within wickStopMaxPct. It then is the stop distance (1R) for the size, the room check and the exits.
     const wick = fade && !c.rangeFallback ? wickStop(c, ltp, baseStopPct, cfg.wickStopMaxPct, dayOpenMs) : null;
     c.wickSl = wick ? wick.sl : null;
@@ -3284,7 +3289,7 @@ export class StocksInPlayEngine {
     // FADE wick stop: the price chosen when the order was sized stays the stop (the quantity was sized to it); 1R is its distance from the real fill.
     const wickSl = fade && c.wickSl != null && (fill.price - c.wickSl) * sign > 0 ? c.wickSl : null;
     const oiLive = cfg.setup === 'OI_LIVE';
-    const baseStopPct = c.rangeFallback ? RANGE_FB_STOP_PCT : fade ? fadeStopPct(cfg, state.baselines?.get(c.symbol), c.first) : cfg.stopPct;
+    const baseStopPct = fade ? fadeStopPct(cfg, state.baselines?.get(c.symbol), c.first) : cfg.stopPct;
     const fillStopDist = wickSl !== null ? Math.abs(fill.price - wickSl) : fade || oiLive ? (fill.price * baseStopPct) / 100 : trend ? trendStopDistance(c, fill.price) : c.stopDist;
     const sl = wickSl !== null ? wickSl : roundTo(fill.price - sign * fillStopDist, c.tick, c.side === 'LONG' ? 'down' : 'up');
     // Target rounded toward the entry, so it is never further than targetR x the stop.

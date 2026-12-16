@@ -106,27 +106,40 @@ test('activates rangeWatch cleanly when Fade candidates expire unfilled (SYNGENE
   assert.equal(s2.completeReason, 'done');
 });
 
-test('checkRangeFallbackSignals shorts <=3.5% tight breakdown >=1.5x vol pace with fixed 1.5% SL and ends at 13:00', async () => {
+test('checkRangeFallbackSignals shorts red <5D-low & <VWAP breakdowns with Fade dynamic ATR SL and ends at 13:00', async () => {
   const dayOpen = at('09:15').getTime();
   const { engine, state, client, placed } = makeWorld({
     entryFill: 990,
     ltp: 990,
     quoteFn: async (keys) => Object.fromEntries(keys.map((k) => {
-      if (k === 'NSE:SBIN') return [k, { last_price: 990, volume: 320000, lower_circuit_limit: 900, upper_circuit_limit: 1120, depth: { buy: [{ price: 990.0 }], sell: [{ price: 990.5 }] } }];
-      if (k === 'NSE:SLOW') return [k, { last_price: 192, volume: 120000, lower_circuit_limit: 170, upper_circuit_limit: 220 }];
-      return [k, { last_price: 480, volume: 400000, lower_circuit_limit: 430, upper_circuit_limit: 550 }];
+      if (k === 'NSE:SBIN') return [k, { last_price: 990, volume: 320000, average_price: 1002, lower_circuit_limit: 900, upper_circuit_limit: 1120, depth: { buy: [{ price: 990.0 }], sell: [{ price: 990.5 }] } }];
+      if (k === 'NSE:GREEN') return [k, { last_price: 990, volume: 320000, average_price: 1002, lower_circuit_limit: 900, upper_circuit_limit: 1120 }];
+      if (k === 'NSE:ABVVWAP') return [k, { last_price: 990, volume: 320000, average_price: 985, lower_circuit_limit: 900, upper_circuit_limit: 1120 }];
+      if (k === 'NSE:SLOW') return [k, { last_price: 192, volume: 120000, average_price: 195, lower_circuit_limit: 170, upper_circuit_limit: 220 }];
+      return [k, { last_price: 480, volume: 400000, average_price: 485, lower_circuit_limit: 430, upper_circuit_limit: 550 }];
     })),
   });
+  // SBIN ATR = 45, prevClose = 1010 -> 0.4 * (45/1010*100) = 1.782% dynamic SL (proves no fixed 1.5% SL)
   state.baselines = new Map([
-    ['SBIN', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1000000 }],
+    ['SBIN', { avgFirstVol: 50000, atr: 45, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1000000 }],
+    ['GREEN', { avgFirstVol: 50000, atr: 45, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1000000 }],
+    ['ABVVWAP', { avgFirstVol: 50000, atr: 45, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1000000 }],
     ['WIDE', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 500, tick: 0.05, range5Low: 490, range5High: 514.5, range5Pct: 5.0, avgDayVol: 500000 }],
     ['SLOW', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 200, tick: 0.05, range5Low: 195, range5High: 200, range5Pct: 2.56, avgDayVol: 1000000 }],
   ]);
-  client.getHistoricalData = async (sym) => Array.from({ length: 12 }, (_, j) => ({
-    date: new Date(dayOpen + j * 300000).toISOString(),
-    open: 1005 - j, high: 1006 - j, low: 989, close: sym === 'SBIN' ? 990 : 192,
-    volume: sym === 'SBIN' ? Math.round(320000 / 12) : 10000,
-  }));
+  client.getHistoricalData = async (sym, _ex, interval) => {
+    if (interval === 'minute') {
+      // 60 x 1m bars 09:15..10:14: SBIN VWAP 1002 > 990 (qualifies), ABVVWAP VWAP 985 < 990 (rejected)
+      const px = sym === 'ABVVWAP' ? 985 : 1002;
+      return Array.from({ length: 60 }, (_, m) => ({ date: new Date(dayOpen + m * 60000).toISOString(), open: px, high: px, low: px, close: px, volume: 1000 }));
+    }
+    return Array.from({ length: 12 }, (_, j) => ({
+      date: new Date(dayOpen + j * 300000).toISOString(),
+      // GREEN closes above open (988 -> 990); SBIN/ABVVWAP close red (995 -> 990)
+      open: sym === 'GREEN' ? 988 : 995, high: 1002, low: 987, close: sym === 'SLOW' ? 192 : 990,
+      volume: sym === 'SLOW' ? 10000 : Math.round(320000 / 12),
+    }));
+  };
   state.rangeWatch = { active: true, done: false, checkedThrough: 0, loggedStart: true };
 
   await engine.checkRangeFallbackSignals(state, client, new Date(dayOpen + 60 * 60000 + 3000)); // 10:15:03 IST
@@ -136,7 +149,8 @@ test('checkRangeFallbackSignals shorts <=3.5% tight breakdown >=1.5x vol pace wi
   assert.equal(entries[0].side, 'SELL');
   assert.equal(state.positions.length, 1);
   assert.equal(state.positions[0].rangeFallback, true);
-  assert.ok(Math.abs(state.positions[0].stopDist - 990 * 0.015) < 0.01);
+  const expectedPct = (45 / 1010) * 100 * 0.4;
+  assert.ok(Math.abs(state.positions[0].stopDist - 990 * (expectedPct / 100)) < 0.05);
   assert.equal(state.rangeWatch.done, true);
   assert.equal(state.rangeWatch.active, false);
 

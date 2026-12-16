@@ -1505,28 +1505,31 @@ describe('fade: tight 5-day range breakdown fallback (rangeFallback)', () => {
     expect(s.completeReason).toBe('done');
   });
 
-  it('shorts <=3.5% range breakdowns with >=1.5x vol pace, fixed 1.5% SL, and BE lock', async () => {
+  it('shorts red <=3.5% breakdowns < VWAP with >=1.5x vol pace, Fade dynamic ATR SL, and BE lock', async () => {
     const w = makeWorld({ entryFill: 990 });
     const dayOpen = at('09:15').getTime();
     const baselines = new Map([
-      // Eligible tight coil: 2.5% range, lo5 = 1000, avgDayVol = 1,000,000 -> at 10:15 (60/375 = 0.16 of day), pace 2.0x = 320,000 cum vol.
-      ['SBIN', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1_000_000 }],
-      // Too wide: 5.0% range -> excluded from pool even though below lo5
+      // Tight coil: 2.5% range, lo5 = 1000, atr = 45 (0.4 * 45/1010*100 = 1.782% SL)
+      ['SBIN', { avgFirstVol: 50000, atr: 45, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1_000_000 }],
       ['WIDE', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 500, tick: 0.05, range5Low: 490, range5High: 514.5, range5Pct: 5.0, avgDayVol: 500_000 }],
-      // Tight range but weak pace (0.8x): skipped
       ['SLOW', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 200, tick: 0.05, range5Low: 195, range5High: 200, range5Pct: 2.56, avgDayVol: 1_000_000 }],
     ]);
     w.client.getLTP = async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, 990]));
     w.client.kite.getQuote = async (keys: string[]) => Object.fromEntries(keys.map((k) => {
-      if (k === 'NSE:SBIN') return [k, { last_price: 990, volume: 320_000, lower_circuit_limit: 900, upper_circuit_limit: 1120, depth: { buy: [{ price: 990.0 }], sell: [{ price: 990.5 }] } }];
-      if (k === 'NSE:SLOW') return [k, { last_price: 192, volume: 120_000, lower_circuit_limit: 170, upper_circuit_limit: 220 }];
-      return [k, { last_price: 480, volume: 400_000, lower_circuit_limit: 430, upper_circuit_limit: 550 }];
+      if (k === 'NSE:SBIN') return [k, { last_price: 990, volume: 320_000, average_price: 1002, lower_circuit_limit: 900, upper_circuit_limit: 1120, depth: { buy: [{ price: 990.0 }], sell: [{ price: 990.5 }] } }];
+      if (k === 'NSE:SLOW') return [k, { last_price: 192, volume: 120_000, average_price: 195, lower_circuit_limit: 170, upper_circuit_limit: 220 }];
+      return [k, { last_price: 480, volume: 400_000, average_price: 485, lower_circuit_limit: 430, upper_circuit_limit: 550 }];
     }));
-    w.client.getHistoricalData = async (sym: string) => Array.from({ length: 12 }, (_, j) => ({
-      date: new Date(dayOpen + j * 300_000).toISOString(),
-      open: 1005 - j, high: 1006 - j, low: 989, close: sym === 'SBIN' ? 990 : 192,
-      volume: sym === 'SBIN' ? Math.round(320_000 / 12) : 10_000,
-    }));
+    w.client.getHistoricalData = async (sym: string, _ex: string, interval: string) => {
+      if (interval === 'minute') {
+        return Array.from({ length: 60 }, (_, m) => ({ date: new Date(dayOpen + m * 60_000).toISOString(), open: 1002, high: 1002, low: 1002, close: 1002, volume: 1000 }));
+      }
+      return Array.from({ length: 12 }, (_, j) => ({
+        date: new Date(dayOpen + j * 300_000).toISOString(),
+        open: 995, high: 1002, low: 987, close: sym === 'SBIN' ? 990 : 192,
+        volume: sym === 'SBIN' ? Math.round(320_000 / 12) : 10_000,
+      }));
+    };
 
     const s = makeState(w, {
       config: cfg({ rangeFallback: true, stopPct: 1.8, stopAtrMult: 0.4, stopMinPct: 1.2, stopMaxPct: 2.5, targetR: 0, breakevenAtR: 1, breakevenLockR: 0.2, profitLock: false, maxPositions: 1 }),
@@ -1540,8 +1543,8 @@ describe('fade: tight 5-day range breakdown fallback (rangeFallback)', () => {
     expect(w.entryOrders()[0].side).toBe('SELL');
     expect(s.positions).toHaveLength(1);
     expect(s.positions[0].rangeFallback).toBe(true);
-    // Uses fixed 1.5% SL, not 1.8% stopPct or ATR% (10/1010*0.4 -> 1.2% stopMinPct)
-    expect(s.positions[0].stopDist).toBeCloseTo(990 * 0.015, 2);
+    const expectedPct = (45 / 1010) * 100 * 0.4;
+    expect(s.positions[0].stopDist).toBeCloseTo(990 * (expectedPct / 100), 1);
     expect(s.rangeWatch.done).toBe(true);
     expect(s.rangeWatch.active).toBe(false);
   });

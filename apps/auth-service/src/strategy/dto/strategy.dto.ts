@@ -150,7 +150,7 @@ export interface StocksInPlayConfig {
   profitLock?: boolean;                // FADE: then lock +0.5R at +1.5R and +1.5R at +2.5R (default true)
   fadeLongs?: boolean;                 // FADE: also buy gap-down stocks on an oversold turn-up + first-candle-high break (default false; maxPositions = trades a day over both sides)
   pickerFallback?: boolean;           // FADE: legacy 0-candidate EMA-VWAP picker fallback (superseded when rangeFallback is on; default true)
-  rangeFallback?: boolean;            // FADE: when Fade finishes with 0 trades (at 09:20 or after candidates expire), short tight 5-day range breakdowns (<= 3.5% 5D range, vol pace >= 1.5x, 1.5% SL, +0.2R @ +1R) until 13:00 (default true)
+  rangeFallback?: boolean;            // FADE: when Fade finishes with 0 trades (at 09:20 or after candidates expire), short tight 5-day range breakdowns (<= 3.5% 5D range, red close < 5D low & < VWAP, vol pace >= 1.5x, Fade dynamic SL, +0.2R @ +1R) until 13:00 (default true)
   runShort?: boolean;                 // FADE: run-up short add-on — any liquid stock up >= 4% from its open on >= 2x usual volume, shorted on the same overbought rollover (5m closes 09:30-10:15); 1 extra trade a day (default false)
   stopLossRs: number;                  // Max loss per trade (₹): qty = stopLossRs / stop distance, capped by capital
   maxPositions?: number;               // positions open together and trades per day (default 2, max 5)
