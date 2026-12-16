@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { Injectable, Logger } from '@nestjs/common';
 import { BrokerClientFactory } from '../brokers/broker-client.factory';
 import { OrderParams } from '../brokers/interfaces/broker-client.interface';
@@ -5,6 +7,7 @@ import { resolveIndex } from '../brokers/instrument-store';
 import { withKiteRetry } from '../brokers/kite-errors';
 import { emitStrategyUpdate } from '../common/events';
 import { loadResumableLogs, MAX_ENGINE_LOGS, persistExecutionLogs, pushEngineLog } from '../common/utils/engine-log';
+import { OrderUpdateEvent } from '../market/market-tick';
 import { TickerService } from '../market/ticker.service';
 import { OrderGateway } from '../order-gateway/order-gateway.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -13,10 +16,103 @@ import { EmaVwapCrossoverConfig } from './dto/strategy.dto';
 import { countTodaysTradesForEntry, findOpenPosition, PositionUnknownError, protectionNotice, recoverTodaysTrades } from './position-recovery';
 import { logSignal } from './signal-logger';
 import { getSurveillanceList, lastSurveillanceError, SurveillanceList } from './nse-surveillance';
-import { classifyMarginError, isTransientMarginError, MarginInfo, marginInfoFromRow, marginRequest, MarginRequest } from './sip-margin';
+import { classifyMarginError, isTransientMarginError, MarginInfo, marginInfoFromRow, marginRequest, MarginRequest, MAX_MIS_LEVERAGE, qtyByCapital } from './sip-margin';
 import { registerSymbolHolder, symbolHeldByOther, unregisterSymbolHolder } from './symbol-claims';
 import { calculateEMA, calculateVWAP, Candle, filterClosedCandles, findLatestEmaVwapCrossToday, getIstDateStr, getIstHhmm, isInsideCandle } from './emavwap-signals';
 import { getInstrumentTickSize, getTopCandidateStocks, globalTickSizeMap, roundToInstrumentTick } from './smart-stock-picker';
+
+/** Skip live entry when bid-ask spread exceeds this % (protects against wide/illiquid spikes). */
+export const EMAVWAP_MAX_ENTRY_SPREAD_PCT = 0.15;
+/** Marketable LIMIT entry collar (% beyond current ask/bid touch) so fast breakouts fill instead of missing at ±2 ticks. */
+export const EMAVWAP_ENTRY_LIMIT_COLLAR_PCT = 0.08;
+/** Max wait (ms) for pre-entry bid/ask quote read so a slow REST call never stalls entry. */
+const ENTRY_QUOTE_TIMEOUT_MS = 1200;
+/** Variable exchange/STT/slippage friction per share added to risk sizing so net stop-outs align with stopLossRs. */
+const RISK_FRICTION_RATE = 0.0005;
+
+function roundLimitToTick(price: number, tick: number, dir: 'up' | 'down'): number {
+  const safeTick = tick > 0 ? tick : 0.05;
+  const units = price / safeTick;
+  const rounded = dir === 'up' ? Math.ceil(units - 1e-9) * safeTick : Math.floor(units + 1e-9) * safeTick;
+  return Number(rounded.toFixed(2));
+}
+
+/** Computes bid-ask spread % and marketable LIMIT collar price for an EMA-VWAP entry. */
+export function computeEmaVwapLimitEntry(
+  quote: { bid: number; ask: number } | null | undefined,
+  side: 'BUY' | 'SELL',
+  tick: number,
+  maxSpreadPct = EMAVWAP_MAX_ENTRY_SPREAD_PCT,
+  collarPct = EMAVWAP_ENTRY_LIMIT_COLLAR_PCT,
+): { spreadPct: number; tooWide: boolean; limitPrice: number } | null {
+  if (!quote || !(quote.bid > 0) || !(quote.ask > 0) || quote.ask < quote.bid) return null;
+  const spreadPct = ((quote.ask - quote.bid) * 200) / (quote.ask + quote.bid);
+  const touch = side === 'BUY' ? quote.ask : quote.bid;
+  const rawLimit = side === 'BUY' ? touch * (1 + collarPct / 100) : touch * (1 - collarPct / 100);
+  const limitPrice = roundLimitToTick(rawLimit, tick, side === 'BUY' ? 'up' : 'down');
+  if (!(limitPrice > 0)) return null;
+  return { spreadPct, tooWide: spreadPct > maxSpreadPct, limitPrice };
+}
+
+/**
+ * Friction-aware position sizing using the stock's actual Zerodha MIS leverage (from MarginInfo)
+ * instead of assuming 5x on every equity, and reserving variable fee/slippage friction in riskPerShare.
+ */
+export function computeCostAwareRiskQty(opts: {
+  maxRiskRs: number;
+  riskPerShare: number;
+  entryPrice: number;
+  liveCash: number;
+  deployableCapital: number;
+  leverage: number;
+  capitalFraction?: number;
+}): {
+  qty: number;
+  effectiveLeverage: number;
+  riskAllowedQty: number;
+  capitalAllowedQty: number;
+  affordableQty: number;
+  estimatedChargesRs: number;
+} {
+  const effectiveLeverage = Math.min(MAX_MIS_LEVERAGE, Math.max(1, Number(opts.leverage) || MAX_MIS_LEVERAGE));
+  const capitalFraction = opts.capitalFraction ?? 0.50;
+  const affordableQty = Math.floor((opts.deployableCapital * effectiveLeverage) / opts.entryPrice);
+  const effectiveRiskPerShare = opts.riskPerShare + opts.entryPrice * RISK_FRICTION_RATE;
+  const riskAllowedQty = effectiveRiskPerShare > 0 ? Math.floor(opts.maxRiskRs / effectiveRiskPerShare) : 0;
+  const capitalAllowedQty = Math.max(1, Math.floor((opts.liveCash * capitalFraction * effectiveLeverage) / opts.entryPrice));
+  if (affordableQty < 1 || riskAllowedQty < 1) {
+    return { qty: 0, effectiveLeverage, riskAllowedQty, capitalAllowedQty, affordableQty, estimatedChargesRs: 0 };
+  }
+  let qty = Math.max(1, Math.min(riskAllowedQty, capitalAllowedQty, affordableQty));
+  if (qty * opts.riskPerShare > opts.maxRiskRs && qty > 1) {
+    qty = Math.max(1, Math.floor(opts.maxRiskRs / opts.riskPerShare));
+  }
+  const turnover = qty * opts.entryPrice * 2;
+  const estimatedChargesRs = Number((Math.min(40, turnover * 0.0003) + turnover * 0.0002).toFixed(2));
+  return { qty, effectiveLeverage, riskAllowedQty, capitalAllowedQty, affordableQty, estimatedChargesRs };
+}
+
+interface PositionSnapshot {
+  day: string;
+  symbol: string;
+  side: 'LONG' | 'SHORT';
+  entryTimeMs: number;
+  initialStopPrice?: number;
+  profitLockStep?: number;
+  slowTrail?: boolean;
+  dailyAtrPct?: number;
+  partialTargetPrice?: number | null;
+  partialBooked?: boolean;
+  setupType?: StockSetupType;
+}
+
+function snapshotDir(): string {
+  return process.env.EMAVWAP_STATE_DIR || path.join(process.cwd(), 'logs', 'emavwap-state');
+}
+
+function snapshotPath(strategyId: string): string {
+  return path.join(snapshotDir(), `${strategyId.replace(/[^a-zA-Z0-9_-]/g, '_')}.json`);
+}
 
 type StockSetupType = 'DIRECT' | 'INSIDE_CANDLE' | 'OPEN_LOW_DRIVE' | 'OPEN_HIGH_DRIVE' | 'TREND_BREAKDOWN' | 'TREND_BREAKOUT' | 'PULLBACK_REJECTION';
 
@@ -82,7 +178,14 @@ interface StrategyState {
   tradesPlacedToday: number;
   logs: string[];
   tickerUnsubscribe?: () => void;
+  triggerUnsubscribe?: () => void;
+  orderUnsubscribe?: () => void;
+  subscribedTriggerSymbols?: Set<string>;
   realtimeActive?: boolean;
+  cachedLiveCash?: { amount: number; fetchedAt: number };
+  prevCloseBySymbol?: Map<string, number>;
+  cachedSlowEma?: { candleTimeMs: number; value: number | null };
+  isSyncingOrderPush?: boolean;
   lastPnlLogTime?: number;
   lastEmitTime?: number;
   lastTickTime?: number;
@@ -283,6 +386,8 @@ export class EmaVwapCrossoverEngine {
   private readonly tickSizeMisses = new Set<string>();
   /** Swing level the last getSwingShelfSl call anchored to (evaluateStockSetupRaw is synchronous, so it can't be overwritten mid-read). */
   private lastSwingStructure: number | null = null;
+  /** Most recent broker client seen per running strategy (lets async WS triggers & push handlers act without extra DB round-trips). */
+  private readonly latestClients = new Map<string, any>();
 
   constructor(
     private prisma: PrismaService,
@@ -423,12 +528,22 @@ export class EmaVwapCrossoverEngine {
       activeSymbol: (config.symbol === 'AUTO' || config.symbol?.startsWith('AUTO')) ? null : config.symbol,
       peakPnlRs: 0,
       isTrailingEma: false,
+      cachedLiveCash: liveMarginDetected ? { amount: detectedCapital, fetchedAt: Date.now() } : undefined,
+      prevCloseBySymbol: new Map(),
+      subscribedTriggerSymbols: new Set(),
     };
 
     this.running.set(strategyId, state);
     if (!state.isPaperTrade) {
       registerSymbolHolder(strategyId, state.brokerAccountId, strategy.name || 'Stock Picker', (sym) =>
         state.claimingSymbol === sym || (!!state.entryTriggered && normalizeSymbol(state.activeSymbol || state.config.symbol) === sym));
+    }
+    if (!state.isPaperTrade && this.tickerService?.registerOrderListener) {
+      state.orderUnsubscribe = this.tickerService.registerOrderListener((accountId, upd) => {
+        if (accountId === state.brokerAccountId) {
+          void this.onOrderUpdate(state, upd).catch((e: any) => this.logger.debug?.(`Order push handler notice: ${e?.message}`));
+        }
+      });
     }
     if (resumedLogs.length > 0) {
       this.log(state, `🔁 Engine reconnected — resuming console from the interrupted session (${config.symbol}:${config.exchange}, ${strategy.isPaperTrade ? 'PAPER TRADING' : 'LIVE TRADING'})`);
@@ -502,21 +617,27 @@ export class EmaVwapCrossoverEngine {
       if (pos.exchange) state.config.exchange = pos.exchange;
       // The held product (e.g. NRML after an MIS-rejection fallback) drives exit orders and the position-row match.
       if (pos.product) (state.config as any).product = pos.product;
-      state.partialBooked = true; // unknown whether a partial was already booked before the restart: never book again
-      state.partialTargetPrice = null;
+      const snap = this.loadPositionSnapshot(state.strategyId, pos.symbol, pos.side);
+      state.partialBooked = snap?.partialBooked ?? true; // unknown without snapshot -> never book partial twice
+      state.partialTargetPrice = snap?.partialTargetPrice ?? null;
       state.entryTriggered = pos.side;
       state.executedQty = pos.qty;
       state.config.qty = pos.qty;
       state.entryPrice = entryAvg;
-      state.entryTime = new Date();
-      state.setupTimestamp = Date.now();
+      state.entryTime = snap?.entryTimeMs ? new Date(snap.entryTimeMs) : new Date();
+      state.setupTimestamp = snap?.entryTimeMs ?? Date.now();
+      state.setupType = snap?.setupType;
+      state.dailyAtrPct = snap?.dailyAtrPct;
+      state.initialStopPrice = snap?.initialStopPrice;
+      state.profitLockStep = snap?.profitLockStep ?? 0;
+      state.slowTrail = snap?.slowTrail ?? false;
       state.slOrderId = pos.slOrderId;
       state.targetOrderId = pos.targetOrderId;
       state.stopLossPrice = pos.slPrice ?? (isLong ? entryAvg - riskPerSh : entryAvg + riskPerSh);
       const risk = Math.abs(entryAvg - state.stopLossPrice) || riskPerSh;
       state.targetPrice = pos.targetPrice ?? (isLong ? entryAvg + risk * 1.5 : entryAvg - risk * 1.5);
 
-      this.log(state, `🔄 [${pos.isPaper ? 'PAPER' : 'POWER'} RECOVERY] Reconnected to active position: ${pos.symbol} (${pos.qty} qty ${pos.side} @ Avg ₹${entryAvg.toFixed(2)}) | SL: ₹${state.stopLossPrice.toFixed(2)}${pos.slOrderId ? ` [OrderId: ${pos.slOrderId}]` : ''} | Target: ₹${state.targetPrice.toFixed(2)}`);
+      this.log(state, `🔄 [${pos.isPaper ? 'PAPER' : 'POWER'} RECOVERY] Reconnected to active position: ${pos.symbol} (${pos.qty} qty ${pos.side} @ Avg ₹${entryAvg.toFixed(2)}) | SL: ₹${state.stopLossPrice.toFixed(2)}${pos.slOrderId ? ` [OrderId: ${pos.slOrderId}]` : ''} | Target: ₹${state.targetPrice.toFixed(2)}${snap ? ` [Snapshot: step=${state.profitLockStep}, slowTrail=${state.slowTrail}]` : ''}`);
       this.log(state, `📡 Resumed live real-time tracking & dynamic trailing seamlessly!`);
 
       const notice = protectionNotice(pos);
@@ -594,12 +715,21 @@ export class EmaVwapCrossoverEngine {
         }
       }
 
+      this.stopTriggerWatch(state);
       this.stopRealtimeMonitor(state);
+      if (state.orderUnsubscribe) {
+        state.orderUnsubscribe();
+        state.orderUnsubscribe = undefined;
+      }
       clearInterval(this.timers.get(strategyId));
       this.timers.delete(strategyId);
       this.running.delete(strategyId);
+      this.latestClients.delete(strategyId);
       // A position left unconfirmed keeps its stock off-limits to the other engines until the next start.
-      if (!stillOpen) unregisterSymbolHolder(strategyId);
+      if (!stillOpen) {
+        unregisterSymbolHolder(strategyId);
+        this.clearPositionSnapshot(strategyId);
+      }
 
       if (client && !state.isPaperTrade && !stillOpen && (state.slOrderId || state.targetOrderId)) {
         try {
@@ -1123,88 +1253,9 @@ export class EmaVwapCrossoverEngine {
               brokerStatus = await getLiveBrokerPosition(kite, symbolToMonitor, this.logger, this.brokerMatch(state));
             }
             if (!brokerStatus.isOpen) {
-              this.log(state, `ℹ [BROKER SYNC] Position for ${symbolToMonitor} is CLOSED on Zerodha (Net Qty: 0). Reconciling strategy state and cancelling pending broker orders.`);
-              await safeCancelPendingOrders(kite, client, [state.slOrderId, state.targetOrderId, state.entryOrderId], this.logger);
-              this.stopRealtimeMonitor(state);
-
               const exitSide: 'BUY' | 'SELL' = state.entryTriggered === 'LONG' ? 'SELL' : 'BUY';
               const exitDetails = await getCompletedBrokerExitDetails(kite, symbolToMonitor, state.slOrderId, state.targetOrderId, exitSide, this.logger, this.brokerMatch(state));
-
-              let actualExitPrice = exitDetails.exitPrice;
-              if (!actualExitPrice || actualExitPrice <= 0) {
-                actualExitPrice = state.stopLossPrice || state.entryPrice || 0;
-              }
-              const exitOrderId = exitDetails.orderId;
-              const exitQty = exitDetails.filledQty > 0 ? exitDetails.filledQty : (state.executedQty || config.qty);
-
-              // 1. Record exit order in DB
-              await this.trackOrderInDB(state, exitSide, symbolToMonitor, config.exchange, exitQty, actualExitPrice, exitOrderId, undefined, (exitDetails.orderType as any) || 'SL');
-
-              // 2. Compute trade PnL
-              const isLong = state.entryTriggered === 'LONG';
-              let tradePnl = 0;
-              if (state.entryPrice && state.entryPrice > 0 && actualExitPrice > 0) {
-                tradePnl = (isLong ? (actualExitPrice - state.entryPrice) : (state.entryPrice - actualExitPrice)) * exitQty;
-              }
-              state.dailyRealizedPnlRs = (state.dailyRealizedPnlRs || 0) + tradePnl;
-
-              this.log(state, `🛑 [BROKER EXIT CONFIRMED] ${symbolToMonitor} exit on Zerodha via ${exitOrderId && exitOrderId === state.slOrderId ? 'the stop-loss order' : exitDetails.orderType} (${exitOrderId}) @ ₹${actualExitPrice.toFixed(2)} | Trade P&L: ₹${tradePnl.toFixed(2)} | Today Realized: ₹${state.dailyRealizedPnlRs.toFixed(2)} (Trade ${state.tradesPlacedToday}/${config.maxTradesPerDay})`);
-
-              // 3. Put symbol on cooldown for at least 45 minutes
-              if (!state.cooldownSymbols) state.cooldownSymbols = new Map();
-              state.cooldownSymbols.set(symbolToMonitor, Date.now() + 45 * 60 * 1000);
-
-              // 4. Check One-and-Done daily PnL and trade limits
-              const targetThresholdRs = config.targetRs && config.targetRs > 0 ? config.targetRs : 500;
-              const maxRiskRs = config.stopLossRs && config.stopLossRs > 0 ? config.stopLossRs : (targetThresholdRs * 1.5);
-
-              let shouldStopStrategy = false;
-              let stopReason = '';
-
-              if (config.enableDailyPnLLock !== false) {
-                if (state.dailyRealizedPnlRs >= targetThresholdRs) {
-                  state.dailyTargetLocked = true;
-                  shouldStopStrategy = true;
-                  stopReason = `🎯 Daily Profit Target Reached (+₹${state.dailyRealizedPnlRs.toFixed(2)})! 'One-and-Done' Rule Active — Trading safely locked for the day.`;
-                } else if (state.dailyRealizedPnlRs <= -maxRiskRs) {
-                  state.dailyTargetLocked = true;
-                  shouldStopStrategy = true;
-                  stopReason = `🛑 Daily Max Loss Limit Reached (₹${state.dailyRealizedPnlRs.toFixed(2)})! 'One-and-Done' Rule Active — Trading safely locked for the day to preserve capital.`;
-                }
-              }
-
-              if (!shouldStopStrategy && state.tradesPlacedToday >= config.maxTradesPerDay) {
-                shouldStopStrategy = true;
-                stopReason = `⛔ Max daily trade cap (${config.maxTradesPerDay}) reached. Auto-stopping strategy for today.`;
-              }
-
-              state.entryTriggered = null;
-              state.entryPrice = null;
-              state.entryTime = null;
-              state.stopLossPrice = null;
-              state.targetPrice = null;
-              state.slOrderId = null;
-              state.targetOrderId = null;
-              state.executedQty = 0;
-              state.waitingForConfirmation = null;
-              state.confirmationHigh = null;
-              state.confirmationLow = null;
-              state.invalidationPrice = null;
-              state.setupTimestamp = null;
-              state.setupType = undefined;
-              state.peakPnlRs = 0;
-              state.isTrailingEma = false;
-              state.initialStopPrice = undefined;
-              state.profitLockStep = 0;
-              state.slowTrail = false;
-
-              emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
-              await this.persistLogs(state, true);
-
-              if (shouldStopStrategy) {
-                await this.persistLogs(state);
-                await this.stopWithStatus(state.strategyId, 'COMPLETED', stopReason);
-              }
+              await this.reconcileBrokerExit(state, kite, client, symbolToMonitor, exitDetails, 'BROKER SYNC');
               return;
             }
           } catch (syncErr: any) {
@@ -1249,9 +1300,17 @@ export class EmaVwapCrossoverEngine {
                 // Only evaluate candles that finished strictly after our trade entry
                 if (candleCloseTimeMs > entryTimeMs + 2 * 60 * 1000) {
                   const isLong = state.entryTriggered === 'LONG';
-                  // Slow trail: once the trade has been +1.5R the exit line is the 40-EMA (armSlowTrail)
+                  // Slow trail: once the trade has been +1.5R the exit line is the 40-EMA (armSlowTrail), cached per closed 5m candle
                   const exitEmaPeriod = state.slowTrail ? SLOW_TRAIL_EMA : (config.emaPeriod || 15);
-                  const exitEma = state.slowTrail ? calculateEMA(closedCCandles, SLOW_TRAIL_EMA)[lastClosedIdx] : currEma;
+                  let exitEma = currEma;
+                  if (state.slowTrail) {
+                    if (state.cachedSlowEma?.candleTimeMs === candleTimeMs) {
+                      exitEma = state.cachedSlowEma.value;
+                    } else {
+                      exitEma = calculateEMA(closedCCandles, SLOW_TRAIL_EMA)[lastClosedIdx];
+                      state.cachedSlowEma = { candleTimeMs, value: exitEma };
+                    }
+                  }
                   const isEmaBreached = exitEma !== null && (isLong
                     ? (lastClosedCandle.close < exitEma)
                     : (lastClosedCandle.close > exitEma));
@@ -1342,6 +1401,10 @@ export class EmaVwapCrossoverEngine {
           const scanDepth = this.getScanDepth(config);
           const warm = await getTopCandidateStocks(kite, config.targetRs, config.stopLossRs, this.logger, (config as any).maxCapital, Math.max(15, scanDepth), excluded, this.getMinStockPrice(config), 'IN_PLAY', this.getMinAvgValueCr(config))
             .catch((e: any) => { this.logger.debug?.(`Opening scan warm-up failed: ${e?.message}`); return []; });
+          if (!state.prevCloseBySymbol) state.prevCloseBySymbol = new Map();
+          for (const c of warm) {
+            if ((c as any).prevClose > 0) state.prevCloseBySymbol.set(c.symbol, Number((c as any).prevClose));
+          }
           const shortlist = warm.slice(0, scanDepth);
           await this.checkCandidateMargins(state, client, shortlist);
           // Whatever the budget leaves out is loaded by the first scans instead.
@@ -1371,6 +1434,10 @@ export class EmaVwapCrossoverEngine {
           const excluded = this.excludedSymbols(state);
           const scanDepth = this.getScanDepth(config);
           const rawCandidates = await getTopCandidateStocks(kite, config.targetRs, config.stopLossRs, this.logger, (config as any).maxCapital, Math.max(15, scanDepth), excluded, this.getMinStockPrice(config), 'IN_PLAY', this.getMinAvgValueCr(config));
+          if (!state.prevCloseBySymbol) state.prevCloseBySymbol = new Map();
+          for (const c of rawCandidates) {
+            if ((c as any).prevClose > 0) state.prevCloseBySymbol.set(c.symbol, Number((c as any).prevClose));
+          }
           await this.checkCandidateMargins(state, client, rawCandidates.slice(0, scanDepth));
           const candidates = rawCandidates.filter(c => state.margins?.get(c.symbol)?.kind !== 'BLOCKED');
           const activeSetups: Array<{ candidate: any; details: any }> = [];
@@ -1438,6 +1505,7 @@ export class EmaVwapCrossoverEngine {
               config.qty = best.candidate.qty;
             }
             if (this.getMaxArmedSetups(config) > 1) this.refreshWatchedSetups(state, activeSetups, entryTf.minutes);
+            this.ensureTriggerWatch(state, client);
           } else if (candidates.length > 0 && !state.waitingForConfirmation) {
             const fallback = candidates[0];
             const isDifferentSymbol = state.activeSymbol !== fallback.symbol;
@@ -1536,6 +1604,7 @@ export class EmaVwapCrossoverEngine {
           state.invalidationPrice = null;
           state.setupTimestamp = null;
           state.setupType = undefined;
+          if (!state.watchedSetups?.length) this.stopTriggerWatch(state);
           return;
         }
 
@@ -1557,6 +1626,7 @@ export class EmaVwapCrossoverEngine {
               state.invalidationPrice = null;
               state.setupTimestamp = null;
               state.setupType = undefined;
+              this.stopTriggerWatch(state);
               await this.placeTrade(state, client, 'BUY', ltp, undefined, invPrice, confHigh);
             } else if (state.invalidationPrice && ltp < state.invalidationPrice) {
               this.log(state, `[${activeSym}] ❌ Setup invalidated! LTP ₹${ltp.toFixed(2)} broke below SL level ₹${state.invalidationPrice.toFixed(2)}`);
@@ -1571,6 +1641,7 @@ export class EmaVwapCrossoverEngine {
               state.invalidationPrice = null;
               state.setupTimestamp = null;
               state.setupType = undefined;
+              if (!state.watchedSetups?.length) this.stopTriggerWatch(state);
             }
           } else if (state.waitingForConfirmation === 'SHORT') {
             const isTriggered = state.confirmationLow && ltp <= state.confirmationLow;
@@ -1583,6 +1654,7 @@ export class EmaVwapCrossoverEngine {
               state.invalidationPrice = null;
               state.setupTimestamp = null;
               state.setupType = undefined;
+              this.stopTriggerWatch(state);
               await this.placeTrade(state, client, 'SELL', ltp, undefined, confLow, invPrice);
             } else if (state.invalidationPrice && ltp > state.invalidationPrice) {
               this.log(state, `[${activeSym}] ❌ Setup invalidated! LTP ₹${ltp.toFixed(2)} broke above SL level ₹${state.invalidationPrice.toFixed(2)}`);
@@ -1597,6 +1669,7 @@ export class EmaVwapCrossoverEngine {
               state.invalidationPrice = null;
               state.setupTimestamp = null;
               state.setupType = undefined;
+              if (!state.watchedSetups?.length) this.stopTriggerWatch(state);
             }
           }
         }
@@ -1663,7 +1736,10 @@ export class EmaVwapCrossoverEngine {
                   state.invalidationPrice = null;
                   state.setupTimestamp = null;
                   state.setupType = undefined;
+                  this.stopTriggerWatch(state);
                   await this.placeTrade(state, client, 'BUY', ltp, undefined, setup.slPrice, setup.triggerHigh);
+                } else {
+                  this.ensureTriggerWatch(state, client);
                 }
               } else if (setup.trend === 'SHORT') {
                 state.waitingForConfirmation = 'SHORT';
@@ -1684,7 +1760,10 @@ export class EmaVwapCrossoverEngine {
                   state.invalidationPrice = null;
                   state.setupTimestamp = null;
                   state.setupType = undefined;
+                  this.stopTriggerWatch(state);
                   await this.placeTrade(state, client, 'SELL', ltp, undefined, setup.triggerLow, setup.slPrice);
+                } else {
+                  this.ensureTriggerWatch(state, client);
                 }
               }
             } else if (!setup) {
@@ -1753,10 +1832,30 @@ export class EmaVwapCrossoverEngine {
         this.log(state, `⛔ Daily trade limit reached (${state.tradesPlacedToday}/${config.maxTradesPerDay}). Skipping trade.`);
         return;
       }
+      const isHistorical = !!triggerTime;
+      const kite = client['kite'];
+      const symbol = state.activeSymbol || config.symbol, exchange = config.exchange, finalSide: 'BUY' | 'SELL' = side;
+      const product = (config as any).product ?? 'MIS';
+      const setupTypeAtEntry = state.setupType;
+
+      // Run pre-entry gate checks, quote/depth read, candle fetch, live margin, and tick-size lookup in parallel.
+      const [tradesToday, trendAlign, bidAskAndPdc, prefetchedHistCandles, freshLiveCash] = await Promise.all([
+        !triggerTime
+          ? countTodaysTradesForEntry({ prisma: this.prisma, factory: this.factory, strategyId: state.strategyId, brokerAccountId: state.brokerAccountId, isPaper: state.isPaperTrade })
+          : Promise.resolve(0),
+        !isHistorical && (config as any).enableMarketTrendFilter === true
+          ? this.checkMarketTrendAlignment(client, side === 'BUY' ? 'LONG' : 'SHORT')
+          : Promise.resolve(null),
+        this.readBidAskAndPrevClose(state, kite, exchange, symbol, isHistorical),
+        this.fetchCandles(client, config, '5minute', triggerTime || new Date(), symbol, exchange).catch(() => null),
+        this.fetchFreshLiveCash(state, client, kite, isHistorical),
+        this.ensureTickSize(client, symbol, exchange),
+        this.ensureSingleSymbolMargin(state, client, symbol, finalSide, triggerPrice, isHistorical, product),
+      ]);
+
       // Hard daily cap: re-count today's trades from Zerodha's order book (paper: saved orders) before every entry.
       // The in-memory counter can be lost or wrong after a restart; this count cannot. Unreadable = no entry.
       if (!triggerTime) {
-        const tradesToday = await countTodaysTradesForEntry({ prisma: this.prisma, factory: this.factory, strategyId: state.strategyId, brokerAccountId: state.brokerAccountId, isPaper: state.isPaperTrade });
         if (tradesToday === null) {
           this.log(state, `⛔ Could not verify today's trade count (Zerodha and DB unreadable) — skipping this ${side} to stay within the ${config.maxTradesPerDay}-trade limit.`);
           return;
@@ -1768,30 +1867,18 @@ export class EmaVwapCrossoverEngine {
         }
       }
 
-      const isHistorical = !!triggerTime;
-      const kite = client['kite'];
-
       // Optional NIFTY 50 alignment gate (OFF by default: individual stocks often move independently of the index).
-      // It was previously documented as default-on but never called; it now only runs when explicitly enabled.
-      if (!isHistorical && (config as any).enableMarketTrendFilter === true) {
-        const align = await this.checkMarketTrendAlignment(client, side === 'BUY' ? 'LONG' : 'SHORT');
-        if (!align.isAligned) {
-          this.log(state, `🧭 Market filter: skipping ${side} — ${align.reason}`);
-          return;
-        }
+      if (trendAlign && !trendAlign.isAligned) {
+        this.log(state, `🧭 Market filter: skipping ${side} — ${trendAlign.reason}`);
+        return;
       }
-
-      const symbol = state.activeSymbol || config.symbol, exchange = config.exchange, finalSide: 'BUY' | 'SELL' = side;
-      const product = (config as any).product ?? 'MIS';
 
       // Day-move filter: the stock must already be minDayMovePct past the previous close in the trade's direction.
       // An unreadable previous close lets the trade through (the filter only ever removes trades).
       const minDayMovePct = this.getMinDayMovePct(config);
       if (minDayMovePct > 0) {
-        const key = `${exchange}:${symbol}`;
-        const quote = await withKiteRetry(() => kite.getQuote([key]), 2).catch(() => null);
-        const pdc = Number((quote as any)?.[key]?.ohlc?.close);
-        if (pdc > 0) {
+        const pdc = bidAskAndPdc.prevClose;
+        if (pdc && pdc > 0) {
           const movePct = ((side === 'BUY' ? triggerPrice - pdc : pdc - triggerPrice) / pdc) * 100;
           if (movePct < minDayMovePct) {
             this.log(state, `⏭ [DAY MOVE] ${symbol}: skipping ${side} — only ${movePct.toFixed(2)}% ${side === 'BUY' ? 'above' : 'below'} the previous close ₹${pdc.toFixed(2)} (needs ${minDayMovePct}%).`);
@@ -1802,9 +1889,20 @@ export class EmaVwapCrossoverEngine {
         }
       }
       this.log(state, `📈 Equity mode — trading ${exchange}:${symbol} directly`);
-      await this.ensureTickSize(client, symbol, exchange);
       const symTickSize = getInstrumentTickSize(symbol, triggerPrice);
       const entry = this.roundTick(triggerPrice, symbol);
+
+      const entryQuoteCheck = !isHistorical
+        ? computeEmaVwapLimitEntry(bidAskAndPdc, finalSide, symTickSize)
+        : null;
+      if (!state.isPaperTrade && !isHistorical && entryQuoteCheck?.tooWide) {
+        this.log(state, `⏭ [SPREAD GUARD] ${symbol}: bid-ask spread ${entryQuoteCheck.spreadPct.toFixed(2)}% exceeds ${EMAVWAP_MAX_ENTRY_SPREAD_PCT}% (Bid ₹${bidAskAndPdc.bid.toFixed(2)} / Ask ₹${bidAskAndPdc.ask.toFixed(2)}) — skipping ${finalSide} entry.`);
+        if (state.isAutoMode) {
+          if (!state.cooldownSymbols) state.cooldownSymbols = new Map();
+          state.cooldownSymbols.set(symbol, Date.now() + 2 * 60 * 1000);
+        }
+        return;
+      }
       let sl: number;
       let tgt: number;
 
@@ -1853,7 +1951,7 @@ export class EmaVwapCrossoverEngine {
       state.fibRetryAt = 0;
 
       try {
-        const histCandles = await this.fetchCandles(client, config, '5minute', triggerTime || new Date(), symbol, exchange);
+        const histCandles = prefetchedHistCandles;
         if (histCandles && histCandles.length > 0) {
           stockMetrics = this.calculateDynamicStockMetrics(histCandles, triggerTime || new Date(), symbol);
           state.dailyAtrPct = stockMetrics.dailyAtrPct;
@@ -1892,24 +1990,19 @@ export class EmaVwapCrossoverEngine {
       const targetPerShare = Math.max(symTickSize, Math.abs(tgt - entry));
       const targetThresholdRs = config.targetRs && config.targetRs > 0 ? config.targetRs : 500;
 
-      // Dynamically query exact live available free capital from Zerodha Kite margin API
-      let liveCash = (config as any).maxCapital || 15000;
-      if (client && !state.isPaperTrade && !isHistorical) {
-        try {
-          const liveMargins = await (kite.getMargins ? kite.getMargins() : client.getMargins?.()).catch(() => null);
-          const freeCash = liveMargins?.equity?.available?.live_balance
-            ?? liveMargins?.equity?.available?.cash
-            ?? liveMargins?.equity?.net
-            ?? liveMargins?.available?.live_balance
-            ?? liveMargins?.available?.cash
-            ?? liveMargins?.net;
-          if (freeCash && freeCash > 0) {
-            liveCash = Number(freeCash);
-            this.log(state, `💰 Live Zerodha Equity Margin detected: ₹${liveCash.toLocaleString('en-IN')}`);
-          }
-        } catch (mErr: any) {
-          this.logger.debug?.(`Live margin fetch error: ${mErr?.message}`);
-        }
+      const marginInfo = state.margins?.get(symbol);
+      if (!state.isPaperTrade && !isHistorical && product === 'MIS' && marginInfo?.kind === 'BLOCKED' && (config as any).allowNrmlFallback !== true) {
+        this.log(state, `⏭ ${symbol}: Zerodha MIS intraday blocked (${marginInfo.reason}) — skipping entry.`);
+        this.blockRejectedSymbol(state, symbol, marginInfo.reason);
+        return;
+      }
+      const stockLeverage = product === 'NRML'
+        ? 1
+        : (marginInfo?.kind === 'OK' ? marginInfo.leverage : marginInfo?.kind === 'BLOCKED' ? 1 : MAX_MIS_LEVERAGE);
+
+      const liveCash = freshLiveCash;
+      if (liveCash > 0 && !state.isPaperTrade && !isHistorical) {
+        this.log(state, `💰 Live Zerodha Equity Margin detected: ₹${liveCash.toLocaleString('en-IN')}`);
       }
 
       // Apply User's Max Capital cap if set, and reserve 15% cash cushion
@@ -1917,25 +2010,26 @@ export class EmaVwapCrossoverEngine {
       const marginBudget = liveCash * 0.85; // 15% safety buffer for fees/slippage
       const deployableCapital = userMaxCapital && userMaxCapital > 0 ? Math.min(userMaxCapital, marginBudget) : marginBudget;
 
-      let finalQty = 1;
+      // ── Equity Stock MIS Mode (Actual Zerodha Leverage + Friction-Aware Risk Sizing) ──
+      const maxAllowedRisk = config.stopLossRs && config.stopLossRs > 0 ? config.stopLossRs : 500;
+      const sizing = computeCostAwareRiskQty({
+        maxRiskRs: maxAllowedRisk,
+        riskPerShare,
+        entryPrice: entry,
+        liveCash,
+        deployableCapital,
+        leverage: stockLeverage,
+      });
 
-      // ── Equity Stock MIS Mode (Strict Risk-Based Sizing) ──
-      const marginPerShare = entry / 5;
-      const affordableQty = Math.floor(deployableCapital / marginPerShare);
-
-      if (affordableQty < 1) {
+      if (sizing.affordableQty < 1) {
         this.log(
           state,
-          `❌ Margin Check: Buying 1 share of ${symbol} at ₹${entry.toFixed(2)} exceeds tradeable margin ₹${deployableCapital.toFixed(2)}. Skipping trade.`
+          `❌ Margin Check: Buying 1 share of ${symbol} at ₹${entry.toFixed(2)} (${sizing.effectiveLeverage.toFixed(1)}x MIS) exceeds tradeable margin ₹${deployableCapital.toFixed(2)}. Skipping trade.`
         );
         return;
       }
 
-      // 1. Strict Risk-Based Quantity: Sized directly from user's Stop Loss (e.g. ₹500)
-      const maxAllowedRisk = config.stopLossRs && config.stopLossRs > 0 ? config.stopLossRs : 500;
-      const riskAllowedQty = Math.floor(maxAllowedRisk / riskPerShare);
-
-      if (riskAllowedQty < 1) {
+      if (sizing.riskAllowedQty < 1) {
         this.log(
           state,
           `❌ Risk Limit Exceeded: ${symbol} @ ₹${entry.toFixed(2)} with SL ₹${sl.toFixed(2)} has risk/share of ₹${riskPerShare.toFixed(2)}. Even 1 share exceeds your configured ₹${maxAllowedRisk} Stop Loss limit. Trade rejected to preserve capital.`
@@ -1943,29 +2037,16 @@ export class EmaVwapCrossoverEngine {
         return;
       }
 
-      // 2. Dynamic Capital Allocation Cap: Deploy up to 50% of available Zerodha margin
-      // Balances healthy position size to reach ₹500 target on realistic 1% moves while maintaining a 50% cash buffer
-      const capitalAllocationFraction = 0.50; // 50% allocation per trade (5x MIS)
-      const tradeCapitalBudget = liveCash * capitalAllocationFraction;
-      const capitalAllowedQty = Math.max(1, Math.floor((tradeCapitalBudget * 5) / entry));
-
-      // Final quantity is strictly the MINIMUM of Risk-Allowed Qty, Capital-Allowed Qty, and Affordable Qty
-      finalQty = Math.max(1, Math.min(riskAllowedQty, capitalAllowedQty, affordableQty));
-
-      // Final Safety Check: Potential loss must never exceed configured stop loss Rs
-      if (finalQty * riskPerShare > maxAllowedRisk && finalQty > 1) {
-        finalQty = Math.max(1, Math.floor(maxAllowedRisk / riskPerShare));
-      }
-
+      const finalQty = sizing.qty;
       state.config.qty = finalQty;
       config.qty = finalQty;
       const potentialMaxLossRs = finalQty * riskPerShare;
-      const deployedMargin = (finalQty * entry) / 5;
+      const deployedMargin = (finalQty * entry) / sizing.effectiveLeverage;
       const capitalPct = ((deployedMargin / liveCash) * 100).toFixed(1);
 
       this.log(
         state,
-        `⚖ Strict Risk-Based Position Sizing (5x MIS): ${finalQty} shares | Risk/sh: ₹${riskPerShare.toFixed(2)} | Max Potential Loss: ₹${potentialMaxLossRs.toFixed(2)} [Capped to User SL: ₹${maxAllowedRisk}] | Required Margin: ₹${deployedMargin.toFixed(0)} (${capitalPct}% of ₹${liveCash.toLocaleString('en-IN')}) | Target Move: ₹${targetPerShare.toFixed(2)} -> Target Profit: ₹${(finalQty * targetPerShare).toFixed(2)}`
+        `⚖ Strict Risk-Based Position Sizing (${sizing.effectiveLeverage.toFixed(1)}x MIS): ${finalQty} shares | Risk/sh: ₹${riskPerShare.toFixed(2)} (+fees ~₹${sizing.estimatedChargesRs.toFixed(0)}) | Max Potential Loss: ₹${potentialMaxLossRs.toFixed(2)} [Capped to User SL: ₹${maxAllowedRisk}] | Required Margin: ₹${deployedMargin.toFixed(0)} (${capitalPct}% of ₹${liveCash.toLocaleString('en-IN')}) | Target Move: ₹${targetPerShare.toFixed(2)} -> Target Profit: ₹${(finalQty * targetPerShare).toFixed(2)}`
       );
 
       // If user enabled "Exit Exact at Target", calibrate exact target and SL distances to match rupee amounts
@@ -2026,9 +2107,11 @@ export class EmaVwapCrossoverEngine {
         this.log(state, `🛑 Engine stopped prior to order dispatch. Aborting entry order for ${symbol}.`);
         return;
       }
-      const limitPrice = finalSide === 'BUY'
-        ? this.roundTick(entry + symTickSize * 2, symbol)
-        : this.roundTick(entry - symTickSize * 2, symbol);
+      const limitPrice = entryQuoteCheck && !entryQuoteCheck.tooWide
+        ? entryQuoteCheck.limitPrice
+        : (finalSide === 'BUY'
+          ? this.roundTick(entry + symTickSize * 2, symbol)
+          : this.roundTick(entry - symTickSize * 2, symbol));
 
       let entryId: string | null = null;
       let usedProduct = product;
@@ -2232,6 +2315,23 @@ export class EmaVwapCrossoverEngine {
       state.targetOrderId = targetOrderId;
       state.setupTimestamp = triggerTime ? triggerTime.getTime() : Date.now();
       state.entryTime = triggerTime || new Date();
+      state.cachedSlowEma = undefined;
+      this.stopTriggerWatch(state);
+      this.persistPositionSnapshot(state);
+      this.logEntryQuality(state, {
+        symbol,
+        side: finalSide,
+        setupType: setupTypeAtEntry,
+        triggerPrice: entry,
+        limitPrice,
+        actualEntryPrice,
+        bid: bidAskAndPdc.bid,
+        ask: bidAskAndPdc.ask,
+        spreadPct: entryQuoteCheck?.spreadPct ?? null,
+        leverage: sizing.effectiveLeverage,
+        qty: finalQty,
+        estimatedChargesRs: sizing.estimatedChargesRs,
+      });
 
       if (!state.isPaperTrade && !isHistorical && state.executedQty > 0 && !slOrderId) {
         this.log(state, `⚠ Warning: Failed to place SL order at broker. Active monitoring will try to exit if needed.`);
@@ -2299,6 +2399,8 @@ export class EmaVwapCrossoverEngine {
 
   private async startRealtimeMonitor(state: StrategyState, client: any) {
     if (!state.entryTriggered) return;
+    this.stopTriggerWatch(state);
+    if (client) this.latestClients.set(state.strategyId, client);
     // Never leave an older listener running: it would keep writing its own symbol's price into this trade's state.
     if (state.tickerUnsubscribe) this.stopRealtimeMonitor(state);
 
@@ -2854,6 +2956,9 @@ export class EmaVwapCrossoverEngine {
     state.initialStopPrice = undefined;
     state.profitLockStep = 0;
     state.slowTrail = false;
+    state.cachedSlowEma = undefined;
+    state.cachedLiveCash = undefined;
+    this.clearPositionSnapshot(state.strategyId);
   }
 
   private stopRealtimeMonitor(state: StrategyState) {
@@ -2863,6 +2968,544 @@ export class EmaVwapCrossoverEngine {
       state.realtimeActive = false;
       this.log(state, `📡 Live tracking stopped`);
     }
+  }
+
+  private stopTriggerWatch(state: StrategyState) {
+    if (state.triggerUnsubscribe) {
+      state.triggerUnsubscribe();
+      state.triggerUnsubscribe = undefined;
+    }
+    state.subscribedTriggerSymbols?.clear();
+  }
+
+  /**
+   * Subscribes armed entry candidates (`waitingForConfirmation` and `watchedSetups`) to Zerodha's
+   * WebSocket ticker so breakout/breakdown entries execute within ~50ms instead of waiting up to 4s for `tick()`.
+   */
+  private ensureTriggerWatch(state: StrategyState, client: any) {
+    if (client) this.latestClients.set(state.strategyId, client);
+    if (state.entryTriggered || state.isPlacingTrade || (!state.waitingForConfirmation && !state.watchedSetups?.length)) {
+      this.stopTriggerWatch(state);
+      return;
+    }
+
+    if (!state.subscribedTriggerSymbols) state.subscribedTriggerSymbols = new Set();
+    const toSubscribe = new Set<string>();
+    const activeSym = state.activeSymbol || state.config.symbol;
+    if (state.waitingForConfirmation && activeSym && activeSym !== 'AUTO') {
+      toSubscribe.add(activeSym);
+    }
+    for (const w of state.watchedSetups ?? []) {
+      if (w.symbol) toSubscribe.add(w.symbol);
+    }
+    for (const sym of toSubscribe) {
+      if (!state.subscribedTriggerSymbols.has(sym)) {
+        state.subscribedTriggerSymbols.add(sym);
+        this.tickerService?.subscribeSymbol?.(state.brokerAccountId, sym).catch(() => { });
+      }
+    }
+
+    if (state.triggerUnsubscribe || !this.tickerService?.registerListener) return;
+
+    state.triggerUnsubscribe = this.tickerService.registerListener((ticks) => {
+      if (!this.running.has(state.strategyId) || state.entryTriggered || state.isPlacingTrade) return;
+      const nowMs = Date.now();
+      const entryTfMin = this.getEntryTf(state.config).minutes;
+      const tfMs = entryTfMin * 60_000;
+
+      // Evaluate primary waiting setup
+      let primaryHit: { side: 'BUY' | 'SELL'; ltp: number; motherLow?: number; motherHigh?: number } | null = null;
+      if (state.waitingForConfirmation) {
+        const sym = state.activeSymbol || state.config.symbol;
+        const exch = state.config.exchange || 'NSE';
+        const maxWait = (state.setupType === 'OPEN_LOW_DRIVE' || state.setupType === 'OPEN_HIGH_DRIVE') ? 4 : 2;
+        const armedAt = state.setupArmedAt ?? ((state.setupTimestamp || nowMs) + tfMs);
+        const expired = (nowMs - armedAt) > maxWait * tfMs;
+        const ltp = Number(ticks[`${exch}:${sym}`] || ticks[sym]);
+        if (!expired && ltp > 0) {
+          if (state.waitingForConfirmation === 'LONG' && state.confirmationHigh && ltp >= state.confirmationHigh) {
+            if (!state.invalidationPrice || ltp >= state.invalidationPrice) {
+              primaryHit = { side: 'BUY', ltp, motherLow: state.invalidationPrice ?? undefined, motherHigh: state.confirmationHigh };
+            }
+          } else if (state.waitingForConfirmation === 'SHORT' && state.confirmationLow && ltp <= state.confirmationLow) {
+            if (!state.invalidationPrice || ltp <= state.invalidationPrice) {
+              primaryHit = { side: 'SELL', ltp, motherLow: state.confirmationLow, motherHigh: state.invalidationPrice ?? undefined };
+            }
+          }
+        }
+      }
+
+      // Evaluate secondary multi-watch setups
+      const watchedHits: { w: WatchedSetup; ltp: number }[] = [];
+      for (const w of state.watchedSetups ?? []) {
+        const maxWait = (w.setupType === 'OPEN_LOW_DRIVE' || w.setupType === 'OPEN_HIGH_DRIVE') ? 4 : 2;
+        if ((nowMs - w.armedAt) > maxWait * tfMs) continue;
+        const wLtp = Number(ticks[`${w.exchange || 'NSE'}:${w.symbol}`] || ticks[w.symbol]);
+        if (!(wLtp > 0)) continue;
+        const long = w.trend === 'LONG';
+        if (long ? wLtp < w.slPrice : wLtp > w.slPrice) continue;
+        if (long ? wLtp >= w.trigger : wLtp <= w.trigger) watchedHits.push({ w, ltp: wLtp });
+      }
+
+      if (!primaryHit && watchedHits.length === 0) return;
+
+      const activeClient = this.latestClients.get(state.strategyId) ?? client;
+      if (!activeClient) return;
+
+      watchedHits.sort((a, b) => b.w.score - a.w.score);
+      const bestWatched = watchedHits[0];
+
+      if (primaryHit && (!bestWatched || (state.activeScore ?? 0) >= bestWatched.w.score)) {
+        const sym = state.activeSymbol || state.config.symbol;
+        const trigLvl = primaryHit.side === 'BUY' ? state.confirmationHigh : state.confirmationLow;
+        this.log(state, `[${sym}] ⚡ [WS TRIGGER] ${primaryHit.side === 'BUY' ? 'LONG Breakout' : 'SHORT Breakdown'} ${trigLvl ? `${primaryHit.side === 'BUY' ? 'above' : 'below'} ₹${trigLvl.toFixed(2)} ` : ''}(${state.setupType}) @ LTP ₹${primaryHit.ltp.toFixed(2)}`);
+        state.waitingForConfirmation = null;
+        state.confirmationHigh = null;
+        state.confirmationLow = null;
+        state.invalidationPrice = null;
+        state.setupTimestamp = null;
+        state.setupType = undefined;
+        state.watchedSetups = [];
+        this.stopTriggerWatch(state);
+        void this.placeTrade(state, activeClient, primaryHit.side, primaryHit.ltp, undefined, primaryHit.motherLow, primaryHit.motherHigh);
+        return;
+      }
+
+      if (bestWatched) {
+        const { w, ltp } = bestWatched;
+        this.log(state, `⚡ [WS TRIGGER] Watched setup [${w.symbol}] broke ${w.trend} trigger ₹${w.trigger.toFixed(2)} @ LTP ₹${ltp.toFixed(2)} — switching & entering!`);
+        state.activeSymbol = w.symbol;
+        state.activeScore = w.score;
+        state.config.exchange = w.exchange;
+        state.config.qty = w.qty;
+        state.waitingForConfirmation = null;
+        state.confirmationHigh = null;
+        state.confirmationLow = null;
+        state.invalidationPrice = null;
+        state.setupTimestamp = null;
+        state.setupType = undefined;
+        state.setupStructure = w.structure;
+        state.watchedSetups = [];
+        this.stopTriggerWatch(state);
+        void this.placeTrade(
+          state,
+          activeClient,
+          w.trend === 'LONG' ? 'BUY' : 'SELL',
+          ltp,
+          undefined,
+          w.trend === 'LONG' ? w.slPrice : w.trigger,
+          w.trend === 'LONG' ? w.trigger : w.slPrice,
+        );
+      }
+    });
+  }
+
+  /** Resolves the broker client from cache or DB without throwing. */
+  private async resolveClient(state: StrategyState): Promise<any | null> {
+    const cached = this.latestClients.get(state.strategyId);
+    if (cached) return cached;
+    try {
+      const account = await this.prisma.brokerAccount.findUnique({ where: { id: state.brokerAccountId } });
+      if (account?.accessToken) {
+        const client = this.factory.createClient(account);
+        this.latestClients.set(state.strategyId, client);
+        return client;
+      }
+    } catch { }
+    return null;
+  }
+
+  /**
+   * Push-based Zerodha `order_update` handler: reacts to entry fills, rejections, and SL/target
+   * completions immediately instead of waiting up to 4s for the `getOrders()` / `getPositions()` poll.
+   */
+  private async onOrderUpdate(state: StrategyState, upd: OrderUpdateEvent): Promise<void> {
+    if (!this.running.has(state.strategyId) || state.isPaperTrade || !upd?.orderId) return;
+    const status = String(upd.status || '').toUpperCase();
+    const filled = Number(upd.filledQuantity) || 0;
+    const avg = Number(upd.averagePrice) || 0;
+
+    // 1. Active Entry Order Updates (fill progression / rejection)
+    if (state.entryTriggered && state.entryOrderId && upd.orderId === state.entryOrderId) {
+      if (filled > (state.executedQty || 0)) {
+        const prevQty = state.executedQty || 0;
+        state.executedQty = filled;
+        if (avg > 0) state.entryPrice = avg;
+        const symbol = state.activeSymbol || state.config.symbol;
+        const exchange = state.config.exchange || 'NSE';
+        this.log(state, `⚡ [WS ORDER FILL] Entry order ${upd.orderId} (${status}): ${prevQty} -> ${filled}/${state.config.qty} shares @ Avg ₹${(state.entryPrice || 0).toFixed(2)}`);
+        this.persistPositionSnapshot(state);
+
+        if (!state.isPlacingTrade && !state.isSyncingOrderPush) {
+          state.isSyncingOrderPush = true;
+          try {
+            const client = await this.resolveClient(state);
+            const kite = client?.['kite'] ?? client;
+            const exitSide: 'BUY' | 'SELL' = state.entryTriggered === 'LONG' ? 'SELL' : 'BUY';
+            if (kite && state.slOrderId && kite.modifyOrder) {
+              await kite.modifyOrder('regular', state.slOrderId, { quantity: state.executedQty }).catch((e: any) =>
+                this.log(state, `⚠ [WS ORDER] Failed to modify SL qty: ${e.message}`)
+              );
+            } else if (client && state.stopLossPrice && !state.slOrderId) {
+              const symTick = getInstrumentTickSize(symbol, state.entryPrice || state.stopLossPrice);
+              const slLimitPrice = exitSide === 'BUY'
+                ? this.roundTick(state.stopLossPrice + symTick * 3, symbol)
+                : this.roundTick(state.stopLossPrice - symTick * 3, symbol);
+              const slTriggerPrice = this.roundTick(state.stopLossPrice, symbol);
+              state.slOrderId = await this.placeOrder(state, {
+                symbol,
+                exchange,
+                product: state.config.product ?? 'MIS',
+                qty: state.executedQty,
+                side: exitSide,
+                orderType: 'SL',
+                price: slLimitPrice,
+                triggerPrice: slTriggerPrice,
+                intent: 'PROTECTIVE',
+              }).catch((e: any) => { this.log(state, `❌ [WS ORDER] SL Arm Failed: ${e.message}`); return null; });
+              if (state.slOrderId) {
+                this.log(state, `🛡 [WS ORDER] Protective SL Armed (${state.executedQty} shares @ Trigger ₹${slTriggerPrice.toFixed(2)}) | OrderId: ${state.slOrderId}`);
+              }
+            }
+            if (client && (state.config.enableProfitFloor === false || state.config.exitExactAtTarget) && state.targetPrice) {
+              if (kite && state.targetOrderId && kite.modifyOrder) {
+                await kite.modifyOrder('regular', state.targetOrderId, { quantity: state.executedQty }).catch(() => { });
+              } else if (!state.targetOrderId) {
+                const tgtPrice = this.roundTick(state.targetPrice, symbol);
+                state.targetOrderId = await this.placeOrder(state, {
+                  symbol,
+                  exchange,
+                  product: state.config.product ?? 'MIS',
+                  qty: state.executedQty,
+                  side: exitSide,
+                  orderType: 'LIMIT',
+                  price: tgtPrice,
+                  intent: 'EXIT',
+                }).catch(() => null);
+              }
+            }
+          } finally {
+            state.isSyncingOrderPush = false;
+          }
+        }
+        return;
+      }
+
+      if ((status === 'REJECTED' || status === 'CANCELLED') && filled === 0 && !((state.executedQty || 0) > 0) && !state.isPlacingTrade) {
+        const reason = upd.statusMessage || status;
+        const sym = state.activeSymbol || state.config.symbol;
+        this.clearUnfilledEntry(state);
+        this.log(state, `❌ [WS ORDER] Entry order ${upd.orderId} ${status} with nothing filled${reason ? `: ${reason}` : ''} — not counted as a trade (${state.tradesPlacedToday}/${state.config.maxTradesPerDay}).`);
+        if (status === 'REJECTED') this.blockRejectedSymbol(state, sym, reason);
+        await this.persistLogs(state, true);
+        return;
+      }
+    }
+
+    // 2. Protective SL / Target Order Full Completion Push
+    const isProtectiveHit = status === 'COMPLETE'
+      && !!state.entryTriggered
+      && !state.isPlacingTrade
+      && !state.isExiting
+      && ((state.slOrderId && upd.orderId === state.slOrderId) || (state.targetOrderId && upd.orderId === state.targetOrderId));
+    if (isProtectiveHit) {
+      const targetQty = state.executedQty || state.config.qty || 1;
+      if (filled > 0 && filled < targetQty) return; // partial exit fill -> let monitorPosition / next update reconcile cleanly
+      state.isExiting = true;
+      try {
+        const client = await this.resolveClient(state);
+        const kite = client?.['kite'] ?? client;
+        const symbol = state.activeSymbol || state.config.symbol;
+        const exitPrice = avg > 0 ? avg : (state.currentLtp || state.stopLossPrice || state.entryPrice || 0);
+        const orderType = upd.orderId === state.targetOrderId ? 'LIMIT' : 'SL';
+        await this.reconcileBrokerExit(state, kite, client, symbol, {
+          orderId: upd.orderId,
+          exitPrice,
+          filledQty: filled > 0 ? filled : targetQty,
+          orderType,
+        }, 'WS ORDER EXIT');
+      } finally {
+        state.isExiting = false;
+      }
+    }
+  }
+
+  /** Shared reconciliation for broker-side SL / Target / manual closures (used by both WS order push and 4s broker sync). */
+  private async reconcileBrokerExit(
+    state: StrategyState,
+    kite: any,
+    client: any,
+    symbolToMonitor: string,
+    exitDetails: { orderId: string; exitPrice: number; filledQty: number; orderType: string },
+    tag: 'BROKER SYNC' | 'WS ORDER EXIT',
+  ) {
+    if (!state.entryTriggered) return;
+    const { config } = state;
+    this.log(state, `ℹ [${tag}] Position for ${symbolToMonitor} is CLOSED on Zerodha. Reconciling strategy state and cancelling opposing orders.`);
+    const toCancel = [state.slOrderId, state.targetOrderId, state.entryOrderId].filter((id) => id && id !== exitDetails.orderId);
+    if (kite && toCancel.length > 0) {
+      await safeCancelPendingOrders(kite, client, toCancel, this.logger);
+    }
+    this.stopRealtimeMonitor(state);
+
+    const exitSide: 'BUY' | 'SELL' = state.entryTriggered === 'LONG' ? 'SELL' : 'BUY';
+    let actualExitPrice = exitDetails.exitPrice;
+    if (!actualExitPrice || actualExitPrice <= 0) {
+      actualExitPrice = state.stopLossPrice || state.entryPrice || 0;
+    }
+    const exitOrderId = exitDetails.orderId;
+    const exitQty = exitDetails.filledQty > 0 ? exitDetails.filledQty : (state.executedQty || config.qty);
+
+    await this.trackOrderInDB(state, exitSide, symbolToMonitor, config.exchange, exitQty, actualExitPrice, exitOrderId, undefined, (exitDetails.orderType as any) || 'SL');
+
+    const isLong = state.entryTriggered === 'LONG';
+    let tradePnl = 0;
+    if (state.entryPrice && state.entryPrice > 0 && actualExitPrice > 0) {
+      tradePnl = (isLong ? (actualExitPrice - state.entryPrice) : (state.entryPrice - actualExitPrice)) * exitQty;
+    }
+    state.dailyRealizedPnlRs = (state.dailyRealizedPnlRs || 0) + tradePnl;
+
+    this.log(state, `🛑 [BROKER EXIT CONFIRMED] ${symbolToMonitor} exit on Zerodha via ${exitOrderId && exitOrderId === state.slOrderId ? 'the stop-loss order' : exitDetails.orderType} (${exitOrderId}) @ ₹${actualExitPrice.toFixed(2)} | Trade P&L: ₹${tradePnl.toFixed(2)} | Today Realized: ₹${state.dailyRealizedPnlRs.toFixed(2)} (Trade ${state.tradesPlacedToday}/${config.maxTradesPerDay})`);
+
+    if (!state.cooldownSymbols) state.cooldownSymbols = new Map();
+    state.cooldownSymbols.set(symbolToMonitor, Date.now() + 45 * 60 * 1000);
+
+    const targetThresholdRs = config.targetRs && config.targetRs > 0 ? config.targetRs : 500;
+    const maxRiskRs = config.stopLossRs && config.stopLossRs > 0 ? config.stopLossRs : (targetThresholdRs * 1.5);
+
+    let shouldStopStrategy = false;
+    let stopReason = '';
+
+    if (config.enableDailyPnLLock !== false) {
+      if (state.dailyRealizedPnlRs >= targetThresholdRs) {
+        state.dailyTargetLocked = true;
+        shouldStopStrategy = true;
+        stopReason = `🎯 Daily Profit Target Reached (+₹${state.dailyRealizedPnlRs.toFixed(2)})! 'One-and-Done' Rule Active — Trading safely locked for the day.`;
+      } else if (state.dailyRealizedPnlRs <= -maxRiskRs) {
+        state.dailyTargetLocked = true;
+        shouldStopStrategy = true;
+        stopReason = `🛑 Daily Max Loss Limit Reached (₹${state.dailyRealizedPnlRs.toFixed(2)})! 'One-and-Done' Rule Active — Trading safely locked for the day to preserve capital.`;
+      }
+    }
+
+    if (!shouldStopStrategy && state.tradesPlacedToday >= config.maxTradesPerDay) {
+      shouldStopStrategy = true;
+      stopReason = `⛔ Max daily trade cap (${config.maxTradesPerDay}) reached. Auto-stopping strategy for today.`;
+    }
+
+    state.entryTriggered = null;
+    state.entryPrice = null;
+    state.entryTime = null;
+    state.stopLossPrice = null;
+    state.targetPrice = null;
+    state.slOrderId = null;
+    state.targetOrderId = null;
+    state.executedQty = 0;
+    state.waitingForConfirmation = null;
+    state.confirmationHigh = null;
+    state.confirmationLow = null;
+    state.invalidationPrice = null;
+    state.setupTimestamp = null;
+    state.setupType = undefined;
+    state.peakPnlRs = 0;
+    state.isTrailingEma = false;
+    state.initialStopPrice = undefined;
+    state.profitLockStep = 0;
+    state.slowTrail = false;
+    state.cachedSlowEma = undefined;
+    state.cachedLiveCash = undefined;
+    this.clearPositionSnapshot(state.strategyId);
+
+    emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
+    await this.persistLogs(state, true);
+
+    if (shouldStopStrategy) {
+      await this.persistLogs(state);
+      await this.stopWithStatus(state.strategyId, 'COMPLETED', stopReason);
+    }
+  }
+
+  /**
+   * Reads best bid/ask and previous close from the WebSocket full-tick cache when fresh,
+   * falling back to a bounded single `kite.getQuote` call so pre-entry execution stays fast.
+   */
+  private async readBidAskAndPrevClose(
+    state: StrategyState,
+    kite: any,
+    exchange: string,
+    symbol: string,
+    isHistorical: boolean,
+  ): Promise<{ bid: number; ask: number; prevClose: number | null }> {
+    const key = `${exchange}:${symbol}`;
+    const cachedPdc = state.prevCloseBySymbol?.get(symbol) ?? null;
+    if (isHistorical) return { bid: 0, ask: 0, prevClose: cachedPdc };
+
+    const wsTick = this.tickerService?.getFullQuote?.(state.brokerAccountId, key);
+    const wsFresh = wsTick && (!wsTick.receivedAt || (Date.now() - wsTick.receivedAt) < 15_000);
+    const wsBid = wsFresh ? Number(wsTick?.bestBid) || 0 : 0;
+    const wsAsk = wsFresh ? Number(wsTick?.bestAsk) || 0 : 0;
+    const wsPdc = wsFresh ? Number(wsTick?.close) || 0 : 0;
+    if (wsPdc > 0) state.prevCloseBySymbol?.set(symbol, wsPdc);
+
+    const effectivePdc = wsPdc > 0 ? wsPdc : cachedPdc;
+    const needDepth = !state.isPaperTrade && !(wsBid > 0 && wsAsk > 0);
+    const needPdc = this.getMinDayMovePct(state.config) > 0 && !(effectivePdc && effectivePdc > 0);
+    if ((!needDepth && !needPdc) || !kite?.getQuote) {
+      return { bid: wsBid, ask: wsAsk, prevClose: effectivePdc };
+    }
+
+    try {
+      const quote = await Promise.race([
+        withKiteRetry(() => kite.getQuote([key]), 1),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), ENTRY_QUOTE_TIMEOUT_MS)),
+      ]);
+      const q = (quote as any)?.[key];
+      const bid = Number(q?.depth?.buy?.[0]?.price) || wsBid;
+      const ask = Number(q?.depth?.sell?.[0]?.price) || wsAsk;
+      const pdc = Number(q?.ohlc?.close) || effectivePdc || null;
+      if (pdc && pdc > 0) state.prevCloseBySymbol?.set(symbol, pdc);
+      return { bid, ask, prevClose: pdc };
+    } catch {
+      return { bid: wsBid, ask: wsAsk, prevClose: effectivePdc };
+    }
+  }
+
+  /** Returns live free equity margin (reusing recent <30s cache to shave latency during entries). */
+  private async fetchFreshLiveCash(state: StrategyState, client: any, kite: any, isHistorical: boolean): Promise<number> {
+    const fallback = (state.config as any).maxCapital || 15000;
+    if (!client || state.isPaperTrade || isHistorical) return fallback;
+    if (state.cachedLiveCash && (Date.now() - state.cachedLiveCash.fetchedAt) < 30_000 && state.cachedLiveCash.amount > 0) {
+      return state.cachedLiveCash.amount;
+    }
+    try {
+      const liveMargins = await (kite?.getMargins ? kite.getMargins() : client.getMargins?.()).catch(() => null);
+      const freeCash = liveMargins?.equity?.available?.live_balance
+        ?? liveMargins?.equity?.available?.cash
+        ?? liveMargins?.equity?.net
+        ?? liveMargins?.available?.live_balance
+        ?? liveMargins?.available?.cash
+        ?? liveMargins?.net;
+      if (freeCash && Number(freeCash) > 0) {
+        const amount = Number(freeCash);
+        state.cachedLiveCash = { amount, fetchedAt: Date.now() };
+        return amount;
+      }
+    } catch (mErr: any) {
+      this.logger.debug?.(`Live margin fetch error: ${mErr?.message}`);
+    }
+    return fallback;
+  }
+
+  /** Populates `state.margins` for single-symbol mode or newly-switched symbols not covered by batch scan. */
+  private async ensureSingleSymbolMargin(
+    state: StrategyState,
+    client: any,
+    symbol: string,
+    side: 'BUY' | 'SELL',
+    price: number,
+    isHistorical: boolean,
+    product: string,
+  ): Promise<void> {
+    if (state.isPaperTrade || isHistorical || product !== 'MIS' || !(price > 0) || !client?.getOrderMargins) return;
+    if (!state.margins) state.margins = new Map();
+    if (state.margins.has(symbol)) return;
+    const req = marginRequest(symbol, side, price, getInstrumentTickSize(symbol, price));
+    try {
+      const [row] = await client.getOrderMargins([{ symbol: req.symbol, exchange: 'NSE', side: req.side, product: 'MIS', orderType: 'LIMIT', qty: req.qty, price: req.price }]);
+      state.margins.set(symbol, marginInfoFromRow(req, row));
+    } catch (e: any) {
+      const reason = `${e?.name || 'Error'}: ${e?.message || e}`;
+      if (!isTransientMarginError(e)) {
+        state.margins.set(symbol, classifyMarginError(e, true) === 'BLOCKED' ? { kind: 'BLOCKED', reason } : { kind: 'UNKNOWN', reason });
+      }
+    }
+  }
+
+  /** Records non-blocking execution-quality metrics (slippage vs trigger, bid-ask spread, actual leverage). */
+  private logEntryQuality(
+    state: StrategyState,
+    info: {
+      symbol: string;
+      side: 'BUY' | 'SELL';
+      setupType?: StockSetupType;
+      triggerPrice: number;
+      limitPrice: number;
+      actualEntryPrice: number;
+      bid: number;
+      ask: number;
+      spreadPct: number | null;
+      leverage: number;
+      qty: number;
+      estimatedChargesRs: number;
+    },
+  ) {
+    try {
+      const denom = info.triggerPrice > 0 ? info.triggerPrice : 1;
+      const slipSign = info.side === 'BUY' ? 1 : -1;
+      const slippagePct = Number((((info.actualEntryPrice - info.triggerPrice) / denom) * 100 * slipSign).toFixed(4));
+      logSignal('ENTRY_QUALITY', state.strategyId, {
+        symbol: info.symbol,
+        side: info.side,
+        setupType: info.setupType ?? null,
+        trigger: info.triggerPrice,
+        limit: info.limitPrice,
+        fill: info.actualEntryPrice,
+        slippagePct,
+        bid: info.bid > 0 ? info.bid : null,
+        ask: info.ask > 0 ? info.ask : null,
+        spreadPct: info.spreadPct !== null ? Number(info.spreadPct.toFixed(4)) : null,
+        leverage: Number(info.leverage.toFixed(2)),
+        qty: info.qty,
+        estChargesRs: info.estimatedChargesRs,
+        paper: !!state.isPaperTrade,
+      });
+    } catch { }
+  }
+
+  /** Persists open-position state (`initialStopPrice`, `profitLockStep`, `slowTrail`, etc.) across PM2 restarts. */
+  private persistPositionSnapshot(state: StrategyState) {
+    if (!state.entryTriggered) return;
+    try {
+      const symbol = state.activeSymbol || state.config.symbol;
+      const snap: PositionSnapshot = {
+        day: getIstDateStr(new Date()),
+        symbol,
+        side: state.entryTriggered,
+        entryTimeMs: (state.entryTime ? state.entryTime.getTime() : state.setupTimestamp) || Date.now(),
+        initialStopPrice: state.initialStopPrice,
+        profitLockStep: state.profitLockStep ?? 0,
+        slowTrail: !!state.slowTrail,
+        dailyAtrPct: state.dailyAtrPct,
+        partialTargetPrice: state.partialTargetPrice ?? null,
+        partialBooked: !!state.partialBooked,
+        setupType: state.setupType,
+      };
+      const file = snapshotPath(state.strategyId);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(snap), 'utf8');
+    } catch (e: any) {
+      this.logger.debug?.(`Snapshot save notice: ${e?.message}`);
+    }
+  }
+
+  private loadPositionSnapshot(strategyId: string, symbol: string, side: 'LONG' | 'SHORT'): PositionSnapshot | null {
+    try {
+      const file = snapshotPath(strategyId);
+      if (!fs.existsSync(file)) return null;
+      const snap = JSON.parse(fs.readFileSync(file, 'utf8')) as PositionSnapshot;
+      if (!snap || snap.day !== getIstDateStr(new Date())) return null;
+      if (normalizeSymbol(snap.symbol) !== normalizeSymbol(symbol) || snap.side !== side) return null;
+      return snap;
+    } catch {
+      return null;
+    }
+  }
+
+  private clearPositionSnapshot(strategyId: string) {
+    try {
+      const file = snapshotPath(strategyId);
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    } catch { }
   }
 
   // ── Robust Position Monitor (Poll + WebSocket Fallback Safety Net) ─────────
@@ -2889,6 +3532,7 @@ export class EmaVwapCrossoverEngine {
               state.entryPrice = Number(entryOrder.average_price);
             }
             this.log(state, `📈 Partial fill sync: executed shares increased from ${prevQty} to ${state.executedQty}/${state.config.qty} @ Avg ₹${state.entryPrice!.toFixed(2)}`);
+            this.persistPositionSnapshot(state);
 
             // Sync broker SL order quantity
             const exitSide = state.entryTriggered === 'LONG' ? 'SELL' : 'BUY';
@@ -3566,6 +4210,9 @@ export class EmaVwapCrossoverEngine {
       state.partialTargetPrice = null;
       state.partialBooked = false;
       state.isBookingPartial = false;
+      state.cachedSlowEma = undefined;
+      state.cachedLiveCash = undefined;
+      this.clearPositionSnapshot(state.strategyId);
 
       this.stopRealtimeMonitor(state);
       emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
@@ -3614,6 +4261,9 @@ export class EmaVwapCrossoverEngine {
             state.partialTargetPrice = null;
             state.partialBooked = false;
             state.isBookingPartial = false;
+            state.cachedSlowEma = undefined;
+            state.cachedLiveCash = undefined;
+            this.clearPositionSnapshot(state.strategyId);
 
             if (!state.cooldownSymbols) state.cooldownSymbols = new Map();
             state.cooldownSymbols.set(symbol, Date.now() + 45 * 60 * 1000);
@@ -4030,7 +4680,7 @@ export class EmaVwapCrossoverEngine {
 
     const istDateStr = getIstDateStr(now);
     const from = new Date(`${istDateStr}T09:15:00.000+05:30`);
-    from.setDate(from.getDate() - 5); // Go back 5 days to ensure enough historical candles
+    from.setDate(from.getDate() - 10); // Go back 10 calendar days (~6-7 trading days) for reliable 40-EMA / PDH / PDL warmup across holidays
     const isMinute = interval === 'minute';
     // 1m: ~3 sessions (1,200 bars) so daily ATR, PDH/PDL and the same-time volume fallback see the prior days, as 250 5m bars do.
     const keepBars = isMinute ? 1200 : 250;
@@ -4293,7 +4943,7 @@ export class EmaVwapCrossoverEngine {
         slNote: 'Swing Shelf Crossover SL',
         candleTime: cCandle.date,
         candleIdx: crossoverDetails.crossoverIdx,
-        scoreBoost: 500, // Top priority: highest precision setup
+        scoreBoost: 650, // High precision crossover setup under IN_PLAY ranking
         description: `Fresh 5m 15-EMA / VWAP ${crossoverDetails.trend} Crossover Confirmation`
       };
     }
@@ -4324,7 +4974,7 @@ export class EmaVwapCrossoverEngine {
             slNote: 'Opening Range Breakdown High SL',
             candleTime: currCandle.date,
             candleIdx: lastIdx,
-            scoreBoost: 520, // Top priority: early session leader setup
+            scoreBoost: 350, // Opening drive setup
             description: `Opening 5m Range & VWAP Breakdown below ₹${currCandle.low.toFixed(2)} (ORH: ₹${orh.toFixed(2)}, ORL: ₹${orl.toFixed(2)})`
           };
         }
@@ -4349,7 +4999,7 @@ export class EmaVwapCrossoverEngine {
             slNote: 'Opening Range Breakout Low SL',
             candleTime: currCandle.date,
             candleIdx: lastIdx,
-            scoreBoost: 520, // Top priority: early session leader setup
+            scoreBoost: 350, // Opening drive setup
             description: `Opening 5m Range & VWAP Breakout above ₹${currCandle.high.toFixed(2)} (ORH: ₹${orh.toFixed(2)}, ORL: ₹${orl.toFixed(2)})`
           };
         }
@@ -4375,7 +5025,7 @@ export class EmaVwapCrossoverEngine {
           slNote: 'Swing Shelf Pullback High SL',
           candleTime: currCandle.date,
           candleIdx: lastIdx,
-          scoreBoost: 450, // Top priority: highest win-rate entry
+          scoreBoost: 550, // High win-rate pullback entry
           description: `High-Probability 15-EMA Pullback Rejection below ₹${currCandle.low.toFixed(2)} (SL: ₹${tightSl.toFixed(2)})`
         };
       }
@@ -4396,7 +5046,7 @@ export class EmaVwapCrossoverEngine {
           slNote: 'Swing Shelf Pullback Low SL',
           candleTime: currCandle.date,
           candleIdx: lastIdx,
-          scoreBoost: 450, // Top priority: highest win-rate entry
+          scoreBoost: 550, // High win-rate pullback entry
           description: `High-Probability 15-EMA Pullback Bounce above ₹${currCandle.high.toFixed(2)} (SL: ₹${tightSl.toFixed(2)})`
         };
       }
@@ -4435,7 +5085,7 @@ export class EmaVwapCrossoverEngine {
           slNote: 'Day Low Breakdown SL (Swing Shelf)',
           candleTime: currCandle.date,
           candleIdx: lastIdx,
-          scoreBoost: 350 + Math.round(Math.abs(moveFromOpenPct) * 40) + (hasVolumeSurge ? 80 : 0) + (pdl && currCandle.low <= pdl ? 120 : 0),
+          scoreBoost: 300 + Math.round(Math.abs(moveFromOpenPct) * 40) + (hasVolumeSurge ? 80 : 0) + (pdl && currCandle.low <= pdl ? 120 : 0),
           description: `Intraday Trend Breakdown below Day Low ₹${priorLow.toFixed(2)} (Day Move: ${moveFromOpenPct.toFixed(2)}%)${hasVolumeSurge ? ' [Vol Surge]' : ''}${pdlTag}`
         };
       }
@@ -4464,7 +5114,7 @@ export class EmaVwapCrossoverEngine {
           slNote: 'Day High Breakout SL (Swing Shelf)',
           candleTime: currCandle.date,
           candleIdx: lastIdx,
-          scoreBoost: 350 + Math.round(moveFromOpenPct * 40) + (hasVolumeSurge ? 80 : 0) + (pdh && currCandle.high >= pdh ? 120 : 0),
+          scoreBoost: 300 + Math.round(moveFromOpenPct * 40) + (hasVolumeSurge ? 80 : 0) + (pdh && currCandle.high >= pdh ? 120 : 0),
           description: `Intraday Trend Breakout above Day High ₹${priorHigh.toFixed(2)} (Day Move: +${moveFromOpenPct.toFixed(2)}%)${hasVolumeSurge ? ' [Vol Surge]' : ''}${pdhTag}`
         };
       }
@@ -4486,7 +5136,7 @@ export class EmaVwapCrossoverEngine {
           slNote: '15-EMA Trend Continuation SL',
           candleTime: currCandle.date,
           candleIdx: lastIdx,
-          scoreBoost: 320 + (hasVolumeSurge ? 60 : 0),
+          scoreBoost: 250 + (hasVolumeSurge ? 60 : 0),
           description: `15-EMA Trend Continuation Breakdown below ₹${currCandle.low.toFixed(2)} (SL: ₹${tightSl.toFixed(2)})${hasVolumeSurge ? ' [Vol Surge]' : ''}`
         };
       }
@@ -4506,7 +5156,7 @@ export class EmaVwapCrossoverEngine {
           slNote: '15-EMA Trend Continuation SL',
           candleTime: currCandle.date,
           candleIdx: lastIdx,
-          scoreBoost: 320 + (hasVolumeSurge ? 60 : 0),
+          scoreBoost: 250 + (hasVolumeSurge ? 60 : 0),
           description: `15-EMA Trend Continuation Breakout above ₹${currCandle.high.toFixed(2)} (SL: ₹${tightSl.toFixed(2)})${hasVolumeSurge ? ' [Vol Surge]' : ''}`
         };
       }
@@ -4531,7 +5181,7 @@ export class EmaVwapCrossoverEngine {
         slNote: 'Inside Candle Swing Shelf SL',
         candleTime: baby.date,
         candleIdx: lastIdx,
-        scoreBoost: 180,
+        scoreBoost: 680, // Top empirical expectancy setup under IN_PLAY ranking
         description: `Inside Candle Pullback Breakout (${trend})`
       };
     }
@@ -5003,6 +5653,7 @@ export class EmaVwapCrossoverEngine {
       state.config.qty = remaining;
       state.entryOrderId = null; // entry-fill sync must not restore the sold quantity
       state.partialBooked = true;
+      this.persistPositionSnapshot(state);
       logSignal('EXIT', state.strategyId, { symbol, side: isLong ? 'LONG' : 'SHORT', entry, exit: fillPrice, qty: qtyPartial, remaining, partial: true, pnlRs: +partialPnl.toFixed(2), reason: 'PARTIAL_TARGET', paper: !!state.isPaperTrade });
       this.log(state, `💰 [PARTIAL BOOKED] ${qtyPartial}/${totalQty} share(s) of ${symbol} at ₹${fillPrice.toFixed(2)} (first target ₹${(state.partialTargetPrice || 0).toFixed(2)}) | Locked P&L: +₹${partialPnl.toFixed(2)} | Runner: ${remaining} share(s) ride the 15-EMA candle-close exit`);
 
@@ -5055,6 +5706,7 @@ export class EmaVwapCrossoverEngine {
         const lockedRs = (isLong ? lockSl - entry : entry - lockSl) * qty;
         this.log(state, `🔒 [PROFIT LOCK] ${symbol} reached +${reachedR}R @ ₹${price.toFixed(2)} — stop moved to +${lockR}R ₹${lockSl.toFixed(2)}, locking +₹${lockedRs.toFixed(2)}. The 15-EMA close exit still applies.`);
       }
+      this.persistPositionSnapshot(state);
     }
     if (state.profitLockStep) await this.updateBrokerSlSafe(client, kite, state, symbol);
   }
@@ -5079,6 +5731,7 @@ export class EmaVwapCrossoverEngine {
     }
     if (!reached) return;
     state.slowTrail = true;
+    this.persistPositionSnapshot(state);
     this.log(state, `🐢 [SLOW TRAIL] ${symbol} reached +${SLOW_TRAIL_AFTER_R}R @ ₹${price.toFixed(2)} — from now on the trade exits on a 5m candle close across the ${SLOW_TRAIL_EMA}-EMA instead of the 15-EMA. The stop still applies.`);
   }
 

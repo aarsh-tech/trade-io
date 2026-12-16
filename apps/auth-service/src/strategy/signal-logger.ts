@@ -6,7 +6,7 @@ import * as path from 'path';
  * can be compared with backtests and used to train/validate models later. Never throws — logging must not affect trading.
  * Location: <cwd>/logs/strategy-signals/YYYY-MM-DD.jsonl (override with SIGNAL_LOG_DIR).
  */
-export function logSignal(kind: 'SCAN' | 'SETUP' | 'ENTRY' | 'EXIT', strategyId: string, payload: Record<string, any>): void {
+export function logSignal(kind: 'SCAN' | 'SETUP' | 'ENTRY' | 'ENTRY_QUALITY' | 'EXIT', strategyId: string, payload: Record<string, any>): void {
   try {
     const now = new Date();
     const ist = new Date(now.getTime() + 330 * 60000 + now.getTimezoneOffset() * 60000);
