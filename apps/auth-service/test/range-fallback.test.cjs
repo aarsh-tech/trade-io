@@ -112,7 +112,8 @@ test('checkRangeFallbackSignals shorts red <5D-low & <VWAP breakdowns with Fade 
     entryFill: 990,
     ltp: 990,
     quoteFn: async (keys) => Object.fromEntries(keys.map((k) => {
-      if (k === 'NSE:SBIN') return [k, { last_price: 990, volume: 320000, average_price: 1002, lower_circuit_limit: 900, upper_circuit_limit: 1120, depth: { buy: [{ price: 990.0 }], sell: [{ price: 990.5 }] } }];
+      if (k === 'NSE:SBIN' || k === 'NSE:LOWATR') return [k, { last_price: 990, volume: 320000, average_price: 1002, lower_circuit_limit: 900, upper_circuit_limit: 1120, depth: { buy: [{ price: 990.0 }], sell: [{ price: 990.5 }] } }];
+      if (k === 'NSE:FLAT') return [k, { last_price: 999.5, volume: 500000, average_price: 1002, lower_circuit_limit: 900, upper_circuit_limit: 1120 }];
       if (k === 'NSE:GREEN') return [k, { last_price: 990, volume: 320000, average_price: 1002, lower_circuit_limit: 900, upper_circuit_limit: 1120 }];
       if (k === 'NSE:ABVVWAP') return [k, { last_price: 990, volume: 320000, average_price: 985, lower_circuit_limit: 900, upper_circuit_limit: 1120 }];
       if (k === 'NSE:SLOW') return [k, { last_price: 192, volume: 120000, average_price: 195, lower_circuit_limit: 170, upper_circuit_limit: 220 }];
@@ -120,11 +121,14 @@ test('checkRangeFallbackSignals shorts red <5D-low & <VWAP breakdowns with Fade 
     })),
   });
   // SBIN ATR = 45, prevClose = 1010 -> 0.4 * (45/1010*100) = 1.782% dynamic SL (proves no fixed 1.5% SL)
+  // FLAT: closes 999.5 vs prevClose 1000 (-0.05%, < 0.5% drop required); LOWATR: ATR 1.5% (< 1.8% min); MIDRNG: 4.2% range (<= 4.5% allowed)
   state.baselines = new Map([
     ['SBIN', { avgFirstVol: 50000, atr: 45, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1000000 }],
     ['GREEN', { avgFirstVol: 50000, atr: 45, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1000000 }],
     ['ABVVWAP', { avgFirstVol: 50000, atr: 45, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1000000 }],
-    ['WIDE', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 500, tick: 0.05, range5Low: 490, range5High: 514.5, range5Pct: 5.0, avgDayVol: 500000 }],
+    ['FLAT', { avgFirstVol: 50000, atr: 30, avgValueCr: 50, prevClose: 1000, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1000000 }],
+    ['LOWATR', { avgFirstVol: 50000, atr: 15, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1000000 }],
+    ['WIDE', { avgFirstVol: 50000, atr: 20, avgValueCr: 50, prevClose: 500, tick: 0.05, range5Low: 490, range5High: 514.5, range5Pct: 5.0, avgDayVol: 500000 }],
     ['SLOW', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 200, tick: 0.05, range5Low: 195, range5High: 200, range5Pct: 2.56, avgDayVol: 1000000 }],
   ]);
   client.getHistoricalData = async (sym, _ex, interval) => {
@@ -135,8 +139,8 @@ test('checkRangeFallbackSignals shorts red <5D-low & <VWAP breakdowns with Fade 
     }
     return Array.from({ length: 12 }, (_, j) => ({
       date: new Date(dayOpen + j * 300000).toISOString(),
-      // GREEN closes above open (988 -> 990); SBIN/ABVVWAP close red (995 -> 990)
-      open: sym === 'GREEN' ? 988 : 995, high: 1002, low: 987, close: sym === 'SLOW' ? 192 : 990,
+      // GREEN closes above open (988 -> 990); FLAT closes 999.5 (<0.5% down); SBIN/ABVVWAP/LOWATR close red (995 -> 990)
+      open: sym === 'GREEN' ? 988 : sym === 'FLAT' ? 1001 : 995, high: 1002, low: 987, close: sym === 'SLOW' ? 192 : sym === 'FLAT' ? 999.5 : 990,
       volume: sym === 'SLOW' ? 10000 : Math.round(320000 / 12),
     }));
   };
@@ -160,4 +164,57 @@ test('checkRangeFallbackSignals shorts red <5D-low & <VWAP breakdowns with Fade 
   await eEnd.checkRangeFallbackSignals(sEnd, eEnd.client || makeWorld().client, at('13:01'));
   assert.equal(sEnd.rangeWatch.done, true);
   assert.match(sEnd.completeReason, /13:00/);
+});
+
+test('checkRangeFallbackSignals allows 4.2% range, skips LONG_BUILDUP and prefers SHORT_BUILDUP via OiBuildupService', async () => {
+  const dayOpen = at('09:15').getTime();
+  const { OiBuildupService } = require('../dist/market/oi-buildup.service');
+  const today = getIstDateStr(new Date());
+  const { engine, state, client, placed } = makeWorld({
+    entryFill: 990,
+    ltp: 990,
+    quoteFn: async (keys) => Object.fromEntries(keys.map((k) => [k, {
+      last_price: 990,
+      volume: k === 'NSE:LONGBLD' ? 600000 : k === 'NSE:NEUTRAL' ? 500000 : 320000,
+      average_price: 1002,
+      lower_circuit_limit: 900,
+      upper_circuit_limit: 1120,
+      depth: { buy: [{ price: 990.0 }], sell: [{ price: 990.5 }] },
+    }])),
+  });
+  engine.moduleRef = {
+    get: (cls) => cls === OiBuildupService ? {
+      liveRows: () => ({
+        day: today,
+        minute: 615,
+        base: 'PREV_DAY',
+        rows: [
+          { symbol: 'LONGBLD', buildup: 'LONG_BUILDUP' },
+          { symbol: 'NEUTRAL', buildup: 'NEUTRAL' },
+          { symbol: 'SHORTBLD', buildup: 'SHORT_BUILDUP' },
+        ],
+      }),
+    } : undefined,
+  };
+  state.baselines = new Map([
+    ['LONGBLD', { avgFirstVol: 50000, atr: 45, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1042, range5Pct: 4.2, avgDayVol: 1000000 }],
+    ['NEUTRAL', { avgFirstVol: 50000, atr: 45, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1042, range5Pct: 4.2, avgDayVol: 1000000 }],
+    ['SHORTBLD', { avgFirstVol: 50000, atr: 45, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1042, range5Pct: 4.2, avgDayVol: 1000000 }],
+  ]);
+  client.getHistoricalData = async (sym, _ex, interval) => {
+    if (interval === 'minute') {
+      return Array.from({ length: 60 }, (_, m) => ({ date: new Date(dayOpen + m * 60000).toISOString(), open: 1002, high: 1002, low: 1002, close: 1002, volume: 1000 }));
+    }
+    const vol = sym === 'NEUTRAL' ? 500000 : 320000;
+    return Array.from({ length: 12 }, (_, j) => ({
+      date: new Date(dayOpen + j * 300000).toISOString(),
+      open: 995, high: 1002, low: 987, close: 990,
+      volume: Math.round(vol / 12),
+    }));
+  };
+  state.rangeWatch = { active: true, done: false, checkedThrough: 0, loggedStart: true };
+  await engine.checkRangeFallbackSignals(state, client, new Date(dayOpen + 60 * 60000 + 3000));
+  const entries = placed.filter((x) => x.intent === 'ENTRY');
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].symbol, 'SHORTBLD');
 });

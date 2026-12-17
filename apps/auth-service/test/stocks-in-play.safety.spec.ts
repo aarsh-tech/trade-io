@@ -1505,18 +1505,22 @@ describe('fade: tight 5-day range breakdown fallback (rangeFallback)', () => {
     expect(s.completeReason).toBe('done');
   });
 
-  it('shorts red <=3.5% breakdowns < VWAP with >=1.5x vol pace, Fade dynamic ATR SL, and BE lock', async () => {
+  it('shorts red <=4.5% breakdowns (>=0.5% down, >=1.8% ATR, < VWAP, >=1.5x vol pace), Fade dynamic ATR SL, and BE lock', async () => {
     const w = makeWorld({ entryFill: 990 });
     const dayOpen = at('09:15').getTime();
     const baselines = new Map([
-      // Tight coil: 2.5% range, lo5 = 1000, atr = 45 (0.4 * 45/1010*100 = 1.782% SL)
-      ['SBIN', { avgFirstVol: 50000, atr: 45, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1_000_000 }],
-      ['WIDE', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 500, tick: 0.05, range5Low: 490, range5High: 514.5, range5Pct: 5.0, avgDayVol: 500_000 }],
+      // Tight coil: 4.2% range (within 4.5%), lo5 = 1000, atr = 45 (0.4 * 45/1010*100 = 1.782% SL)
+      // NMDC-like cases: FLAT (<0.5% below prevClose) and LOWATR (<1.8% ATR) must both be skipped
+      ['SBIN', { avgFirstVol: 50000, atr: 45, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1042, range5Pct: 4.2, avgDayVol: 1_000_000 }],
+      ['FLAT', { avgFirstVol: 50000, atr: 30, avgValueCr: 50, prevClose: 1000, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1_000_000 }],
+      ['LOWATR', { avgFirstVol: 50000, atr: 15, avgValueCr: 50, prevClose: 1010, tick: 0.05, range5Low: 1000, range5High: 1025, range5Pct: 2.5, avgDayVol: 1_000_000 }],
+      ['WIDE', { avgFirstVol: 50000, atr: 20, avgValueCr: 50, prevClose: 500, tick: 0.05, range5Low: 490, range5High: 514.5, range5Pct: 5.0, avgDayVol: 500_000 }],
       ['SLOW', { avgFirstVol: 50000, atr: 10, avgValueCr: 50, prevClose: 200, tick: 0.05, range5Low: 195, range5High: 200, range5Pct: 2.56, avgDayVol: 1_000_000 }],
     ]);
     w.client.getLTP = async (keys: string[]) => Object.fromEntries(keys.map((k) => [k, 990]));
     w.client.kite.getQuote = async (keys: string[]) => Object.fromEntries(keys.map((k) => {
-      if (k === 'NSE:SBIN') return [k, { last_price: 990, volume: 320_000, average_price: 1002, lower_circuit_limit: 900, upper_circuit_limit: 1120, depth: { buy: [{ price: 990.0 }], sell: [{ price: 990.5 }] } }];
+      if (k === 'NSE:SBIN' || k === 'NSE:LOWATR') return [k, { last_price: 990, volume: 320_000, average_price: 1002, lower_circuit_limit: 900, upper_circuit_limit: 1120, depth: { buy: [{ price: 990.0 }], sell: [{ price: 990.5 }] } }];
+      if (k === 'NSE:FLAT') return [k, { last_price: 999.5, volume: 500_000, average_price: 1002, lower_circuit_limit: 900, upper_circuit_limit: 1120 }];
       if (k === 'NSE:SLOW') return [k, { last_price: 192, volume: 120_000, average_price: 195, lower_circuit_limit: 170, upper_circuit_limit: 220 }];
       return [k, { last_price: 480, volume: 400_000, average_price: 485, lower_circuit_limit: 430, upper_circuit_limit: 550 }];
     }));
@@ -1526,8 +1530,8 @@ describe('fade: tight 5-day range breakdown fallback (rangeFallback)', () => {
       }
       return Array.from({ length: 12 }, (_, j) => ({
         date: new Date(dayOpen + j * 300_000).toISOString(),
-        open: 995, high: 1002, low: 987, close: sym === 'SBIN' ? 990 : 192,
-        volume: sym === 'SBIN' ? Math.round(320_000 / 12) : 10_000,
+        open: sym === 'FLAT' ? 1001 : 995, high: 1002, low: 987, close: sym === 'SLOW' ? 192 : sym === 'FLAT' ? 999.5 : 990,
+        volume: sym === 'SLOW' ? 10_000 : sym === 'FLAT' ? Math.round(500_000 / 12) : Math.round(320_000 / 12),
       }));
     };
 
