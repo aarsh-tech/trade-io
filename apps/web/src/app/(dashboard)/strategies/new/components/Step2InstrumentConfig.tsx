@@ -233,6 +233,20 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 </span>
               </label>
               )}
+              {form.sipSetup === "FADE" && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={form.sipRangeFallback === true}
+                  onChange={(e) => set("sipRangeFallback", e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                />
+                <span>
+                  <span className="block text-xs font-semibold text-foreground">Tight 5-day range breakdown fallback (off by default)</span>
+                  <span className="block text-xs text-muted-foreground">When Fade finishes with 0 trades today, shorts tight 5-day range breakdowns (&lt;= 4.5% 5D range, ATR &gt;= 1.8%, red close &lt; 5D low, &gt;= 0.5% down &amp; &lt; VWAP, vol &gt;= 1.5x) until 13:00. Keep off for highest PF and monthly consistency (26/27 green).</span>
+                </span>
+              </label>
+              )}
               {form.sipSetup === "ORB" && (
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
                 <input

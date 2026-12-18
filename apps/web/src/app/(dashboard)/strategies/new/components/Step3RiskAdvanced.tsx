@@ -456,16 +456,17 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
           </div>
           <div className="mb-4 flex flex-wrap gap-2">
             {([
-              { label: "Recommended: Infinite Trail + max 10% gap + BE", stop: "1.8", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "10", tgt: "0", at: "1", lock: "0.2", pl: true, re: "0", text: "max(0.40x ATR%, 0.2x R1) (1.0%–2.5%), max gap 10%, no target, +1.1R infinite trail" },
-              { label: "Fixed 3R target: ATR/R1 SL + max 10% gap + BE", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "10", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", text: "max(0.40x ATR%, 0.2x R1) (1.0%–2.5%), max gap 10%, 3x target, BE +0.2R at +1R" },
-              { label: "Fixed 1.2%: ride to 15:05 + re-entry", stop: "1.2", atr: "0", minP: "1.0", maxP: "2.5", gap: "0", tgt: "0", at: "0", lock: "0", pl: false, re: "2", text: "Fixed 1.2% SL, held to 15:05 square-off, up to 2 re-entries" },
+              { label: "Recommended (26/27): 3.5R Target + 1.2R BE + Lock", stop: "1.8", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "10", tgt: "3.5", at: "1.2", lock: "0.2", pl: true, re: "0", rfb: false, text: "max(0.40x ATR%, 0.2x R1) (1.0%–2.5%), 3.5R target, BE +0.2R at +1.2R, profit lock, no range fallback" },
+              { label: "Infinite Trail + max 10% gap + BE", stop: "1.8", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "10", tgt: "0", at: "1", lock: "0.2", pl: true, re: "0", rfb: false, text: "max(0.40x ATR%, 0.2x R1) (1.0%–2.5%), max gap 10%, no target, +1.1R infinite trail" },
+              { label: "Fixed 3R target: ATR/R1 SL + max 10% gap + BE", stop: "1.2", atr: "0.4", minP: "1.0", maxP: "2.5", gap: "10", tgt: "3", at: "1", lock: "0.2", pl: true, re: "0", rfb: false, text: "max(0.40x ATR%, 0.2x R1) (1.0%–2.5%), max gap 10%, 3x target, BE +0.2R at +1R" },
+              { label: "Fixed 1.2%: ride to 15:05 + re-entry", stop: "1.2", atr: "0", minP: "1.0", maxP: "2.5", gap: "0", tgt: "0", at: "0", lock: "0", pl: false, re: "2", rfb: false, text: "Fixed 1.2% SL, held to 15:05 square-off, up to 2 re-entries" },
             ] as const).map((p) => {
-              const active = (form.sipStopAtrMult || "0") === p.atr && form.sipStopPct === p.stop && (form.sipMaxGapPct || "0") === p.gap && form.sipTargetR === p.tgt && form.sipBreakevenAtR === p.at && (form.sipBreakevenLockR || "0") === p.lock && (form.sipProfitLock !== false) === p.pl && (form.sipFadeReentries || "0") === p.re && (p.atr === "0" || ((form.sipStopMinPct || "1.0") === p.minP && (form.sipStopMaxPct || "2.5") === p.maxP));
+              const active = (form.sipStopAtrMult || "0") === p.atr && form.sipStopPct === p.stop && (form.sipMaxGapPct || "0") === p.gap && form.sipTargetR === p.tgt && form.sipBreakevenAtR === p.at && (form.sipBreakevenLockR || "0") === p.lock && (form.sipProfitLock !== false) === p.pl && (form.sipFadeReentries || "0") === p.re && form.sipRangeFallback === p.rfb && (p.atr === "0" || ((form.sipStopMinPct || "1.0") === p.minP && (form.sipStopMaxPct || "2.5") === p.maxP));
               return (
                 <button
                   key={p.label}
                   type="button"
-                  onClick={() => { set("sipStopPct", p.stop); set("sipStopAtrMult", p.atr); set("sipStopMinPct", p.minP); set("sipStopMaxPct", p.maxP); set("sipMaxGapPct", p.gap); set("sipTargetR", p.tgt); set("sipBreakevenAtR", p.at); set("sipBreakevenLockR", p.lock); set("sipProfitLock", p.pl); set("sipFadeReentries", p.re); }}
+                  onClick={() => { set("sipStopPct", p.stop); set("sipStopAtrMult", p.atr); set("sipStopMinPct", p.minP); set("sipStopMaxPct", p.maxP); set("sipMaxGapPct", p.gap); set("sipTargetR", p.tgt); set("sipBreakevenAtR", p.at); set("sipBreakevenLockR", p.lock); set("sipProfitLock", p.pl); set("sipFadeReentries", p.re); set("sipRangeFallback", p.rfb); }}
                   className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors hover:bg-muted ${active ? "border-primary bg-muted" : "border-border bg-card"}`}
                 >
                   <span className="block font-semibold text-foreground">{p.label}</span>

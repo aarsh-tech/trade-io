@@ -197,7 +197,15 @@ export function ConfigTab({ ctx }: { ctx: DetailCtx }) {
 
   const risk: Row[] = [
     { label: "Position sizing", value: sizing(ctx) },
-    { label: "Max loss per trade", value: strategy.type === "STOCKS_IN_PLAY" ? rs(cfg.stopLossRs) : undefined, tone: "loss" },
+    {
+      label: "Max loss per trade",
+      value: strategy.type === "STOCKS_IN_PLAY"
+        ? Number(cfg.riskPct ?? 0) > 0
+          ? `${cfg.riskPct}% of free funds (fallback ${rs(cfg.stopLossRs)}${Number(cfg.maxRiskRs ?? 0) > 0 ? `, cap ${rs(cfg.maxRiskRs)}` : ""})`
+          : rs(cfg.stopLossRs)
+        : undefined,
+      tone: "loss",
+    },
     { label: "Stop-loss", value: stopLoss(ctx), tone: "loss" },
     { label: "Max trades per day", value: String(cfg.maxTradesPerDay ?? 1) },
     { label: "Max losses per day", value: cfg.maxLossesPerDay !== undefined || is15Min ? String(cfg.maxLossesPerDay ?? 1) : undefined },

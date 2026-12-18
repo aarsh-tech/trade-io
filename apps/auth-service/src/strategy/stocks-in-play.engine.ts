@@ -312,6 +312,10 @@ interface ResolvedConfig {
   /** FADE: the run-up short add-on (RUN_MIN_UP_PCT), its own extra trade a day. See checkRunSignals. */
   runShort: boolean;
   stopLossRs: number;
+  /** Dynamic risk % of live free equity funds (0 = off, always use fixed stopLossRs). */
+  riskPct: number;
+  /** Optional rupee cap when riskPct > 0 (0 = uncapped). */
+  maxRiskRs: number;
   /** Daily trade cap and position slots (FADE with longs and TREND: both sides together). */
   maxPositions: number;
   /** Trades per side per day (= maxPositions: either side may take the whole day's cap). */
@@ -627,6 +631,19 @@ export function fadeStopPct(
   return cfg.stopPct;
 }
 
+/** Resolves per-trade risk budget in ₹: when riskPct > 0, sizes as equity% (optionally capped by maxRiskRs), else fixed stopLossRs. */
+export function effectiveRiskRs(
+  cfg: Pick<ResolvedConfig, 'stopLossRs' | 'riskPct' | 'maxRiskRs'>,
+  totalFunds: number | null | undefined,
+): { riskRs: number; dynamic: boolean } {
+  if (!(cfg.riskPct > 0) || !(totalFunds && totalFunds > 0)) {
+    return { riskRs: cfg.stopLossRs, dynamic: false };
+  }
+  let riskRs = Math.max(100, Math.round(totalFunds * (cfg.riskPct / 100)));
+  if (cfg.maxRiskRs > 0) riskRs = Math.min(riskRs, cfg.maxRiskRs);
+  return { riskRs, dynamic: true };
+}
+
 /** Computes FADE bid-ask spread % and marketable LIMIT collar price from a live quote. */
 export function fadeLimitEntry(
   quote: { bid: number; ask: number } | null | undefined,
@@ -809,14 +826,17 @@ export class StocksInPlayEngine {
     const mode = state.isPaperTrade ? 'PAPER TRADING' : 'LIVE TRADING';
     void this.surveillanceFor(state, 15_000);
     const sides = [config.allowShorts ? 'shorts' : null, config.allowLongs ? 'longs' : null].filter(Boolean).join(' + ');
+    const riskDesc = config.riskPct > 0
+      ? `${config.riskPct}% of free funds (fallback ₹${config.stopLossRs}${config.maxRiskRs > 0 ? `, cap ₹${config.maxRiskRs}` : ''})`
+      : `₹${config.stopLossRs}`;
     if (resumedLogs.length > 0) {
       this.log(state, `🔁 Engine reconnected — resuming console from the interrupted session (${mode})`);
     } else if (config.setup === 'OI') {
       this.log(state, `▶ OI short build-up (pre-open) started | ${mode}`);
-      this.log(state, `⚙ From NSE's end-of-day files: the stock that fell >= 3% yesterday while its futures open interest rose the most (5–80%, not an expiry day, >= ₹25 Cr traded) | SHORT in the 09:00–09:07 pre-open auction with a SELL LIMIT ${OI_LIMIT_BELOW_CLOSE * 100}% under yesterday's close (fills at the 09:15 opening price; no fill on a bigger gap down = no trade) | Stop ${config.stopPct}% | Target ${config.targetR > 0 ? `${config.targetR}R (${(config.stopPct * config.targetR).toFixed(2)}%)` : 'none'} | Broker SL from 09:15 | Max loss/trade ₹${config.stopLossRs} | 1 trade/day | Square-off 15:05`);
+      this.log(state, `⚙ From NSE's end-of-day files: the stock that fell >= 3% yesterday while its futures open interest rose the most (5–80%, not an expiry day, >= ₹25 Cr traded) | SHORT in the 09:00–09:07 pre-open auction with a SELL LIMIT ${OI_LIMIT_BELOW_CLOSE * 100}% under yesterday's close (fills at the 09:15 opening price; no fill on a bigger gap down = no trade) | Stop ${config.stopPct}% | Target ${config.targetR > 0 ? `${config.targetR}R (${(config.stopPct * config.targetR).toFixed(2)}%)` : 'none'} | Broker SL from 09:15 | Max loss/trade ${riskDesc} | 1 trade/day | Square-off 15:05`);
     } else if (config.setup === 'OI_LIVE') {
       this.log(state, `▶ OI build-up live (${sides}) started | ${mode}`);
-      this.log(state, `⚙ Every minute ${hhmmText(OI_LIVE_FIRST_HHMM)}–${hhmmText(OI_LIVE_LAST_HHMM)} from the live OI board (every F&O stock): ${config.allowShorts ? `SHORT when the price is >= ${OI_LIVE_MIN_PRICE_PCT}% below yesterday's close and futures OI is >= ${OI_LIVE_MIN_OI_PCT}% above yesterday's` : ''}${config.allowShorts && config.allowLongs ? ' | ' : ''}${config.allowLongs ? `BUY when the price is >= ${OI_LIVE_MIN_PRICE_PCT}% above yesterday's close and futures OI is >= ${OI_LIVE_MIN_OI_PCT}% above yesterday's` : ''} | The first stock to qualify takes the day (biggest OI rise if several in one minute); stocks at their price band are skipped | Stop ${config.stopPct}% at Zerodha | Target ${config.targetR > 0 ? `${config.targetR}R (${(config.stopPct * config.targetR).toFixed(2)}%)` : 'none'} | Max loss/trade ₹${config.stopLossRs} | 1 trade/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
+      this.log(state, `⚙ Every minute ${hhmmText(OI_LIVE_FIRST_HHMM)}–${hhmmText(OI_LIVE_LAST_HHMM)} from the live OI board (every F&O stock): ${config.allowShorts ? `SHORT when the price is >= ${OI_LIVE_MIN_PRICE_PCT}% below yesterday's close and futures OI is >= ${OI_LIVE_MIN_OI_PCT}% above yesterday's` : ''}${config.allowShorts && config.allowLongs ? ' | ' : ''}${config.allowLongs ? `BUY when the price is >= ${OI_LIVE_MIN_PRICE_PCT}% above yesterday's close and futures OI is >= ${OI_LIVE_MIN_OI_PCT}% above yesterday's` : ''} | The first stock to qualify takes the day (biggest OI rise if several in one minute); stocks at their price band are skipped | Stop ${config.stopPct}% at Zerodha | Target ${config.targetR > 0 ? `${config.targetR}R (${(config.stopPct * config.targetR).toFixed(2)}%)` : 'none'} | Max loss/trade ${riskDesc} | 1 trade/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
     } else if (config.setup === 'FADE') {
       const stopDesc = config.stopAtrMult > 0
         ? `max(${config.stopAtrMult}x ATR%, ${FADE_FIRST_RANGE_SL_MULT}x 1st-bar range) (${config.stopMinPct}%–${config.stopMaxPct}%)`
@@ -830,7 +850,7 @@ export class StocksInPlayEngine {
           ? ' | Profit lock: +0.4R at +1.5R, +1.4R at +2.5R, then +1R trail each +1R (+2.4R at +3.5R, ...)'
           : ' | Profit lock: +0.4R at +1.5R, +1.4R at +2.5R';
       this.log(state, `▶ In-play Fade (${config.allowLongs ? 'short + long' : 'short'}) started | ${mode}`);
-      this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close${config.maxGapPct > 0 ? ` (gap <= ${config.maxGapPct}%)` : ''} and whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} where MFI, Stochastic or CMF turns down from overbought (if > ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}% off day's high, wait for a red 5m close below VWAP and prior bar low up to ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)}) | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${profitLockDesc}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ₹${config.stopLossRs} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
+      this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close${config.maxGapPct > 0 ? ` (gap <= ${config.maxGapPct}%)` : ''} and whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} where MFI, Stochastic or CMF turns down from overbought (if > ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}% off day's high, wait for a red 5m close below VWAP and prior bar low up to ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)}) | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${profitLockDesc}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ${riskDesc} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
       if (config.rangeFallback) {
         this.log(state, `⚙ Fallback (when Fade finishes with 0 trades today): short tight 5-day range breakdowns (5D range <= ${RANGE_FB_MAX_RANGE_PCT}%, ATR >= ${RANGE_FB_MIN_ATR_PCT}%, red 5m close < 5D low, >= ${RANGE_FB_MIN_DROP_FROM_PREV_CLOSE_PCT}% below prev close & < VWAP, vol pace >= ${RANGE_FB_MIN_VOL_PACE}x, up to ${hhmmText(RANGE_FB_LAST_CANDLE_HHMM + 5)} close) | Stop ${stopDesc} | Same BE lock & 15:05 exit (max ${config.maxPositions} trade/day).`);
       } else if (config.pickerFallback) {
@@ -840,10 +860,10 @@ export class StocksInPlayEngine {
       if (config.runShort) this.log(state, `⚙ Run-up short add-on: any liquid stock up >= ${RUN_MIN_UP_PCT}% from today's open with >= ${RUN_MIN_VOL_X}x its usual volume so far | SHORT on the same overbought rollover on a 5m close from 09:30 to 10:15 | same stop, target and stop ladder | ${RUN_MAX_TRADES} extra trade a day, on top of the fade's ${config.maxPositions}`);
     } else if (config.setup === 'TREND') {
       this.log(state, `▶ 15/40 EMA trend (${sides}) started | ${mode}`);
-      this.log(state, `⚙ At 09:20: watch the ${config.watchCount} stock(s) with the highest first 5m candle volume vs usual (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | Each side's first 15/40 EMA crossover on the 5m closes 09:25–14:30: BUY when the 15-EMA crosses above the 40-EMA with the close above VWAP, SHORT when it crosses below with the close below VWAP${config.withGapOnly ? ' | Only with the gap: a gap-up stock is never shorted, a gap-down stock never bought' : ''} | Stop at the day low/high | Exit when the 15-EMA crosses back, else 15:05 | Max loss/trade ₹${config.stopLossRs} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds`);
+      this.log(state, `⚙ At 09:20: watch the ${config.watchCount} stock(s) with the highest first 5m candle volume vs usual (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | Each side's first 15/40 EMA crossover on the 5m closes 09:25–14:30: BUY when the 15-EMA crosses above the 40-EMA with the close above VWAP, SHORT when it crosses below with the close below VWAP${config.withGapOnly ? ' | Only with the gap: a gap-up stock is never shorted, a gap-down stock never bought' : ''} | Stop at the day low/high | Exit when the 15-EMA crosses back, else 15:05 | Max loss/trade ${riskDesc} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds`);
     } else {
       this.log(state, `▶ Stocks-in-Play ORB started | ${mode}`);
-      this.log(state, `⚙ At 09:20: stocks whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | Trading ${sides} on the break of that candle | Stop ${config.stopAtrFraction} x 14-day ATR | Max loss/trade ₹${config.stopLossRs} | Up to ${config.maxPositions} positions (= trades/day), Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Entries until ${config.entryCutoffTime}, square-off 15:05`);
+      this.log(state, `⚙ At 09:20: stocks whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | Trading ${sides} on the break of that candle | Stop ${config.stopAtrFraction} x 14-day ATR | Max loss/trade ${riskDesc} | Up to ${config.maxPositions} positions (= trades/day), Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Entries until ${config.entryCutoffTime}, square-off 15:05`);
     }
 
     // Today's trades come from the broker's order book (live) or saved paper orders, so a restart cannot trade past the cap.
@@ -935,6 +955,8 @@ export class StocksInPlayEngine {
       rangeFallback: fade && raw.rangeFallback !== false && raw.pickerFallback !== false,
       runShort: fade && raw.runShort === true,
       stopLossRs,
+      riskPct: Math.min(10, numOrZero(raw.riskPct, 0)),
+      maxRiskRs: numOrZero(raw.maxRiskRs, 0),
       maxPositions: perSideTrades,
       perSideTrades,
       minRvol: num(raw.minRvol, 10),
@@ -2872,11 +2894,12 @@ export class StocksInPlayEngine {
       try { tick = Number(await client.getTickSize(pick.symbol, 'NSE')) || 0.05; } catch { /* default tick */ }
       const limit = roundTo(pick.close * (1 - OI_LIMIT_BELOW_CLOSE), tick, 'up');
       // Sized on yesterday's close; the stop is re-based on the real auction fill.
-      const qtyByRisk = Math.floor(cfg.stopLossRs / ((pick.close * cfg.stopPct) / 100));
+      const { riskRs } = effectiveRiskRs(cfg, cash ?? PAPER_FALLBACK_FUNDS);
+      const qtyByRisk = Math.floor(riskRs / ((pick.close * cfg.stopPct) / 100));
       const qtyByCap = qtyByCapital(slotCapital, lev, pick.close);
       const qty = Math.min(qtyByRisk, qtyByCap);
       if (qty < 1) {
-        this.log(state, `⏭ ${pick.symbol} skipped: 1 share needs ₹${(pick.close / lev).toFixed(0)} margin at ${levText} or risks ₹${((pick.close * cfg.stopPct) / 100).toFixed(2)} (capital ₹${slotCapital.toFixed(0)}, max loss ₹${cfg.stopLossRs}).`);
+        this.log(state, `⏭ ${pick.symbol} skipped: 1 share needs ₹${(pick.close / lev).toFixed(0)} margin at ${levText} or risks ₹${((pick.close * cfg.stopPct) / 100).toFixed(2)} (capital ₹${slotCapital.toFixed(0)}, max loss ₹${riskRs}).`);
         continue;
       }
       let orderId: string;
@@ -3248,14 +3271,17 @@ export class StocksInPlayEngine {
     // Zerodha's leverage for this stock, else the strategy's fallback leverage.
     const lev = margin?.kind === 'OK' ? margin.leverage : cfg.leverage;
     const levText = leverageText(lev, margin?.kind === 'OK' ? 'ZERODHA' : 'FALLBACK');
+    const totalFunds = state.isPaperTrade ? (liveCashNow ?? PAPER_FALLBACK_FUNDS) : liveCashNow;
+    const { riskRs, dynamic } = effectiveRiskRs(cfg, totalFunds);
     const qtyByCap = qtyByCapital(slotCapital, lev, ltp);
-    const qtyByRisk = Math.floor(cfg.stopLossRs / stopDist);
+    const qtyByRisk = Math.floor(riskRs / stopDist);
     const qty = Math.min(qtyByCap, qtyByRisk);
+    const riskNote = dynamic ? ` [risk ₹${riskRs} = ${cfg.riskPct}%]` : '';
     if (qty < 1) {
-      this.log(state, `⏭ ${c.symbol} skipped: 1 share needs ₹${(ltp / lev).toFixed(0)} margin at ${levText} or risks ₹${stopDist.toFixed(2)} (capital per slot ₹${slotCapital.toFixed(0)}, max loss ₹${cfg.stopLossRs}).`);
+      this.log(state, `⏭ ${c.symbol} skipped: 1 share needs ₹${(ltp / lev).toFixed(0)} margin at ${levText} or risks ₹${stopDist.toFixed(2)} (capital per slot ₹${slotCapital.toFixed(0)}, max loss ₹${riskRs}).`);
       return;
     }
-    this.log(state, trend
+    this.log(state, (trend
       ? `🚀 ${c.symbol} 15/40 EMA crossover at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
       : oiLive
         ? `🚀 ${c.symbol} OI ${c.side === 'SHORT' ? 'short' : 'long'} build-up at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
@@ -3269,7 +3295,7 @@ export class StocksInPlayEngine {
               ? c.side === 'SHORT'
                 ? `🚀 ${c.symbol} fade signal at ₹${ltp.toFixed(2)} — shorting ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
                 : `🚀 ${c.symbol} broke its first-candle high ₹${c.level} at ₹${ltp.toFixed(2)} after the oversold turn-up — buying ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`
-              : `🚀 ${c.symbol} broke ₹${c.level.toFixed(2)} at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`);
+              : `🚀 ${c.symbol} broke ₹${c.level.toFixed(2)} at ₹${ltp.toFixed(2)} — ${c.side === 'SHORT' ? 'shorting' : 'buying'} ${qty} (risk allows ${qtyByRisk}, capital allows ${qtyByCap} at ${levText}).`) + riskNote);
 
     let fill: EntryFill | null;
     if (state.isPaperTrade) {

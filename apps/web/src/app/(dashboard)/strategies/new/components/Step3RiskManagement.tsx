@@ -110,17 +110,38 @@ export function Step3RiskManagement({ form, set, errors }: Step3Props) {
             />
           </div>
         ) : t === "STOCKS_IN_PLAY" ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <NumberField
-              label="Max loss per trade"
+              label="Max loss per trade (fallback)"
               prefix={"₹"}
               value={form.stopLossRs}
               onChange={(v) => set("stopLossRs", v)}
               min={1}
               decimal
               required
-              hint="Shares are sized so the stop loses at most this, within your free Zerodha funds (read at each entry, nothing to enter)."
+              hint="Used directly when Dynamic risk % is 0, or as fallback if free funds cannot be read."
               error={errorFor(errors, ["Stop-loss"]) ?? (Number(form.stopLossRs) > 0 ? null : "Enter an amount above 0.")}
+            />
+            <NumberField
+              label="Dynamic risk (% of free funds)"
+              suffix="% (0 = fixed)"
+              value={form.sipRiskPct}
+              onChange={(v) => set("sipRiskPct", v)}
+              min={0}
+              decimal
+              hint="2 = risk 2% of free Zerodha funds per trade (e.g. ₹600 on ₹30k, ₹750 on ₹37.5k). 0 = always use fixed ₹."
+              error={errorFor(errors, ["Risk per trade"])}
+            />
+            <NumberField
+              label="Max risk cap (optional)"
+              prefix={"₹"}
+              suffix="0 = no cap"
+              value={form.sipMaxRiskRs}
+              onChange={(v) => set("sipMaxRiskRs", v)}
+              min={0}
+              decimal
+              hint="Upper rupee limit when Dynamic risk % is active (e.g. 1000 caps risk even if you deposit extra funds)."
+              error={errorFor(errors, ["Max risk cap"])}
             />
           </div>
         ) : (

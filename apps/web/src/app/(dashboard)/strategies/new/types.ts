@@ -75,6 +75,12 @@ export interface StrategyFormState {
   sipFadeLongs: boolean;
   /** FADE: run-up short add-on (any liquid stock up >= 4% from its open, shorted on the same rollover 09:30-10:15), 1 extra trade a day. */
   sipRunShort: boolean;
+  /** FADE: short tight 5D range breakdowns when Fade finishes with 0 trades today (off by default). */
+  sipRangeFallback: boolean;
+  /** Dynamic risk % of live free Zerodha funds per trade ("0" = fixed stopLossRs; "2" = 2% compounding). */
+  sipRiskPct: string;
+  /** Optional rupee cap when sipRiskPct > 0 ("0" = no extra cap). */
+  sipMaxRiskRs: string;
   sipMinRvol: string;
   sipStopAtr: string;
   sipMinAvgValueCr: string;
