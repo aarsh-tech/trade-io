@@ -64,7 +64,9 @@ export const STRATEGY_TYPES: StrategyTypeMeta[] = [
       exchange: "NSE",
       instrumentType: "STOCK",
       product: "MIS",
-      stopLossRs: "500",
+      stopLossRs: "600",
+      sipRiskPct: "2",
+      sipMaxRiskRs: "0",
       maxTradesPerDay: "1",
     },
   },
@@ -254,6 +256,11 @@ export function estimateRisk(form: StrategyFormState): RiskEstimate {
   switch (form.type) {
     case "STOCKS_IN_PLAY": {
       const perTrade = n(form.stopLossRs);
+      const riskPct = n(form.sipRiskPct);
+      const maxRisk = n(form.sipMaxRiskRs);
+      const riskText = riskPct > 0
+        ? `${riskPct}% of free funds (fallback ₹${perTrade || 600}${maxRisk > 0 ? `, cap ₹${maxRisk}` : ""})`
+        : undefined;
       if (form.sipSetup === "FADE") {
         const tr = n(form.sipTargetR);
         const atrMult = n(form.sipStopAtrMult);
@@ -262,9 +269,10 @@ export function estimateRisk(form: StrategyFormState): RiskEstimate {
           : `${form.sipStopPct || 1.2}% from the entry`;
         return {
           perTrade: perTrade || null,
+          ...(riskText ? { perTradeText: riskText } : {}),
           perDay: perTrade ? perTrade * trades : null,
           targetPerTrade: perTrade && tr > 0 ? perTrade * tr : null,
-          basis: `Shares are sized so the stop (${stopDesc}) loses at most your max loss, and your free Zerodha funds allow at Zerodha's leverage for the stock (fallback ${form.sipLeverage || 4}x). A jump through the stop can lose a little more. Target ${tr > 0 ? `${tr}x the stop` : "off"}${n(form.sipBreakevenAtR) > 0 ? `; the stop moves to ${n(form.sipBreakevenLockR) > 0 ? `entry +${form.sipBreakevenLockR}x` : "the entry"} at +${form.sipBreakevenAtR}x` : ""}${form.sipProfitLock !== false ? (tr === 0 ? ", then locks +0.4x at +1.5x, +1.4x at +2.5x and +1x trail each +1x" : ", then locks +0.4x at +1.5x and +1.4x at +2.5x") : ""}; otherwise 15:05.`,
+          basis: `Shares are sized so the stop (${stopDesc}) loses at most ${riskPct > 0 ? `${riskPct}% of free Zerodha funds${maxRisk > 0 ? ` (capped at ₹${maxRisk})` : ""}` : "your max loss"}, and your free Zerodha funds allow at Zerodha's leverage for the stock (fallback ${form.sipLeverage || 4}x). A jump through the stop can lose a little more. Target ${tr > 0 ? `${tr}x the stop` : "off"}${n(form.sipBreakevenAtR) > 0 ? `; the stop moves to ${n(form.sipBreakevenLockR) > 0 ? `entry +${form.sipBreakevenLockR}x` : "the entry"} at +${form.sipBreakevenAtR}x` : ""}${form.sipProfitLock !== false ? (tr === 0 ? ", then locks +0.4x at +1.5x, +1.4x at +2.5x and +1x trail each +1x" : ", then locks +0.4x at +1.5x and +1.4x at +2.5x") : ""}; otherwise 15:05.`,
         };
       }
       if (form.sipSetup === "OI") {

@@ -152,7 +152,9 @@ export interface StocksInPlayConfig {
   pickerFallback?: boolean;           // FADE: legacy 0-candidate EMA-VWAP picker fallback (superseded when rangeFallback is on; default true)
   rangeFallback?: boolean;            // FADE: when Fade finishes with 0 trades (at 09:20 or after candidates expire), short tight 5-day range breakdowns (<= 3.5% 5D range, red close < 5D low & < VWAP, vol pace >= 1.5x, Fade dynamic SL, +0.2R @ +1R) until 13:00 (default true)
   runShort?: boolean;                 // FADE: run-up short add-on — any liquid stock up >= 4% from its open on >= 2x usual volume, shorted on the same overbought rollover (5m closes 09:30-10:15); 1 extra trade a day (default false)
-  stopLossRs: number;                  // Max loss per trade (₹): qty = stopLossRs / stop distance, capped by capital
+  stopLossRs: number;                  // Max loss per trade (₹): fallback/fixed loss cap when riskPct is 0
+  riskPct?: number;                    // Dynamic risk % of free Zerodha funds (0 = off, use fixed stopLossRs; e.g. 2 = 2% of equity)
+  maxRiskRs?: number;                  // Optional hard rupee cap when riskPct > 0 (0 = no upper cap)
   maxPositions?: number;               // positions open together and trades per day (default 2, max 5)
   minRvol?: number;                    // first 5m candle volume vs its 10-session average (default 10)
   stopAtrFraction?: number;            // stop distance as a fraction of the 14-day ATR (default 0.2)

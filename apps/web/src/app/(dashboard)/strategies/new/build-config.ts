@@ -40,6 +40,7 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
         profitLock: form.sipProfitLock !== false,
         fadeLongs: form.sipFadeLongs === true,
         runShort: form.sipRunShort === true,
+        rangeFallback: form.sipRangeFallback === true,
       }),
       // OI: 1 trade a day (the top pick), short only, fixed % stop and R target.
       ...(oi && {
@@ -52,6 +53,8 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
         targetR: orZero(form.sipTargetR, 0),
       }),
       stopLossRs: Number(form.stopLossRs),
+      riskPct: orZero(form.sipRiskPct, 0),
+      maxRiskRs: orZero(form.sipMaxRiskRs, 0),
       maxPositions: oi || oiLive ? 1 : Number(form.maxTradesPerDay || (fade || trend ? 1 : 2)),
       maxTradesPerDay: oi || oiLive ? 1 : Number(form.maxTradesPerDay || (fade || trend ? 1 : 2)),
       minRvol: Number(form.sipMinRvol || 10),

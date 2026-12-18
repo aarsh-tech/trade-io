@@ -30,6 +30,8 @@ const RANGES: [string, string, number, number, boolean][] = [
   ['emaSlow', 'Slow EMA', 2, 500, true],
   ['rsiPeriod', 'RSI period', 2, 200, true],
   ['stopLossRs', 'Stop-loss (₹)', 0.01, 100_000_000, false],
+  ['riskPct', 'Risk per trade (% of funds)', 0, 10, false],
+  ['maxRiskRs', 'Max risk cap (₹)', 0, 10_000_000, false],
   ['targetRs', 'Target (₹)', 0.01, 100_000_000, false],
   ['dailyTargetRs', 'Daily target (₹)', 0.01, 100_000_000, false],
   ['dailyMaxLossRs', 'Daily max loss (₹)', 0.01, 100_000_000, false],
