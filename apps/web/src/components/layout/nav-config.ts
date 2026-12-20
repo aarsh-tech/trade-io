@@ -1,10 +1,10 @@
 import {
   Activity,
   BarChart3,
-  BellRing,
   BookOpen,
   Boxes,
   ClipboardList,
+  Crosshair,
   LayoutDashboard,
   Layers,
   Plug,
@@ -52,7 +52,7 @@ export const NAV_GROUPS: NavGroup[] = [
     title: "Discover",
     items: [
       { href: "/live-screener", label: "OHL Screener", icon: ScanSearch, live: true },
-      { href: "/move-alerts", label: "Move Alerts", icon: BellRing, live: true },
+      { href: "/in-play-radar", label: "In-Play Radar", icon: Crosshair, live: true },
       { href: "/oi-buildup", label: "OI Build-up", icon: BarChart3, live: true },
       { href: "/order-blocks", label: "Order Blocks", icon: Boxes, live: true },
       { href: "/swing-scanner", label: "Swing Scanner", icon: Layers },

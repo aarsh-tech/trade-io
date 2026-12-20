@@ -229,7 +229,16 @@ export const marketApi = {
   movers: () => api.get("/market/movers"),
   getOhlStocks: (params?: { universe?: string; tolerance?: number | string; filter?: string }) =>
     api.get("/market/ohl-stocks", { params }),
-  getMoveAlerts: () => api.get("/market/move-alerts"),
+  /** Live In-Play Confluence Radar (ORB + OI) and Missed/Secondary FADE setups. */
+  getInPlayRadar: () => api.get("/market/in-play-radar"),
+  executeInPlayRadar: (data: {
+    symbol: string;
+    side: "BUY" | "SELL";
+    riskRs: number;
+    stopLoss: number;
+    targetR?: number;
+    brokerAccountId?: string;
+  }) => api.post("/market/in-play-radar/execute", data),
   /** Live futures OI build-up of every F&O stock, refreshed by the server once a minute. */
   getOiBuildup: () => api.get("/market/oi-buildup"),
   /** F&O stocks at or near an unbroken order block; candles rescanned every 15 min, prices each minute. */

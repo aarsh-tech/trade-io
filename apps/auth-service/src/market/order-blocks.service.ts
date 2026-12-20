@@ -90,6 +90,17 @@ export class OrderBlockService implements OnModuleInit, OnModuleDestroy {
     return this.board();
   }
 
+  /** Read-only view of pre-loaded 5m/daily histories & F&O universe for sibling scanners (zero extra Kite calls). */
+  getStockSnapshots(): ReadonlyMap<string, { prevClose: number; lastClose: number; c5: Candle[]; day: Candle[] }> {
+    this.rollDay();
+    return this.stocks;
+  }
+
+  getUniverse(): string[] {
+    this.rollDay();
+    return this.universe ? [...this.universe] : [];
+  }
+
   /** Rows at the freshest price: the OI board's minute quote when it is newer than the last candle scan. */
   private board(): ObBoard {
     const oiBoard = this.oi.getBoard();
