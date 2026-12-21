@@ -57,7 +57,7 @@ export function createDefaultForm(): StrategyFormState {
     sipRangeFallback: false,
     sipRiskPct: "2",
     sipMaxRiskRs: "0",
-    sipMinRvol: "13",
+    sipMinRvol: "10",
     sipStopAtr: "0.2",
     sipMinAvgValueCr: "10",
     sipAllowLongs: false,
