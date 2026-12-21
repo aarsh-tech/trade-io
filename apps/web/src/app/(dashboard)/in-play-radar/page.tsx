@@ -19,7 +19,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 type MainTab = 'CONFLUENCE' | 'MISSED';
-type ConfluenceFilter = 'ALL' | 'ORB_SHORT' | 'OI_SHORT' | 'OI_LONG' | 'WATCH';
+type ConfluenceFilter = 'ACTIONABLE' | 'ALL' | 'ORB_SHORT' | 'OI_SHORT' | 'OI_LONG' | 'WATCH';
 type MissedFilter = 'ALL' | 'FADE_NEAR_MISS' | 'FADE_LONG' | 'FADE_REENTRY';
 
 const SETUP_META: Record<RadarSetupKind, { label: string; variant: 'destructive' | 'success' | 'secondary' | 'outline' }> = {
@@ -56,7 +56,8 @@ function beep() {
 
 export default function InPlayRadarPage() {
   const [tab, setTab] = useState<MainTab>('CONFLUENCE');
-  const [cFilter, setCFilter] = useState<ConfluenceFilter>('ALL');
+  const [cFilter, setCFilter] = useState<ConfluenceFilter>('ACTIONABLE');
+  const [hideWarned, setHideWarned] = useState(false);
   const [mFilter, setMFilter] = useState<MissedFilter>('ALL');
   const [query, setQuery] = useState('');
   const [riskRsInput, setRiskRsInput] = useState('600');
@@ -96,13 +97,15 @@ export default function InPlayRadarPage() {
     const q = query.trim().toUpperCase();
     return (data?.confluenceRows ?? []).filter((r) => {
       if (q && !r.symbol.includes(q)) return false;
+      if (hideWarned && r.warnings.length > 0) return false;
+      if (cFilter === 'ACTIONABLE') return r.setupKind !== 'WATCH';
       if (cFilter === 'ORB_SHORT') return r.setupKind === 'ORB_SHORT';
       if (cFilter === 'OI_SHORT') return r.setupKind === 'OI_CONFLUENCE_SHORT';
       if (cFilter === 'OI_LONG') return r.setupKind === 'OI_CONFLUENCE_LONG';
       if (cFilter === 'WATCH') return r.setupKind === 'WATCH';
       return true;
     });
-  }, [data?.confluenceRows, cFilter, query]);
+  }, [data?.confluenceRows, cFilter, hideWarned, query]);
 
   const missedShown = useMemo(() => {
     const q = query.trim().toUpperCase();
@@ -354,16 +357,26 @@ export default function InPlayRadarPage() {
           {tab === 'CONFLUENCE' ? (
             <div className="flex items-center gap-1 flex-wrap">
               {([
-                ['ALL', 'All'],
+                ['ACTIONABLE', 'Actionable'],
                 ['ORB_SHORT', `ORB Short (${data?.counts.orbShort ?? 0})`],
                 ['OI_SHORT', 'OI Short'],
                 ['OI_LONG', 'OI Long'],
                 ['WATCH', 'Watch'],
+                ['ALL', 'All'],
               ] as [ConfluenceFilter, string][]).map(([id, label]) => (
                 <Button key={id} size="sm" variant={cFilter === id ? 'default' : 'outline'} className="h-7 text-xs" onClick={() => setCFilter(id)}>
                   {label}
                 </Button>
               ))}
+              <Button
+                size="sm"
+                variant={hideWarned ? 'default' : 'outline'}
+                className="h-7 text-xs"
+                onClick={() => setHideWarned((v) => !v)}
+                title="Hide rows that have ATR or VWAP warnings"
+              >
+                {hideWarned ? 'Clean only ✓' : 'Clean only'}
+              </Button>
             </div>
           ) : (
             <div className="flex items-center gap-1 flex-wrap">

@@ -52,6 +52,7 @@ const RANGES: [string, string, number, number, boolean][] = [
   ['maxPositions', 'Max positions', 1, 5, true],
   ['minRvol', 'Volume multiple (RVOL)', 0.5, 100, false],
   ['stopAtrFraction', 'Stop (x ATR)', 0.05, 1, false],
+  ['minAtrPct', 'Min ATR (%)', 0, 10, false],
   ['stopPct', 'Stop distance (%)', 0.3, 5, false],
   ['stopAtrMult', 'Stop multiplier (x ATR%)', 0, 2, false],
   ['stopMinPct', 'Min stop distance (%)', 0.3, 5, false],

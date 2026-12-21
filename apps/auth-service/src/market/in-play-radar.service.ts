@@ -14,6 +14,7 @@ import {
   computeRadarBaseline,
   evaluateRadarStock,
   roundTick,
+  stampFirstDetected,
 } from './in-play-radar';
 import { isTradingDay, istParts } from './market-calendar';
 import { OiBuildupService } from './oi-buildup.service';
@@ -52,6 +53,7 @@ export class InPlayRadarService implements OnModuleInit, OnModuleDestroy {
   private firstBars = new Map<string, { o: number; h: number; l: number; c: number; v: number }>();
   private todayBars = new Map<string, Candle[]>();
   private curBuckets = new Map<string, { bucketStartSec: number; o: number; h: number; l: number; c: number; startVol: number; lastVol: number }>();
+  private firstDetected = new Map<string, string>();
   private latest: RadarBoard | null = null;
 
   constructor(
@@ -65,6 +67,11 @@ export class InPlayRadarService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     try {
       this.latest = JSON.parse(fs.readFileSync(path.join(this.dir(), 'board-latest.json'), 'utf8'));
+      if (this.latest && this.latest.day === istParts().date) {
+        for (const r of [...this.latest.confluenceRows, ...this.latest.missedRows]) {
+          if (r.id && r.detectedAt) this.firstDetected.set(r.id, r.detectedAt);
+        }
+      }
     } catch { /* no prior board yet */ }
     this.timer = setInterval(() => void this.tick(), TIMER_MS);
   }
@@ -96,6 +103,7 @@ export class InPlayRadarService implements OnModuleInit, OnModuleDestroy {
     this.firstBars.clear();
     this.todayBars.clear();
     this.curBuckets.clear();
+    this.firstDetected.clear();
   }
 
   private syncBaselinesFromOrderBlocks() {
@@ -238,6 +246,9 @@ export class InPlayRadarService implements OnModuleInit, OnModuleDestroy {
         if (evaluated.confluence) confluenceRows.push(evaluated.confluence);
         missedRows.push(...evaluated.missed);
       }
+
+      stampFirstDetected(confluenceRows, this.firstDetected);
+      stampFirstDetected(missedRows, this.firstDetected);
 
       const sortByScore = (a: RadarRow, b: RadarRow) => b.score - a.score || b.rvol - a.rvol;
       confluenceRows.sort(sortByScore);

@@ -46,7 +46,12 @@ function stopLoss(ctx: DetailCtx): string {
   if (ctx.strategy.type === "STOCKS_IN_PLAY") {
     if (cfg.setup === "TREND") return "The day low (long) / day high (short) at the signal, at least 0.3% away, on the exchange";
     if (cfg.setup === "OI") return `${cfg.stopPct ?? 1}% above the auction fill, on the exchange from 09:15`;
-    if (cfg.setup === "OI_LIVE") return `${cfg.stopPct ?? 1.8}% beyond the fill, on the exchange`;
+    if (cfg.setup === "OI_LIVE") {
+      const stopDesc = Number(cfg.stopAtrMult ?? 0) > 0
+        ? `max(${cfg.stopAtrMult}x ATR%, 0.2x 1st-bar range) (${cfg.stopMinPct ?? 1.0}%–${cfg.stopMaxPct ?? 2.5}%)`
+        : `${cfg.stopPct ?? 1.8}%`;
+      return `${stopDesc} beyond the fill, on the exchange${Number(cfg.breakevenAtR ?? 0) > 0 ? `; +${cfg.breakevenLockR ?? 0.2}x at +${cfg.breakevenAtR}x` : ""}${cfg.profitLock === true ? "; +0.4x/+1.4x profit lock" : ""}`;
+    }
     if (cfg.setup === "FADE") {
       const stopDesc = Number(cfg.stopAtrMult ?? 0) > 0
         ? `max(${cfg.stopAtrMult}x 14-day ATR%, 0.2x 1st-bar range) (${cfg.stopMinPct ?? 1.0}%–${cfg.stopMaxPct ?? 2.5}%)`
@@ -57,6 +62,9 @@ function stopLoss(ctx: DetailCtx): string {
           ? "; locks +0.4x at +1.5x, +1.4x at +2.5x, then +1x trail each +1x"
           : "; locks +0.4x at +1.5x, +1.4x at +2.5x";
       return `${stopDesc} ${cfg.fadeLongs === true ? "beyond" : "above"} the fill, on the exchange${Number(cfg.breakevenAtR ?? 1) > 0 ? `; moved to ${Number(cfg.breakevenLockR ?? 0.2) > 0 ? `entry +${cfg.breakevenLockR ?? 0.2}x` : "the entry"} at +${cfg.breakevenAtR ?? 1}x the stop` : ""}${profitLockText}`;
+    }
+    if (Number(cfg.stopAtrMult ?? 0) > 0) {
+      return `max(${cfg.stopAtrMult}x 14-day ATR%, 0.2x 1st-bar range) (${cfg.stopMinPct ?? 1.0}%–${cfg.stopMaxPct ?? 2.5}%) from the fill, on the exchange${Number(cfg.breakevenAtR ?? 0) > 0 ? `; +${cfg.breakevenLockR ?? 0.2}x at +${cfg.breakevenAtR}x` : ""}${cfg.profitLock === true ? "; +0.4x/+1.4x profit lock" : ""}`;
     }
     return `${cfg.stopAtrFraction ?? 0.2} x 14-day ATR from the fill, on the exchange`;
   }
@@ -76,7 +84,8 @@ function targetText(ctx: DetailCtx): string {
   const { cfg, is15Min, isEmaVwap } = ctx;
   if (ctx.strategy.type === "STOCKS_IN_PLAY") {
     if (cfg.setup === "TREND") return "None: exits at market on the 5m close where the 15-EMA crosses back over the 40-EMA, else the stop or 15:05";
-    if (cfg.setup === "OI_LIVE" && Number(cfg.targetR ?? 0) > 0) return `${cfg.targetR}x the stop (${(Number(cfg.stopPct ?? 1.8) * Number(cfg.targetR)).toFixed(1)}% from the entry), closed at market`;
+    if (cfg.setup === "OI_LIVE" && Number(cfg.targetR ?? 0) > 0) return `${cfg.targetR}x the stop, closed at market`;
+    if (cfg.setup !== "FADE" && cfg.setup !== "TREND" && cfg.setup !== "OI" && cfg.setup !== "OI_LIVE" && Number(cfg.targetR ?? 0) > 0) return `${cfg.targetR}x the stop, closed at market`;
     if (cfg.setup === "OI" && Number(cfg.targetR ?? 3) > 0) return `${cfg.targetR ?? 3}x the stop (${(Number(cfg.stopPct ?? 1) * Number(cfg.targetR ?? 3)).toFixed(1)}% below the entry), closed at market`;
     if (cfg.setup === "FADE" && Number(cfg.targetR ?? 3) > 0) return Number(cfg.stopAtrMult ?? 0) > 0 ? `${cfg.targetR ?? 3}x the stop, closed at market` : `${cfg.targetR ?? 3}x the stop (${(Number(cfg.stopPct ?? 1.2) * Number(cfg.targetR ?? 3)).toFixed(1)}% ${cfg.fadeLongs === true ? "from" : "below"} the entry), closed at market`;
     if (cfg.setup === "FADE" && cfg.profitLock !== false) return "None: infinite +1x trailing stop (+0.4x at +1.5x, +1.4x at +2.5x, ...), else 15:05";
@@ -141,11 +150,11 @@ export function ConfigTab({ ctx }: { ctx: DetailCtx }) {
       { label: "Setup", value: cfg.fadeLongs === true ? "In-play Fade (short + long)" : "In-play Fade (short only)" },
       { label: "Stocks scanned", value: `NIFTY 500 + F&O, price >= ₹${cfg.minPrice ?? 50}, avg daily value >= ₹${cfg.minAvgValueCr ?? 10} Cr` },
       { label: "In play when", value: `Opened ${cfg.fadeLongs === true ? "above (short) or below (long)" : "above"} yesterday's close${Number(cfg.maxGapPct ?? 0) > 0 ? ` (gap <= ${cfg.maxGapPct}%)` : ""} and the first 5m candle volume >= ${cfg.minRvol ?? 10}x its 10-day average; not within 2.5% of the circuit it would exit into` },
-      { label: "Short signal", value: "MFI back below 80, Stochastic %K under %D from above 80, or CMF below -0.1 (Bollinger disabled)" },
+      { label: "Short signal", value: "MFI back below 80 on a red candle, Stochastic %K under %D from above 80, or CMF below -0.15 (Bollinger disabled)" },
       { label: "Short entry", value: "Market short right after the 5m close; if > 4.5% off day's high, waits up to 10:30 for a red close below VWAP & prior bar low; earliest wins, ties by volume" },
       ...(cfg.fadeLongs === true
         ? [
-            { label: "Long signal", value: "MFI back above 20, Stochastic %K over %D from below 20, or CMF above +0.1" },
+            { label: "Long signal", value: "MFI back above 20 on a green candle, Stochastic %K over %D from below 20, or CMF above +0.15" },
             { label: "Long entry", value: "Market buy only when price then breaks the first 5m candle's high, within 30 min of the signal" },
             { label: "Trades a day", value: `${cfg.maxPositions ?? 1} over both sides: the first entry, short or long, takes it` },
           ]
@@ -166,9 +175,16 @@ export function ConfigTab({ ctx }: { ctx: DetailCtx }) {
       { label: "Starts", value: "By itself at 08:50; needs a Kite login before 09:00" },
     );
   } else if (strategy.type === "STOCKS_IN_PLAY" && cfg.setup === "OI_LIVE") {
+    const vwapOn = cfg.requireVwap !== false;
+    const minAtr = Number(cfg.minAtrPct ?? (vwapOn ? 2 : 0));
+    const gates = [
+      vwapOn ? "on VWAP side" : null,
+      vwapOn ? "volume pace >= 1.3x" : null,
+      minAtr > 0 ? `14D ATR >= ${minAtr}%` : null,
+    ].filter(Boolean).join(", ");
     entry.push(
       { label: "Setup", value: "OI build-up (live)" },
-      { label: "Stocks scanned", value: "Every F&O stock on the live OI board (futures OI vs yesterday's NSE file)" },
+      { label: "Stocks scanned", value: `Every F&O stock on the live OI board (futures OI vs yesterday's NSE file)${gates ? ` — ${gates}` : ""}` },
       { label: "Signal", value: cfg.allowLongs === false ? "Price >= 1% below yesterday's close with futures OI >= 5% up (short build-up): SHORT" : "Price >= 1% below yesterday's close with futures OI >= 5% up: SHORT; price >= 1% above with OI >= 5% up: BUY" },
       { label: "Entry", value: "Market order on the first board minute a stock qualifies (biggest OI rise first); stocks at their price band are skipped" },
       { label: "Entry window", value: "09:21 to 11:00 IST" },
@@ -185,10 +201,17 @@ export function ConfigTab({ ctx }: { ctx: DetailCtx }) {
       { label: "Entry window", value: "5m closes 09:25 to 14:30 IST" },
     );
   } else if (strategy.type === "STOCKS_IN_PLAY") {
+    const minAtr = Number(cfg.minAtrPct ?? 0);
+    const orbFilters = [
+      `First 5m candle volume >= ${cfg.minRvol ?? 10}x its 10-day average`,
+      cfg.requireVwap ? "on VWAP side at entry" : null,
+      minAtr > 0 ? `14D ATR >= ${minAtr}%` : null,
+      cfg.oiBoost ? "futures OI buildup prioritised" : null,
+    ].filter(Boolean).join(" · ");
     entry.push(
-      { label: "Setup", value: "Opening-range break" },
+      { label: "Setup", value: cfg.requireVwap || cfg.oiBoost || minAtr > 0 ? "Opening-range break (Radar Confluence)" : "Opening-range break" },
       { label: "Stocks scanned", value: `NIFTY 500 + F&O, price >= ₹${cfg.minPrice ?? 50}, avg daily value >= ₹${cfg.minAvgValueCr ?? 25} Cr` },
-      { label: "In play when", value: `First 5m candle volume >= ${cfg.minRvol ?? 10}x its 10-day average` },
+      { label: "In play when", value: orbFilters },
       { label: "Direction", value: cfg.allowLongs === true ? "Short red first candles, buy green ones" : "Short red first candles only" },
       { label: "Entry", value: "Market order on the break of the first candle" },
       { label: "Entry window", value: `09:20 to ${cfg.entryCutoffTime ?? "15:00"} IST` },

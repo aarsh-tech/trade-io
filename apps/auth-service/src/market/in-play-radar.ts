@@ -362,3 +362,13 @@ export function evaluateRadarStock(
 
   return { confluence, missed };
 }
+
+/** Preserve the earliest IST HH:MM detection time per setup row ID within a trading day. */
+export function stampFirstDetected(rows: RadarRow[], seen: Map<string, string>): RadarRow[] {
+  for (const r of rows) {
+    const first = seen.get(r.id);
+    if (first) r.detectedAt = first;
+    else seen.set(r.id, r.detectedAt);
+  }
+  return rows;
+}

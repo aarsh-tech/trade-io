@@ -21,7 +21,7 @@ import { FADE_MIN_HISTORY, FadeCandle, fadeLongTrigger, fadeReadings, fadeShortT
 import { buildSrZones, describeZonesAhead, prevDayHighLow, zonesAhead } from './inplay-sr-zones';
 import { crossedBack, crossSide, TREND_SLOW, trendReadings, vwapAgrees } from './inplay-trend-signals';
 import { loadOiPicks, OiPick } from './oi-buildup-signals';
-import { OI_LIVE_FIRST_HHMM, OI_LIVE_LAST_HHMM, OI_LIVE_MIN_OI_PCT, OI_LIVE_MIN_PRICE_PCT, pickOiLiveSignals } from './oi-live-signals';
+import { OI_LIVE_FIRST_HHMM, OI_LIVE_LAST_HHMM, OI_LIVE_MIN_ATR_PCT, OI_LIVE_MIN_OI_PCT, OI_LIVE_MIN_PACE, OI_LIVE_MIN_PRICE_PCT, pickOiLiveSignals } from './oi-live-signals';
 import { OiBuildupService } from '../market/oi-buildup.service';
 import { countTodaysTradesForEntry, findOpenPosition, istDayStart, mayHaveFilled, PositionUnknownError, protectionNotice, recoverTodaysTrades, strategyOrderWhere } from './position-recovery';
 import { getSurveillanceList, lastSurveillanceError, SurveillanceList } from './nse-surveillance';
@@ -326,6 +326,9 @@ interface ResolvedConfig {
   minPrice: number;
   allowLongs: boolean;
   allowShorts: boolean;
+  requireVwap: boolean;
+  minAtrPct: number;
+  oiBoost: boolean;
   leverage: number;
   entryCutoffTime: string;
   /** TREND: stocks watched from 09:20 (highest first-candle RVOL first). */
@@ -384,6 +387,11 @@ interface Candidate {
   lowerCircuit?: number;
   /** FADE wick stop chosen when the order was sized (null/undefined = the stopPct stop). */
   wickSl?: number | null;
+  /** ORB: timestamp of last VWAP check while price is beyond level but waiting on VWAP alignment. */
+  lastVwapCheck?: number;
+  vwapWaitLogged?: boolean;
+  /** ORB: live OI buildup boost score when oiBoost is active. */
+  oiRankBoost?: number;
   /** A run-up short add-on entry (its own trade slot). */
   run?: boolean;
   /** Tight 5-day range breakdown fallback entry (uses Fade dynamic SL and same 1-trade Fade cap). */
@@ -835,8 +843,16 @@ export class StocksInPlayEngine {
       this.log(state, `▶ OI short build-up (pre-open) started | ${mode}`);
       this.log(state, `⚙ From NSE's end-of-day files: the stock that fell >= 3% yesterday while its futures open interest rose the most (5–80%, not an expiry day, >= ₹25 Cr traded) | SHORT in the 09:00–09:07 pre-open auction with a SELL LIMIT ${OI_LIMIT_BELOW_CLOSE * 100}% under yesterday's close (fills at the 09:15 opening price; no fill on a bigger gap down = no trade) | Stop ${config.stopPct}% | Target ${config.targetR > 0 ? `${config.targetR}R (${(config.stopPct * config.targetR).toFixed(2)}%)` : 'none'} | Broker SL from 09:15 | Max loss/trade ${riskDesc} | 1 trade/day | Square-off 15:05`);
     } else if (config.setup === 'OI_LIVE') {
+      const stopDesc = config.stopAtrMult > 0
+        ? `max(${config.stopAtrMult}x ATR%, ${FADE_FIRST_RANGE_SL_MULT}x 1st-bar range) (${config.stopMinPct}%–${config.stopMaxPct}%)`
+        : `${config.stopPct}%`;
+      const gates = [
+        config.requireVwap ? 'VWAP side' : null,
+        config.requireVwap ? `pace >= ${OI_LIVE_MIN_PACE}x` : null,
+        config.minAtrPct > 0 ? `ATR >= ${config.minAtrPct}%` : null,
+      ].filter(Boolean).join(', ');
       this.log(state, `▶ OI build-up live (${sides}) started | ${mode}`);
-      this.log(state, `⚙ Every minute ${hhmmText(OI_LIVE_FIRST_HHMM)}–${hhmmText(OI_LIVE_LAST_HHMM)} from the live OI board (every F&O stock): ${config.allowShorts ? `SHORT when the price is >= ${OI_LIVE_MIN_PRICE_PCT}% below yesterday's close and futures OI is >= ${OI_LIVE_MIN_OI_PCT}% above yesterday's` : ''}${config.allowShorts && config.allowLongs ? ' | ' : ''}${config.allowLongs ? `BUY when the price is >= ${OI_LIVE_MIN_PRICE_PCT}% above yesterday's close and futures OI is >= ${OI_LIVE_MIN_OI_PCT}% above yesterday's` : ''} | The first stock to qualify takes the day (biggest OI rise if several in one minute); stocks at their price band are skipped | Stop ${config.stopPct}% at Zerodha | Target ${config.targetR > 0 ? `${config.targetR}R (${(config.stopPct * config.targetR).toFixed(2)}%)` : 'none'} | Max loss/trade ${riskDesc} | 1 trade/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
+      this.log(state, `⚙ Every minute ${hhmmText(OI_LIVE_FIRST_HHMM)}–${hhmmText(OI_LIVE_LAST_HHMM)} from the live OI board (every F&O stock): ${config.allowShorts ? `SHORT when price <= -${OI_LIVE_MIN_PRICE_PCT}% vs prev close and futures OI >= +${OI_LIVE_MIN_OI_PCT}%` : ''}${config.allowShorts && config.allowLongs ? ' | ' : ''}${config.allowLongs ? `BUY when price >= +${OI_LIVE_MIN_PRICE_PCT}% and futures OI >= +${OI_LIVE_MIN_OI_PCT}%` : ''}${gates ? ` | Filters: ${gates}` : ''} | The first stock to qualify takes the day (biggest OI rise if several in one minute); stocks at their price band are skipped | Stop ${stopDesc} at Zerodha | Target ${config.targetR > 0 ? `${config.targetR}R` : 'none'}${config.breakevenAtR > 0 ? ` | BE +${config.breakevenLockR}R @ +${config.breakevenAtR}R` : ''} | Max loss/trade ${riskDesc} | 1 trade/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on free Zerodha funds | Square-off 15:05`);
     } else if (config.setup === 'FADE') {
       const stopDesc = config.stopAtrMult > 0
         ? `max(${config.stopAtrMult}x ATR%, ${FADE_FIRST_RANGE_SL_MULT}x 1st-bar range) (${config.stopMinPct}%–${config.stopMaxPct}%)`
@@ -862,8 +878,16 @@ export class StocksInPlayEngine {
       this.log(state, `▶ 15/40 EMA trend (${sides}) started | ${mode}`);
       this.log(state, `⚙ At 09:20: watch the ${config.watchCount} stock(s) with the highest first 5m candle volume vs usual (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | Each side's first 15/40 EMA crossover on the 5m closes 09:25–14:30: BUY when the 15-EMA crosses above the 40-EMA with the close above VWAP, SHORT when it crosses below with the close below VWAP${config.withGapOnly ? ' | Only with the gap: a gap-up stock is never shorted, a gap-down stock never bought' : ''} | Stop at the day low/high | Exit when the 15-EMA crosses back, else 15:05 | Max loss/trade ${riskDesc} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds`);
     } else {
+      const stopDesc = config.stopAtrMult > 0
+        ? `max(${config.stopAtrMult}x ATR%, ${FADE_FIRST_RANGE_SL_MULT}x 1st-bar range) (${config.stopMinPct}%–${config.stopMaxPct}%)`
+        : `${config.stopAtrFraction} x 14-day ATR`;
+      const gates = [
+        config.minAtrPct > 0 ? `ATR >= ${config.minAtrPct}%` : null,
+        config.requireVwap ? 'VWAP side' : null,
+        config.oiBoost ? 'OI buildup priority' : null,
+      ].filter(Boolean).join(', ');
       this.log(state, `▶ Stocks-in-Play ORB started | ${mode}`);
-      this.log(state, `⚙ At 09:20: stocks whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | Trading ${sides} on the break of that candle | Stop ${config.stopAtrFraction} x 14-day ATR | Max loss/trade ${riskDesc} | Up to ${config.maxPositions} positions (= trades/day), Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Entries until ${config.entryCutoffTime}, square-off 15:05`);
+      this.log(state, `⚙ At 09:20: stocks whose first 5m candle traded >= ${config.minRvol}x their usual volume (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr${gates ? `, ${gates}` : ''}) | Trading ${sides} on the break of that candle | Stop ${stopDesc}${config.targetR > 0 ? ` | Target ${config.targetR}R` : ''}${config.breakevenAtR > 0 ? ` | BE +${config.breakevenLockR}R @ +${config.breakevenAtR}R` : ''} | Max loss/trade ${riskDesc} | Up to ${config.maxPositions} positions (= trades/day), Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Entries until ${config.entryCutoffTime}, square-off 15:05`);
     }
 
     // Today's trades come from the broker's order book (live) or saved paper orders, so a restart cannot trade past the cap.
@@ -925,6 +949,7 @@ export class StocksInPlayEngine {
     const trend = setup === 'TREND';
     const oi = setup === 'OI';
     const oiLive = setup === 'OI_LIVE';
+    const orb = setup === 'ORB';
     // The fade always shorts; its long mirror only with fadeLongs (and only on a break of the first-candle high).
     // TREND and OI_LIVE trade both sides unless one is switched off. OI is short only.
     const allowShorts = fade || oi ? true : raw.allowShorts !== false;
@@ -933,22 +958,23 @@ export class StocksInPlayEngine {
     // FADE with longs and TREND: maxPositions is the day's trade cap over both sides (each side may take all of it).
     // OI and OI_LIVE: 1 trade a day.
     const perSideTrades = oi || oiLive ? 1 : Math.min(5, Math.floor(num(raw.maxPositions, fade || trend ? 1 : 2)));
-    // OI_LIVE: no breakeven step and no target by default (hold to 15:05, as tested on 23 Nov 2026).
-    const breakevenAtR = Math.min(20, numOrZero(raw.breakevenAtR, oiLive ? 0 : 1));
+    // OI_LIVE & ORB: no breakeven step and no target by default unless opted in (preserves legacy ORB & OI_LIVE behavior).
+    const breakevenAtR = Math.min(20, numOrZero(raw.breakevenAtR, oiLive || orb ? 0 : 1));
     const stopMinPct = Math.min(5, Math.max(0.3, num(raw.stopMinPct, 1.0)));
     const stopMaxPct = Math.min(6, Math.max(stopMinPct, num(raw.stopMaxPct, 2.5)));
+    const requireVwap = oiLive ? raw.requireVwap !== false : orb ? raw.requireVwap === true : false;
     return {
       setup,
       stopPct: Math.min(5, Math.max(0.3, num(raw.stopPct, oi ? 1 : oiLive ? 1.8 : 1.2))),
-      stopAtrMult: fade ? Math.min(2, numOrZero(raw.stopAtrMult, 0)) : 0,
+      stopAtrMult: (fade || orb || oiLive) ? Math.min(2, numOrZero(raw.stopAtrMult, 0)) : 0,
       stopMinPct,
       stopMaxPct,
       maxGapPct: fade ? Math.min(50, numOrZero(raw.maxGapPct, 0)) : 0,
-      targetR: Math.min(20, numOrZero(raw.targetR, oiLive ? 0 : 3)),
+      targetR: Math.min(20, numOrZero(raw.targetR, oiLive || orb ? 0 : 3)),
       breakevenAtR,
       breakevenLockR: Math.min(numOrZero(raw.breakevenLockR, 0.2), breakevenAtR * 0.8),
       skipNearPdlR: Math.min(10, numOrZero(raw.skipNearPdlR, 0)),
-      profitLock: raw.profitLock !== false,
+      profitLock: oiLive || orb ? raw.profitLock === true : raw.profitLock !== false,
       fadeReentries: fade ? Math.min(FADE_MAX_REENTRIES, Math.floor(numOrZero(raw.fadeReentries, 0))) : 0,
       wickStopMaxPct: fade ? Math.min(6, numOrZero(raw.wickStopMaxPct, 0)) : 0,
       pickerFallback: fade && raw.pickerFallback !== false,
@@ -965,6 +991,9 @@ export class StocksInPlayEngine {
       minPrice: num(raw.minPrice, 50),
       allowLongs,
       allowShorts,
+      requireVwap,
+      minAtrPct: Math.min(10, numOrZero(raw.minAtrPct, oiLive && requireVwap ? OI_LIVE_MIN_ATR_PCT : 0)),
+      oiBoost: orb && raw.oiBoost === true,
       leverage: Math.min(5, num(raw.leverage, 4)),
       entryCutoffTime: /^\d{1,2}:\d{2}$/.test(raw.entryCutoffTime || '') ? raw.entryCutoffTime : DEFAULT_ENTRY_CUTOFF,
       watchCount: Math.min(10, Math.floor(num(raw.watchCount, 1))),
@@ -1013,20 +1042,23 @@ export class StocksInPlayEngine {
       const sign = pos.side === 'LONG' ? -1 : 1;
       // Without a saved SL, cap the loss at the configured max loss for the quantity held.
       const sl = pos.slPrice && pos.slPrice > 0 ? pos.slPrice : roundTo(pos.avgPrice + sign * state.config.stopLossRs / pos.qty, tick, pos.side === 'LONG' ? 'down' : 'up');
-      // FADE, OI and OI_LIVE: the target and breakeven come from the stop %, so they are rebuilt from the fill (plus today's cached ATR baseline when ATR-scaled).
+      // FADE, OI, OI_LIVE, and ATR-pct ORB: the target and breakeven come from the stop %, so they are rebuilt from the fill.
       const fade = state.config.setup === 'FADE';
-      const pctStop = fade || state.config.setup === 'OI' || state.config.setup === 'OI_LIVE';
-      const baseline = fade && state.config.stopAtrMult > 0 ? this.baselineForRecovery(state, pos.symbol) : null;
-      const pctDist = fade && state.config.stopAtrMult > 0 && !baseline && pos.slPrice && pos.slPrice > 0 && (sl - pos.avgPrice) * sign > 0
+      const atrPctStop = (fade || state.config.setup === 'ORB' || state.config.setup === 'OI_LIVE') && state.config.stopAtrMult > 0;
+      const pctStop = fade || state.config.setup === 'OI' || state.config.setup === 'OI_LIVE' || atrPctStop;
+      const baseline = atrPctStop ? this.baselineForRecovery(state, pos.symbol) : null;
+      const pctDist = atrPctStop && !baseline && pos.slPrice && pos.slPrice > 0 && (sl - pos.avgPrice) * sign > 0
         ? Math.abs(pos.avgPrice - sl)
-        : (pos.avgPrice * (fade ? fadeStopPct(state.config, baseline, baseline?.first) : state.config.stopPct)) / 100;
+        : (pos.avgPrice * (atrPctStop ? fadeStopPct(state.config, baseline, baseline?.first) : state.config.stopPct)) / 100;
       // FADE wick stop: a saved stop still on the loss side and wider than the % stop is the original stop, so it is 1R. Once a profit lock has moved it, the original distance is not known and the % distance is used (later lock steps then come sooner).
       const wickDist = fade && state.config.wickStopMaxPct > 0 && (sl - pos.avgPrice) * sign > pctDist ? Math.abs(pos.avgPrice - sl) : null;
       const stopDist = wickDist !== null ? wickDist : pctStop ? pctDist : Math.abs(pos.avgPrice - sl);
       // `sign` points at the stop side, so the target is the other way.
-      const target = pctStop && state.config.targetR > 0 ? roundTo(pos.avgPrice - sign * state.config.targetR * stopDist, tick, pos.side === 'LONG' ? 'down' : 'up') : null;
+      const target = (pctStop || (state.config.setup === 'ORB' && state.config.targetR > 0)) && state.config.targetR > 0
+        ? roundTo(pos.avgPrice - sign * state.config.targetR * stopDist, tick, pos.side === 'LONG' ? 'down' : 'up')
+        : null;
       const probe = { side: pos.side, entryPrice: pos.avgPrice, stopDist } as OpenPosition;
-      const lockedR = fade ? this.lockedROf(probe, sl) : null;
+      const lockedR = this.lockSteps(state.config).length > 0 ? this.lockedROf(probe, sl) : null;
       const beDone = this.lockSteps(state.config).every(([, lk]) => lockedR !== null && lk <= lockedR + 1e-6);
       state.positions.push({
         symbol: pos.symbol, side: pos.side, entryPrice: pos.avgPrice, qty: pos.qty, sl, target, stopDist, beDone, lastBeAttempt: 0, lockedR, bestR: lockedR ?? 0, tick, rvol: null,
@@ -1557,6 +1589,16 @@ export class StocksInPlayEngine {
       if (fade) this.logQuoteCandleCheck(state, shortlist, firsts, quoteFirsts, histories, now);
     }
 
+    const oiRows = (() => {
+      if (!cfg.oiBoost) return null;
+      try {
+        const svc = this.moduleRef?.get(OiBuildupService, { strict: false });
+        const snap = svc?.liveRows();
+        return snap?.day === getIstDateStr(now) ? new Map(snap.rows.map((r) => [r.symbol, r])) : null;
+      } catch {
+        return null;
+      }
+    })();
     const list: Candidate[] = [];
     const gapSkipped: string[] = [];
     for (const [sym, b] of eligible) {
@@ -1585,10 +1627,17 @@ export class StocksInPlayEngine {
       const side: Side | null = f.c < f.o ? 'SHORT' : f.c > f.o ? 'LONG' : null;
       if (!side || (side === 'SHORT' && !cfg.allowShorts) || (side === 'LONG' && !cfg.allowLongs)) continue;
       if (state.tradedSymbols.has(sym)) continue;
+      if (cfg.minAtrPct > 0 && (b.atr / b.prevClose) * 100 < cfg.minAtrPct) continue;
       const cir = circuits.get(sym);
       if (cir && ((side === 'SHORT' && cir.lower > 0 && (f.c - cir.lower) / f.c < 0.01) || (side === 'LONG' && cir.upper > 0 && (cir.upper - f.c) / f.c < 0.01))) continue;
       const tick = b.tick || 0.05;
-      list.push({ symbol: sym, side, level: side === 'SHORT' ? f.l : f.h, stopDist: Math.max(tick * 4, cfg.stopAtrFraction * b.atr), rvol, tick, first: f, ltp: null, ltpAt: 0, done: false, candles: null, candlesAt: 0, checkedThrough: 0, armedUntil: 0, stopLevel: 0, crossSeen: new Set() });
+      const oiRow = oiRows?.get(sym);
+      const oiMatch = oiRow && ((side === 'SHORT' && oiRow.buildup === 'SHORT_BUILDUP') || (side === 'LONG' && oiRow.buildup === 'LONG_BUILDUP')) && (oiRow.oiChgPct ?? 0) >= 3;
+      const oiRankBoost = oiMatch ? 10 + Math.min(15, oiRow!.oiChgPct ?? 0) : 0;
+      const orbDist = cfg.stopAtrMult > 0
+        ? (f.l * fadeStopPct(cfg, b, f)) / 100
+        : Math.max(tick * 4, cfg.stopAtrFraction * b.atr);
+      list.push({ symbol: sym, side, level: side === 'SHORT' ? f.l : f.h, stopDist: orbDist, rvol, tick, first: f, ltp: null, ltpAt: 0, done: false, candles: null, candlesAt: 0, checkedThrough: 0, armedUntil: 0, stopLevel: 0, crossSeen: new Set(), oiRankBoost });
     }
     // NSE surveillance (ASM/GSM) stocks are never traded: dropped before ranking so they take no candidate slot.
     if (gapSkipped.length > 0) {
@@ -1601,7 +1650,7 @@ export class StocksInPlayEngine {
       this.log(state, `🚫 Not traded — on NSE's surveillance list: ${shown}${restricted.length > 10 ? ` and ${restricted.length - 10} more` : ''}`);
     }
     const tradeable = restricted.length > 0 ? list.filter((c) => !surv!.bySymbol.has(c.symbol)) : list;
-    tradeable.sort((a, b) => b.rvol - a.rvol);
+    tradeable.sort((a, b) => (b.rvol + (b.oiRankBoost ?? 0)) - (a.rvol + (a.oiRankBoost ?? 0)));
     state.candidates = tradeable.slice(0, fade ? FADE_MAX_CANDIDATES : trend ? cfg.watchCount : MAX_CANDIDATES);
     if (fade && state.candidates.length > 0) state.candidates = await this.dropNearCircuit(state, kite, state.candidates);
     // Zerodha's intraday leverage for every candidate, asked once now (in the background) so the entry needs no extra call.
@@ -2716,7 +2765,24 @@ export class StocksInPlayEngine {
       if (!state.baselines?.get(r.symbol)) exclude.add(r.symbol);
       if (state.margins.get(r.symbol)?.kind === 'BLOCKED') exclude.add(r.symbol);
     }
-    const { picks, skipped } = pickOiLiveSignals(snap.rows, { allowShorts: cfg.allowShorts, allowLongs: cfg.allowLongs, minPrice: cfg.minPrice, exclude });
+    const enrichedRows = snap.rows.map((r) => {
+      const b = state.baselines?.get(r.symbol);
+      return {
+        ...r,
+        avgDayVol: b?.avgDayVol,
+        atrPct: b && b.prevClose > 0 ? (b.atr / b.prevClose) * 100 : undefined,
+      };
+    });
+    const { picks, skipped } = pickOiLiveSignals(enrichedRows, {
+      allowShorts: cfg.allowShorts,
+      allowLongs: cfg.allowLongs,
+      minPrice: cfg.minPrice,
+      requireVwap: cfg.requireVwap,
+      minVolumePace: cfg.requireVwap ? OI_LIVE_MIN_PACE : 0,
+      minAtrPct: cfg.minAtrPct,
+      minuteIst: snap.minute,
+      exclude,
+    });
     const at = hhmmText(snap.minute);
     // Study log: every qualifying stock, once a day each.
     for (const s of [...picks, ...skipped]) {
@@ -3145,6 +3211,30 @@ export class StocksInPlayEngine {
       if (c.ltp === null || now.getTime() - c.ltpAt > 10_000) continue;
       const broke = c.side === 'SHORT' ? c.ltp <= c.level : c.ltp >= c.level;
       if (!broke) continue;
+      if (state.config.setup === 'ORB' && state.config.requireVwap) {
+        if (now.getTime() - (c.lastVwapCheck ?? 0) < 5000) continue;
+        c.lastVwapCheck = now.getTime();
+        let vwap: number | null = null;
+        try {
+          const kite = client['kite'] || client;
+          if (kite?.getQuote) {
+            const q = await kite.getQuote([`NSE:${c.symbol}`]);
+            const avg = Number(q?.[`NSE:${c.symbol}`]?.average_price);
+            if (avg > 0) vwap = avg;
+          }
+        } catch { /* fallback to 1m VWAP below */ }
+        if (vwap === null) {
+          const dayOpenMs = new Date(`${getIstDateStr(now)}T09:15:00.000+05:30`).getTime();
+          vwap = await this.vwapFromMinutes(state, client, c.symbol, dayOpenMs, now.getTime());
+        }
+        if (vwap !== null && (c.side === 'SHORT' ? c.ltp >= vwap : c.ltp <= vwap)) {
+          if (!c.vwapWaitLogged) {
+            c.vwapWaitLogged = true;
+            this.log(state, `⏳ ${c.symbol} broke ₹${c.level.toFixed(2)} (₹${c.ltp.toFixed(2)}) but is not ${c.side === 'SHORT' ? 'below' : 'above'} VWAP ₹${vwap.toFixed(2)} — waiting.`);
+          }
+          continue;
+        }
+      }
       await this.enterTrade(state, client, c, now);
       if (state.tradesToday >= state.config.maxPositions) return;
     }
@@ -3184,12 +3274,13 @@ export class StocksInPlayEngine {
     const trendStopDist = (px: number) => trendStopDistance(c, px);
     // ORB: a fixed ₹ distance from the ATR. FADE: ATR-scaled or fixed % of the price (re-based on the real fill below).
     const dayOpenMs = new Date(`${getIstDateStr(now)}T09:15:00.000+05:30`).getTime();
-    const baseStopPct = fade ? fadeStopPct(cfg, state.baselines?.get(c.symbol), c.first) : cfg.stopPct;
+    const oiLive = cfg.setup === 'OI_LIVE';
+    const orbAtrPct = (cfg.setup === 'ORB' || oiLive) && cfg.stopAtrMult > 0;
+    const baseStopPct = fade || orbAtrPct ? fadeStopPct(cfg, state.baselines?.get(c.symbol), c.first) : cfg.stopPct;
     // FADE wick stop: past the day's high/low when that is beyond the base stop but within wickStopMaxPct. It then is the stop distance (1R) for the size, the room check and the exits.
     const wick = fade && !c.rangeFallback ? wickStop(c, ltp, baseStopPct, cfg.wickStopMaxPct, dayOpenMs) : null;
     c.wickSl = wick ? wick.sl : null;
-    const oiLive = cfg.setup === 'OI_LIVE';
-    const stopDist = wick ? wick.dist : fade || oiLive ? (ltp * baseStopPct) / 100 : trend ? trendStopDist(ltp) : c.stopDist;
+    const stopDist = wick ? wick.dist : fade || oiLive || orbAtrPct ? (ltp * baseStopPct) / 100 : trend ? trendStopDist(ltp) : c.stopDist;
     // Zerodha refuses a stop order outside the day's price band; checked on the SL-limit price, a little beyond the trigger. The % stop is used then.
     if (wick) {
       const lim = wick.sl * (c.side === 'SHORT' ? 1.005 : 0.995);
@@ -3337,11 +3428,12 @@ export class StocksInPlayEngine {
     // FADE wick stop: the price chosen when the order was sized stays the stop (the quantity was sized to it); 1R is its distance from the real fill.
     const wickSl = fade && c.wickSl != null && (fill.price - c.wickSl) * sign > 0 ? c.wickSl : null;
     const oiLive = cfg.setup === 'OI_LIVE';
-    const baseStopPct = fade ? fadeStopPct(cfg, state.baselines?.get(c.symbol), c.first) : cfg.stopPct;
-    const fillStopDist = wickSl !== null ? Math.abs(fill.price - wickSl) : fade || oiLive ? (fill.price * baseStopPct) / 100 : trend ? trendStopDistance(c, fill.price) : c.stopDist;
+    const orbAtrPct = (cfg.setup === 'ORB' || oiLive) && cfg.stopAtrMult > 0;
+    const baseStopPct = fade || orbAtrPct ? fadeStopPct(cfg, state.baselines?.get(c.symbol), c.first) : cfg.stopPct;
+    const fillStopDist = wickSl !== null ? Math.abs(fill.price - wickSl) : fade || oiLive || orbAtrPct ? (fill.price * baseStopPct) / 100 : trend ? trendStopDistance(c, fill.price) : c.stopDist;
     const sl = wickSl !== null ? wickSl : roundTo(fill.price - sign * fillStopDist, c.tick, c.side === 'LONG' ? 'down' : 'up');
     // Target rounded toward the entry, so it is never further than targetR x the stop.
-    const target = (fade || oiLive) && cfg.targetR > 0 ? roundTo(fill.price + sign * cfg.targetR * fillStopDist, c.tick, c.side === 'LONG' ? 'down' : 'up') : null;
+    const target = (fade || oiLive || cfg.setup === 'ORB') && cfg.targetR > 0 ? roundTo(fill.price + sign * cfg.targetR * fillStopDist, c.tick, c.side === 'LONG' ? 'down' : 'up') : null;
     state.tradesToday++;
     state.sideTrades[c.side]++;
     if (c.run) state.runBooked = (state.runBooked ?? 0) + 1;
@@ -3356,13 +3448,11 @@ export class StocksInPlayEngine {
     state.positions.push(p);
     const shownLocks = cfg.targetR === 0 && cfg.profitLock ? this.lockSteps(cfg).filter(([at]) => at <= 3.5) : this.lockSteps(cfg);
     const trailSuffix = cfg.targetR === 0 && cfg.profitLock ? ' | +1R trail each +1R' : '';
-    const exitPlan = fade
+    const exitPlan = fade || target !== null || shownLocks.length > 0
       ? `Target ₹${target !== null ? target.toFixed(2) : '—'}${shownLocks.map(([at, lk]) => ` | at ₹${(fill.price + sign * at * fillStopDist).toFixed(2)} SL → ${lk === 0 ? 'entry' : `+${lk}R ₹${(fill.price + sign * lk * fillStopDist).toFixed(2)}`}`).join('')}${trailSuffix} | else 15:05`
       : trend
         ? `Exit on the 5m close where the 15-EMA crosses back ${c.side === 'LONG' ? 'below' : 'above'} the 40-EMA, at the SL or 15:05`
-        : oiLive && target !== null
-          ? `Target ₹${target.toFixed(2)} | else the SL or 15:05`
-          : 'Exit at the SL or 15:05';
+        : 'Exit at the SL or 15:05';
     // FADE: support/resistance zones ahead of the trade, for the log only (no effect on the exits). Built from the
     // 5m history already in memory, so no extra Kite call delays the stop order below.
     let srText = '';
@@ -3989,7 +4079,7 @@ export class StocksInPlayEngine {
 
   /** FADE stop ladder as [profit reached in R, profit locked in R]: breakeven, profit-lock steps, and infinite +1R trail when targetR === 0. */
   private lockSteps(cfg: ResolvedConfig): [number, number][] {
-    if (cfg.setup !== 'FADE') return [];
+    if (cfg.setup !== 'FADE' && cfg.setup !== 'ORB' && cfg.setup !== 'OI_LIVE') return [];
     const steps: [number, number][] = [];
     if (cfg.breakevenAtR > 0) steps.push([cfg.breakevenAtR, cfg.breakevenLockR]);
     if (cfg.profitLock) {

@@ -57,4 +57,26 @@ describe('pickOiLiveSignals', () => {
     expect(picks).toEqual([]);
     expect(skipped.map((s) => s.symbol)).toEqual(['B']);
   });
+
+  it('enforces VWAP alignment, minAtrPct, and minVolumePace when enabled', () => {
+    const rows = [
+      row('GOOD', -2.5, 8.0, { ltp: 97.5, vwap: 98.5, atrPct: 3.1, volume: 200_000, avgDayVol: 1_000_000 }),
+      row('BAD_VWAP', -2.5, 9.0, { ltp: 97.5, vwap: 97.0, atrPct: 3.1, volume: 200_000, avgDayVol: 1_000_000 }),
+      row('LOW_ATR', -2.5, 9.5, { ltp: 97.5, vwap: 98.5, atrPct: 1.5, volume: 200_000, avgDayVol: 1_000_000 }),
+      row('LOW_PACE', -2.5, 10.0, { ltp: 97.5, vwap: 98.5, atrPct: 3.1, volume: 20_000, avgDayVol: 1_000_000 }),
+    ];
+    const { picks, skipped } = pickOiLiveSignals(rows, {
+      ...both,
+      requireVwap: true,
+      minAtrPct: 2.0,
+      minVolumePace: 1.3,
+      minuteIst: 9 * 60 + 30, // 15 min elapsed -> 200k / (15/375) / 1M = 5.0x pace; 20k = 0.5x
+    });
+    expect(picks.map((p) => p.symbol)).toEqual(['GOOD']);
+    expect(skipped.map((s) => [s.symbol, s.reason])).toEqual([
+      ['BAD_VWAP', expect.stringContaining('VWAP')],
+      ['LOW_ATR', expect.stringContaining('low ATR')],
+      ['LOW_PACE', expect.stringContaining('volume pace')],
+    ]);
+  });
 });

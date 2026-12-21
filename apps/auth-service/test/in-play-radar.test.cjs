@@ -4,6 +4,7 @@ const {
   computeRadarBaseline,
   evaluateRadarStock,
   roundTick,
+  stampFirstDetected,
 } = require('../dist/market/in-play-radar');
 const { InPlayRadarService } = require('../dist/market/in-play-radar.service');
 const { OrderGateway } = require('../dist/order-gateway/order-gateway.service');
@@ -339,4 +340,34 @@ test('executeBracket rejects wrong-side SL and places zero SL/Target orders when
     /did not fill.*no SL\/Target orders were placed/,
   );
   assert.equal(placed.length, 1); // Only entry was attempted; zero orphaned SL/Target orders placed
+});
+
+test('stampFirstDetected preserves initial detection HH:MM across later scans until map is cleared', () => {
+  const seen = new Map();
+  const r1 = [
+    { id: 'ORB_SHORT:WAAREEENER', detectedAt: '09:25' },
+    { id: 'OI_CONFLUENCE_SHORT:KALYANKJIL', detectedAt: '09:30' },
+  ];
+  stampFirstDetected(r1, seen);
+  assert.deepEqual(
+    r1.map((r) => r.detectedAt),
+    ['09:25', '09:30'],
+  );
+
+  // Subsequent minute scan (e.g. 15:10) should not overwrite original detection timestamps
+  const r2 = [
+    { id: 'ORB_SHORT:WAAREEENER', detectedAt: '15:10' },
+    { id: 'OI_CONFLUENCE_SHORT:PGEL', detectedAt: '15:10' },
+  ];
+  stampFirstDetected(r2, seen);
+  assert.deepEqual(
+    r2.map((r) => r.detectedAt),
+    ['09:25', '15:10'],
+  );
+
+  // New day clear lets the symbol pick up a fresh timestamp
+  seen.clear();
+  const r3 = [{ id: 'ORB_SHORT:WAAREEENER', detectedAt: '09:22' }];
+  stampFirstDetected(r3, seen);
+  assert.equal(r3[0].detectedAt, '09:22');
 });

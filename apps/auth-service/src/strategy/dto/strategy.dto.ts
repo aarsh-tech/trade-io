@@ -162,6 +162,9 @@ export interface StocksInPlayConfig {
   minPrice?: number;                   // min stock price (default ₹50)
   allowShorts?: boolean;               // trade red first candles short (default true)
   allowLongs?: boolean;                // trade green first candles long (default false: no edge in the backtest)
+  requireVwap?: boolean;               // ORB / OI_LIVE: require price on VWAP side at entry (short < VWAP, long > VWAP)
+  minAtrPct?: number;                  // ORB / OI_LIVE: minimum 14-day ATR% (default 2.0 for OI_LIVE when VWAP gate on, 0 for ORB)
+  oiBoost?: boolean;                   // ORB: prioritize candidates confirmed by live Futures OI buildup
   leverage?: number;                   // intraday leverage used for sizing (default 4, max 5)
   // Capital is not configurable: sized on the free Zerodha funds at each entry (paper: the same, else ₹15,000).
   entryCutoffTime?: string;            // no new entries from this IST time (default '15:00'; square-off is 15:05)

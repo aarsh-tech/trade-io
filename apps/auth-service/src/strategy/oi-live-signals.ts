@@ -23,6 +23,8 @@ export type OiLiveSide = 'LONG' | 'SHORT';
 
 export const OI_LIVE_MIN_PRICE_PCT = 1;
 export const OI_LIVE_MIN_OI_PCT = 5;
+export const OI_LIVE_MIN_PACE = 1.3;
+export const OI_LIVE_MIN_ATR_PCT = 2.0;
 /** IST minutes: the OI board's first reading after the fade's 09:19-09:20 pause, and the last minute a signal is taken. */
 export const OI_LIVE_FIRST_HHMM = 9 * 60 + 21;
 export const OI_LIVE_LAST_HHMM = 11 * 60;
@@ -39,6 +41,13 @@ export interface OiLiveRow {
   /** Today's price band from the quote (0 = unknown). */
   lowerCircuit?: number;
   upperCircuit?: number;
+  /** Session VWAP (optional; checked when requireVwap is enabled). */
+  vwap?: number;
+  /** Today's cumulative cash volume and 10d average full-day volume (optional; for volume pace gate). */
+  volume?: number;
+  avgDayVol?: number;
+  /** 14-day ATR as % of prevClose (optional; checked when minAtrPct > 0). */
+  atrPct?: number;
 }
 
 export interface OiLiveSignal {
@@ -49,6 +58,7 @@ export interface OiLiveSignal {
   oiChgPct: number;
   /** Room to the price band in the trade's direction, % of the price (null = band unknown). */
   bandRoomPct: number | null;
+  volumePace?: number | null;
 }
 
 export interface OiLiveOptions {
@@ -59,6 +69,14 @@ export interface OiLiveOptions {
   minBandRoomPct?: number;
   /** Minimum share price (₹). */
   minPrice?: number;
+  /** Require price on the trade's side of VWAP (ltp < vwap for SHORT, ltp > vwap for LONG) when vwap > 0. */
+  requireVwap?: boolean;
+  /** Minimum volume pace vs average day volume (requires volume, avgDayVol, and minuteIst). */
+  minVolumePace?: number;
+  /** Minimum 14D ATR% (requires atrPct on row). */
+  minAtrPct?: number;
+  /** Current IST minute of day (e.g. 9*60+30), used to compute elapsed-session volume pace. */
+  minuteIst?: number;
   /** Stocks not to trade (already traded today, on NSE's surveillance list, ...). */
   exclude?: Set<string>;
 }
@@ -88,16 +106,30 @@ export function bandRoomPct(row: OiLiveRow, side: OiLiveSide): number | null {
  */
 export function pickOiLiveSignals(rows: OiLiveRow[], o: OiLiveOptions): { picks: OiLiveSignal[]; skipped: Array<OiLiveSignal & { reason: string }> } {
   const minRoom = o.minBandRoomPct ?? OI_LIVE_MIN_BAND_ROOM_PCT;
+  const minPace = o.minVolumePace ?? 0;
+  const minAtr = o.minAtrPct ?? 0;
+  const elapsedMin = o.minuteIst && o.minuteIst > 9 * 60 + 15
+    ? Math.max(5, Math.min(375, o.minuteIst - (9 * 60 + 15)))
+    : null;
   const picks: OiLiveSignal[] = [];
   const skipped: Array<OiLiveSignal & { reason: string }> = [];
   for (const row of rows) {
     const side = oiLiveSide(row, o);
     if (!side) continue;
-    const s: OiLiveSignal = { symbol: row.symbol, side, ltp: row.ltp, priceChgPct: row.changePct, oiChgPct: row.oiChgPct!, bandRoomPct: bandRoomPct(row, side) };
+    const pace = elapsedMin && row.volume && row.volume > 0 && row.avgDayVol && row.avgDayVol > 0
+      ? (row.volume / (elapsedMin / 375)) / row.avgDayVol
+      : null;
+    const s: OiLiveSignal = { symbol: row.symbol, side, ltp: row.ltp, priceChgPct: row.changePct, oiChgPct: row.oiChgPct!, bandRoomPct: bandRoomPct(row, side), volumePace: pace };
     if (o.exclude?.has(row.symbol)) continue;
     if (o.minPrice && row.ltp < o.minPrice) skipped.push({ ...s, reason: `price ₹${row.ltp} below ₹${o.minPrice}` });
     else if (s.bandRoomPct !== null && s.bandRoomPct < minRoom) {
       skipped.push({ ...s, reason: `${side === 'SHORT' ? 'at its lower' : 'at its upper'} price band (${s.bandRoomPct.toFixed(2)}% room; an order there may not fill or exit)` });
+    } else if (o.requireVwap && row.vwap && row.vwap > 0 && (side === 'SHORT' ? row.ltp >= row.vwap : row.ltp <= row.vwap)) {
+      skipped.push({ ...s, reason: `price ₹${row.ltp.toFixed(2)} not ${side === 'SHORT' ? 'below' : 'above'} VWAP ₹${row.vwap.toFixed(2)}` });
+    } else if (minAtr > 0 && row.atrPct != null && Number.isFinite(row.atrPct) && row.atrPct < minAtr) {
+      skipped.push({ ...s, reason: `low ATR ${row.atrPct.toFixed(2)}% < ${minAtr}%` });
+    } else if (minPace > 0 && pace !== null && pace < minPace) {
+      skipped.push({ ...s, reason: `volume pace ${pace.toFixed(1)}x < ${minPace}x` });
     } else picks.push(s);
   }
   picks.sort((a, b) => b.oiChgPct - a.oiChgPct);

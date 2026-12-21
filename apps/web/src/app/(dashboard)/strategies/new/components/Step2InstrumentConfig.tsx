@@ -105,7 +105,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                       set("maxTradesPerDay", o.value === "ORB" ? "2" : "1");
                       set("sipMinAvgValueCr", o.value === "ORB" ? "25" : "10");
                       if (o.value === "OI") { set("sipStopPct", "1"); set("sipTargetR", "3"); }
-                      if (o.value === "OI_LIVE") { set("sipStopPct", "1.8"); set("sipTargetR", "0"); set("sipAllowLongs", true); }
+                      if (o.value === "OI_LIVE") { set("sipStopPct", "1.8"); set("sipTargetR", "2.5"); set("sipBreakevenAtR", "1.2"); set("sipBreakevenLockR", "0.2"); set("sipProfitLock", true); set("sipAllowLongs", true); set("sipRequireVwap", true); set("sipMinAtrPct", "2"); set("sipStopAtrMult", "0.4"); }
                       if (o.value === "FADE" && (form.sipSetup === "OI" || form.sipSetup === "OI_LIVE")) { set("sipStopPct", "1.2"); set("sipTargetR", "0"); set("sipStopAtrMult", "0.4"); }
                       if (o.value === "ORB" && form.sipSetup === "OI_LIVE") set("sipAllowLongs", false);
                     }}
@@ -248,6 +248,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
               </label>
               )}
               {form.sipSetup === "ORB" && (
+              <>
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
                 <input
                   type="checkbox"
@@ -260,6 +261,36 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                   <span className="block text-xs text-muted-foreground">Off by default; when disabled, only red first-candle breakdowns are traded.</span>
                 </span>
               </label>
+              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={form.sipRequireVwap === true && form.sipOiBoost === true}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    set("sipRequireVwap", on);
+                    set("sipOiBoost", on);
+                    set("sipMinAtrPct", on ? "2" : "0");
+                    if (on) {
+                      set("sipStopAtrMult", "0.4");
+                      set("sipTargetR", "2.5");
+                      set("sipBreakevenAtR", "1.2");
+                      set("sipBreakevenLockR", "0.2");
+                      set("sipProfitLock", true);
+                    } else {
+                      set("sipStopAtrMult", "0");
+                      set("sipTargetR", "0");
+                      set("sipBreakevenAtR", "0");
+                      set("sipProfitLock", false);
+                    }
+                  }}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                />
+                <span>
+                  <span className="block text-xs font-semibold text-foreground">Radar Confluence Mode (VWAP + ATR ≥ 2% + OI boost + 2.5R / +1.2R BE)</span>
+                  <span className="block text-xs text-muted-foreground">Mirrors the In-Play Radar ORB Short rules: requires VWAP alignment, ATR ≥ 2%, prioritizes live Futures OI build-up, and uses ATR-scaled SL + 2.5R target + +1.2R breakeven lock (cuts 2y drawdown from ₹19k to ₹5.1k at 55.6% win rate).</span>
+                </span>
+              </label>
+              </>
               )}
             </div>
           </Section>

@@ -47,10 +47,31 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
         stopPct: Number(form.sipStopPct || 1),
         targetR: orZero(form.sipTargetR, 3),
       }),
-      // OI_LIVE: 1 trade a day, both sides unless longs are switched off, % stop, no target by default.
+      // OI_LIVE: 1 trade a day, both sides unless longs are switched off, % stop (or ATR%), VWAP/pace/ATR confluence gates.
       ...(oiLive && {
         stopPct: Number(form.sipStopPct || 1.8),
+        stopAtrMult: orZero(form.sipStopAtrMult, 0),
+        stopMinPct: Number(form.sipStopMinPct || 1.0),
+        stopMaxPct: Number(form.sipStopMaxPct || 2.5),
         targetR: orZero(form.sipTargetR, 0),
+        breakevenAtR: orZero(form.sipBreakevenAtR, 0),
+        breakevenLockR: orZero(form.sipBreakevenLockR, 0.2),
+        profitLock: form.sipProfitLock === true,
+        requireVwap: form.sipRequireVwap !== false,
+        minAtrPct: orZero(form.sipMinAtrPct, 2),
+      }),
+      // ORB: optional Radar Confluence filters (VWAP side, min ATR%, OI priority, ATR% SL, targetR & profit lock).
+      ...(!fade && !trend && !oi && !oiLive && {
+        requireVwap: form.sipRequireVwap === true,
+        minAtrPct: orZero(form.sipMinAtrPct, 0),
+        oiBoost: form.sipOiBoost === true,
+        stopAtrMult: orZero(form.sipStopAtrMult, 0),
+        stopMinPct: Number(form.sipStopMinPct || 1.0),
+        stopMaxPct: Number(form.sipStopMaxPct || 2.5),
+        targetR: orZero(form.sipTargetR, 0),
+        breakevenAtR: orZero(form.sipBreakevenAtR, 0),
+        breakevenLockR: orZero(form.sipBreakevenLockR, 0.2),
+        profitLock: form.sipProfitLock === true,
       }),
       stopLossRs: Number(form.stopLossRs),
       riskPct: orZero(form.sipRiskPct, 0),

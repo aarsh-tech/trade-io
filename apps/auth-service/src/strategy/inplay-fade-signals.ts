@@ -3,9 +3,10 @@
  * and its mirror, the oversold turn-up that arms a long on a gap-down stock in play (fadeLongTrigger).
  *
  * Signal on a closed 5m candle i when any of these turns down (checked in this order, the first one names it):
- * - MFI(14) closes back at or below 80 after the previous candle was above 80;
+ * - MFI(14) closes back at or below 80 after the previous candle was above 80 AND candle i is red (c < o) — prevents
+ *   Typical Price lower-wick artifacts on green dip-buying hammers (e.g. AFFLE 21 Dec 2026);
  * - Stochastic(14,3,3) %D crosses above %K (K under D) while the previous %K was above 80;
- * - CMF(20) crosses below -0.1.
+ * - CMF(20) crosses below -0.15.
  *
  * (Bollinger band crossover disabled after 550-session 1m backtest showed BB alone lost -₹3,784 with a 44.1% SL rate.)
  *
@@ -82,24 +83,24 @@ function cmfAt(k: FadeCandle[], i: number): number {
 /** The short trigger on candle i, or null. Needs i >= FADE_MIN_HISTORY. */
 export function fadeShortTrigger(k: FadeCandle[], i: number): FadeTrigger | null {
   if (i < FADE_MIN_HISTORY || i >= k.length) return null;
-  if (mfiAt(k, i - 1) > 80 && mfiAt(k, i) <= 80) return 'MFI';
+  if (mfiAt(k, i - 1) > 80 && mfiAt(k, i) <= 80 && k[i].c < k[i].o) return 'MFI';
   const k1 = stochKAt(k, i - 1), d1 = stochDAt(k, i - 1), k0 = stochKAt(k, i), d0 = stochDAt(k, i);
   if (d1 <= k1 && d0 > k0 && k1 > 80) return 'STOCH';
-  if (cmfAt(k, i - 1) >= -0.1 && cmfAt(k, i) < -0.1) return 'CMF';
+  if (cmfAt(k, i - 1) >= -0.15 && cmfAt(k, i) < -0.15) return 'CMF';
   return null;
 }
 
 /**
- * The long mirror on candle i, or null: MFI back at or above 20 from below, %K crossing over %D from below 20,
- * or CMF crossing above +0.1. On its own it lost money in the backtest;
+ * The long mirror on candle i, or null: MFI back at or above 20 from below on a green candle (c > o),
+ * %K crossing over %D from below 20, or CMF crossing above +0.15. On its own it lost money in the backtest;
  * the engine only buys once price then breaks the first 5m candle's high (scratchpad research2.js, 29 Oct 2026).
  */
 export function fadeLongTrigger(k: FadeCandle[], i: number): FadeTrigger | null {
   if (i < FADE_MIN_HISTORY || i >= k.length) return null;
-  if (mfiAt(k, i - 1) < 20 && mfiAt(k, i) >= 20) return 'MFI';
+  if (mfiAt(k, i - 1) < 20 && mfiAt(k, i) >= 20 && k[i].c > k[i].o) return 'MFI';
   const k1 = stochKAt(k, i - 1), d1 = stochDAt(k, i - 1), k0 = stochKAt(k, i), d0 = stochDAt(k, i);
   if (d1 >= k1 && d0 < k0 && k1 < 20) return 'STOCH';
-  if (cmfAt(k, i - 1) <= 0.1 && cmfAt(k, i) > 0.1) return 'CMF';
+  if (cmfAt(k, i - 1) <= 0.15 && cmfAt(k, i) > 0.15) return 'CMF';
   return null;
 }
 

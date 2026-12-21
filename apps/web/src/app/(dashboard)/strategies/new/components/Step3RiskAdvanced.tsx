@@ -648,21 +648,30 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
           <div className="rounded-lg border border-border bg-muted/40 p-4 space-y-1.5">
             <p className="text-xs font-semibold text-foreground">How a trade is managed</p>
             <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
-              <li>Market order within seconds of the OI board minute where the stock qualifies; skipped if the price is back inside 1% of yesterday&apos;s close by then.</li>
+              <li>Market order within seconds of the OI board minute where the stock qualifies (VWAP-aligned, pace &gt;= 1.3x, and min ATR% when enabled); skipped if the price is back inside 1% of yesterday&apos;s close.</li>
               <li>Shares are sized so the stop loses at most your max loss, within your free Zerodha funds; the stop-loss order goes on the exchange right after the fill.</li>
-              <li>No target by default: held until the stop or the 15:05 square-off.</li>
-              <li>Relies on live intraday OI snapshots (not historically backtested). Start with conservative risk limits.</li>
+              <li>Target defaults to 2.5R with +0.2R breakeven lock at +1.2R and profit lock after breakeven (set Target to 0 to hold until the stop or 15:05).</li>
+              <li>Relies on live intraday OI snapshots. Start with conservative risk limits.</li>
             </ul>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <NumberField
-              label="Stop distance"
+              label={Number(form.sipStopAtrMult || 0) > 0 ? "Fallback fixed stop" : "Stop distance"}
               suffix="% of entry"
               decimal
               min={0.3}
               value={form.sipStopPct}
               onChange={(v) => set("sipStopPct", v)}
-              hint="1.8%, the same as the fade."
+              hint="Fixed % stop-loss (or fallback when ATR% stop mult is 0)."
+            />
+            <NumberField
+              label="ATR% stop mult"
+              suffix="x 14D ATR%"
+              decimal
+              min={0}
+              value={form.sipStopAtrMult}
+              onChange={(v) => set("sipStopAtrMult", v)}
+              hint="0.4 = 40% of the stock's 14-day ATR%. 0 = fixed % stop."
             />
             <NumberField
               label="Target"
@@ -671,8 +680,59 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               min={0}
               value={form.sipTargetR}
               onChange={(v) => set("sipTargetR", v)}
-              hint="0 = no target (held to the stop or 15:05)."
+              hint="2.5 = 2.5x stop distance. 0 = no target (held to the stop or 15:05)."
             />
+            <NumberField
+              label="Min 14D ATR"
+              suffix="%"
+              decimal
+              min={0}
+              value={form.sipMinAtrPct}
+              onChange={(v) => set("sipMinAtrPct", v)}
+              hint="2 = skip low-volatility stocks below 2% daily ATR. 0 = off."
+            />
+            <NumberField
+              label="Stop to entry at"
+              suffix="x stop"
+              decimal
+              min={0}
+              value={form.sipBreakevenAtR}
+              onChange={(v) => set("sipBreakevenAtR", v)}
+              hint="1.2 = move stop toward entry once unrealized gain reaches 1.2R. 0 = off."
+            />
+            <NumberField
+              label="Profit locked at that step"
+              suffix="x stop"
+              decimal
+              min={0}
+              value={form.sipBreakevenLockR}
+              onChange={(v) => set("sipBreakevenLockR", v)}
+              hint="0.2 = lock +0.2R once breakeven triggers. 0 = exact entry."
+            />
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted">
+              <input
+                type="checkbox"
+                checked={form.sipRequireVwap !== false}
+                onChange={(e) => set("sipRequireVwap", e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+              />
+              <span>
+                <span className="block text-xs font-semibold text-foreground">Radar Confluence gate</span>
+                <span className="block text-xs text-muted-foreground">Require price on the VWAP side and intraday volume pace &gt;= 1.3x.</span>
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted">
+              <input
+                type="checkbox"
+                checked={form.sipProfitLock !== false}
+                onChange={(e) => set("sipProfitLock", e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+              />
+              <span>
+                <span className="block text-xs font-semibold text-foreground">Profit lock (after breakeven)</span>
+                <span className="block text-xs text-muted-foreground">At +1.5R moves stop to +0.4R; at +2.5R moves stop to +1.4R.</span>
+              </span>
+            </label>
           </div>
         </div>
       )}
@@ -682,21 +742,65 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
           <div className="rounded-lg border border-border bg-muted/40 p-4 space-y-1.5">
             <p className="text-xs font-semibold text-foreground">How a trade is managed</p>
             <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
-              <li>Entry is a market order the moment price breaks the first candle&apos;s low (or high, for longs).</li>
-              <li>The stop-loss sits the distance below away from the fill and is placed on the exchange at once.</li>
-              <li>There is no target. A position exits at its stop or at the 15:05 square-off.</li>
-              <li>Trades exit at the ATR stop or the 15:05 square-off without a fixed target cap.</li>
+              <li>Entry is a market order the moment price breaks the first candle&apos;s low (or high, for longs), filtered by VWAP/ATR/OI if Radar Confluence Mode is enabled.</li>
+              <li>The stop-loss sits the configured ATR distance away from the fill and is placed on the exchange at once.</li>
+              <li>{Number(form.sipTargetR || 0) > 0 ? `Target is ${form.sipTargetR}x stop; breakeven & profit lock trail winning moves before the 15:05 square-off.` : "There is no target. A position exits at its stop or at the 15:05 square-off."}</li>
             </ul>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <NumberField
-              label="Stop distance"
+              label="Stop distance (legacy)"
               suffix="x daily ATR"
               decimal
               min={0.05}
               value={form.sipStopAtr}
               onChange={(v) => set("sipStopAtr", v)}
-              hint="0.2 = a fifth of the stock's average daily range (14 days)."
+              hint="Used when ATR% stop mult is 0 (0.2 = a fifth of 14D ATR)."
+            />
+            <NumberField
+              label="ATR% stop mult"
+              suffix="x 14D ATR%"
+              decimal
+              min={0}
+              value={form.sipStopAtrMult}
+              onChange={(v) => set("sipStopAtrMult", v)}
+              hint="0.4 = Radar ORB mode (40% of 14D ATR%). 0 = legacy stop."
+            />
+            <NumberField
+              label="Target"
+              suffix="x stop"
+              decimal
+              min={0}
+              value={form.sipTargetR}
+              onChange={(v) => set("sipTargetR", v)}
+              hint="2.5 = 2.5x stop distance (Radar ORB). 0 = no target cap."
+            />
+            <NumberField
+              label="Min 14D ATR"
+              suffix="%"
+              decimal
+              min={0}
+              value={form.sipMinAtrPct}
+              onChange={(v) => set("sipMinAtrPct", v)}
+              hint="2 = skip stocks below 2% 14D ATR. 0 = off."
+            />
+            <NumberField
+              label="Stop to entry at"
+              suffix="x stop"
+              decimal
+              min={0}
+              value={form.sipBreakevenAtR}
+              onChange={(v) => set("sipBreakevenAtR", v)}
+              hint="1.2 = lock profit once gain hits 1.2R. 0 = off."
+            />
+            <NumberField
+              label="Profit locked at step"
+              suffix="x stop"
+              decimal
+              min={0}
+              value={form.sipBreakevenLockR}
+              onChange={(v) => set("sipBreakevenLockR", v)}
+              hint="0.2 = locks +0.2R at the breakeven trigger."
             />
             <NumberField
               label="Min avg daily value"
@@ -717,6 +821,18 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               onChange={(v) => set("sipLeverage", v)}
               hint="Sizing uses Zerodha's own intraday leverage for each stock, asked at 09:20. This is used only when Zerodha cannot say (up to 5x)."
             />
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted">
+              <input
+                type="checkbox"
+                checked={!!form.sipProfitLock}
+                onChange={(e) => set("sipProfitLock", e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+              />
+              <span>
+                <span className="block text-xs font-semibold text-foreground">Profit lock</span>
+                <span className="block text-xs text-muted-foreground">Trail stop to +0.4R at +1.5R and +1.4R at +2.5R.</span>
+              </span>
+            </label>
           </div>
         </div>
       )}

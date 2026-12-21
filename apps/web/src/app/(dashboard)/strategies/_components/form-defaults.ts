@@ -61,6 +61,9 @@ export function createDefaultForm(): StrategyFormState {
     sipStopAtr: "0.2",
     sipMinAvgValueCr: "10",
     sipAllowLongs: false,
+    sipRequireVwap: false,
+    sipMinAtrPct: "0",
+    sipOiBoost: false,
     sipLeverage: "4",
     sipEntryCutoffTime: "15:00",
     emaFast: "9",
@@ -236,6 +239,9 @@ export function strategyToForm(strategy: StrategyLike): StrategyFormState {
     sipMinAvgValueCr: str(c.minAvgValueCr, type === "STOCKS_IN_PLAY" && c.setup !== "FADE" && c.setup !== "TREND" && c.setup !== "OI" && c.setup !== "OI_LIVE" ? "25" : base.sipMinAvgValueCr),
     // OI_LIVE trades long build-ups unless switched off (the engine's default); ORB longs are opt-in.
     sipAllowLongs: c.setup === "OI_LIVE" ? c.allowLongs !== false : c.allowLongs === true,
+    sipRequireVwap: c.setup === "OI_LIVE" ? c.requireVwap !== false : c.requireVwap === true,
+    sipMinAtrPct: str(c.minAtrPct, c.setup === "OI_LIVE" && c.requireVwap !== false ? "2" : "0"),
+    sipOiBoost: c.oiBoost === true,
     sipLeverage: str(c.leverage, base.sipLeverage),
     sipEntryCutoffTime: str(c.entryCutoffTime, base.sipEntryCutoffTime),
 

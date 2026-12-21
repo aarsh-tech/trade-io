@@ -85,6 +85,10 @@ export interface StrategyFormState {
   sipStopAtr: string;
   sipMinAvgValueCr: string;
   sipAllowLongs: boolean;
+  /** ORB / OI_LIVE: require price on VWAP side at entry, min 14D ATR%, and OI buildup priority for ORB. */
+  sipRequireVwap: boolean;
+  sipMinAtrPct: string;
+  sipOiBoost: boolean;
   sipLeverage: string;
   sipEntryCutoffTime: string;
   // EMA-RSI Options
