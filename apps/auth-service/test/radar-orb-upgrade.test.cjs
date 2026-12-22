@@ -110,3 +110,50 @@ test('pickOiLiveSignals enforces VWAP alignment, minAtrPct, and minVolumePace wh
   assert.deepEqual(picks.map((p) => p.symbol), ['GOOD']);
   assert.deepEqual(skipped.map((s) => s.symbol), ['BAD_VWAP', 'LOW_ATR', 'LOW_PACE']);
 });
+
+test('FADE buildCandidates rejects thin 1st 5m candles (< ₹5 Cr) while keeping >= ₹5 Cr candidates', async () => {
+  const engine = makeEngine();
+  engine.surveillanceFor = async () => null;
+  engine.dropNearCircuit = async (_s, _k, cands) => cands;
+  engine.checkMargins = async () => undefined;
+  engine.tickerService = { subscribeSymbol: async () => undefined };
+  engine.log = (_s, msg) => _s.logs.push(msg);
+
+  const baselines = new Map([
+    ['THIN', {
+      prevClose: 100,
+      avgFirstVol: 10_000,
+      avgValueCr: 15,
+      atr: 3,
+      tick: 0.05,
+      first: { o: 103, h: 104, l: 102, c: 103, v: 200_000 }, // 20x RVOL, but ₹2.06 Cr (< ₹5 Cr)
+    }],
+    ['LIQUID', {
+      prevClose: 100,
+      avgFirstVol: 25_000,
+      avgValueCr: 20,
+      atr: 3,
+      tick: 0.05,
+      first: { o: 103, h: 104, l: 102, c: 103, v: 550_000 }, // 22x RVOL, ₹5.67 Cr (>= ₹5 Cr)
+    }],
+  ]);
+
+  const state = {
+    strategyId: 's1',
+    executionId: 'e1',
+    brokerAccountId: 'b1',
+    isPaperTrade: false,
+    config: engine.resolveConfig({ setup: 'FADE', stopLossRs: 600, minRvol: 10 }),
+    baselines,
+    candidates: null,
+    tradedSymbols: new Set(),
+    positions: [],
+    logs: [],
+    subscribed: new Set(),
+    marginCheck: null,
+  };
+
+  await engine.buildCandidates(state, {}, new Date('2026-12-22T09:20:05+05:30'));
+  assert.deepEqual(state.candidates.map((c) => c.symbol), ['LIQUID']);
+  assert.ok(state.logs.some((m) => m.includes('thin 1st 5m bar') && m.includes('THIN')));
+});

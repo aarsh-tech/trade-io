@@ -149,7 +149,7 @@ export function ConfigTab({ ctx }: { ctx: DetailCtx }) {
     entry.push(
       { label: "Setup", value: cfg.fadeLongs === true ? "In-play Fade (short + long)" : "In-play Fade (short only)" },
       { label: "Stocks scanned", value: `NIFTY 500 + F&O, price >= ₹${cfg.minPrice ?? 50}, avg daily value >= ₹${cfg.minAvgValueCr ?? 10} Cr` },
-      { label: "In play when", value: `Opened ${cfg.fadeLongs === true ? "above (short) or below (long)" : "above"} yesterday's close${Number(cfg.maxGapPct ?? 0) > 0 ? ` (gap <= ${cfg.maxGapPct}%)` : ""} and the first 5m candle volume >= ${cfg.minRvol ?? 10}x its 10-day average; not within 2.5% of the circuit it would exit into` },
+      { label: "In play when", value: `Opened ${cfg.fadeLongs === true ? "above (short) or below (long)" : "above"} yesterday's close${Number(cfg.maxGapPct ?? 0) > 0 ? ` (gap <= ${cfg.maxGapPct}%)` : ""} and the first 5m candle traded >= ${cfg.minRvol ?? 10}x its 10-day average & >= ₹5 Cr; not within 2.5% of the circuit it would exit into` },
       { label: "Short signal", value: "MFI back below 80 on a red candle, Stochastic %K under %D from above 80, or CMF below -0.15 (Bollinger disabled)" },
       { label: "Short entry", value: "Market short right after the 5m close; if > 4.5% off day's high, waits up to 10:30 for a red close below VWAP & prior bar low; earliest wins, ties by volume" },
       ...(cfg.fadeLongs === true
