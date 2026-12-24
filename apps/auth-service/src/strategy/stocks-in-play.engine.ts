@@ -205,9 +205,9 @@ const MINUTES_PER_SESSION = 375;
 const BREAKEVEN_RETRY_MS = 10_000;
 /** FADE profit lock after breakeven, as [profit reached in R, profit locked in R]. Backtest: same total as without
  *  (₹76.0k vs ₹76.4k), wins 39% -> 51%, worst month -₹3.6k -> -₹2.4k (scratchpad protect.js, 28 Oct 2026).
- *  Updated 2026-12-11 after 550-session trailing study: keeping a 1.1R cushion (+0.4R at +1.5R, +1.4R at +2.5R,
- *  and +2.4R at +3.5R, +3.4R at +4.5R, ... when targetR === 0) lifts Net P&L from ₹71.6k to ₹76.6k (PF 1.93, 25/27 green). */
-const FADE_PROFIT_LOCK_STEPS: [number, number][] = [[1.5, 0.4], [2.5, 1.4]];
+ *  Updated 2026-12-11 after 550-session trailing study: +0.4R at +1.5R, +1.4R at +2.5R.
+ *  Updated 2026-12-24 after 517-session ladder check: added middle step [1.8, 0.7] (+₹96.4k -> +₹97.2k, DD ₹4.5k -> ₹4.3k, 41/41 3.5R targets kept). */
+const FADE_PROFIT_LOCK_STEPS: [number, number][] = [[1.5, 0.4], [1.8, 0.7], [2.5, 1.4]];
 const FADE_TRAIL_ROOM_R = 1.1;
 const FADE_TRAIL_MAX_AT_R = 20.5;
 /** TREND: crossovers on the candles starting 09:20..14:25 (closing 09:25..14:30). */
@@ -862,11 +862,12 @@ export class StocksInPlayEngine {
       const targetDesc = config.targetR > 0
         ? (config.stopAtrMult > 0 ? `${config.targetR}R` : `${config.targetR}R (${(config.stopPct * config.targetR).toFixed(2)}%)`)
         : 'none';
+      const lockList = FADE_PROFIT_LOCK_STEPS.map(([at, lk]) => `+${lk}R at +${at}R`).join(', ');
       const profitLockDesc = !config.profitLock
         ? ''
         : config.targetR === 0
-          ? ' | Profit lock: +0.4R at +1.5R, +1.4R at +2.5R, then +1R trail each +1R (+2.4R at +3.5R, ...)'
-          : ' | Profit lock: +0.4R at +1.5R, +1.4R at +2.5R';
+          ? ` | Profit lock: ${lockList}, then +1R trail each +1R (+2.4R at +3.5R, ...)`
+          : ` | Profit lock: ${lockList}`;
       this.log(state, `▶ In-play Fade (${config.allowLongs ? 'short + long' : 'short'}) started | ${mode}`);
       this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close${config.maxGapPct > 0 ? ` (gap <= ${config.maxGapPct}%)` : ''} and whose first 5m candle traded >= ${config.minRvol}x their usual volume & >= ₹${FADE_MIN_FIRST_BAR_VALUE_CR} Cr (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} where MFI, Stochastic or CMF turns down from overbought (if > ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}% off day's high, wait for a red 5m close below VWAP and prior bar low up to ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)}) | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${profitLockDesc}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ${riskDesc} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
       if (config.rangeFallback) {

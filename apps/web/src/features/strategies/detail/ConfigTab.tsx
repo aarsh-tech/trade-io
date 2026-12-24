@@ -50,7 +50,7 @@ function stopLoss(ctx: DetailCtx): string {
       const stopDesc = Number(cfg.stopAtrMult ?? 0) > 0
         ? `max(${cfg.stopAtrMult}x ATR%, 0.2x 1st-bar range) (${cfg.stopMinPct ?? 1.0}%–${cfg.stopMaxPct ?? 2.5}%)`
         : `${cfg.stopPct ?? 1.8}%`;
-      return `${stopDesc} beyond the fill, on the exchange${Number(cfg.breakevenAtR ?? 0) > 0 ? `; +${cfg.breakevenLockR ?? 0.2}x at +${cfg.breakevenAtR}x` : ""}${cfg.profitLock === true ? "; +0.4x/+1.4x profit lock" : ""}`;
+      return `${stopDesc} beyond the fill, on the exchange${Number(cfg.breakevenAtR ?? 0) > 0 ? `; +${cfg.breakevenLockR ?? 0.2}x at +${cfg.breakevenAtR}x` : ""}${cfg.profitLock === true ? "; +0.4x/+0.7x/+1.4x profit lock" : ""}`;
     }
     if (cfg.setup === "FADE") {
       const stopDesc = Number(cfg.stopAtrMult ?? 0) > 0
@@ -59,12 +59,12 @@ function stopLoss(ctx: DetailCtx): string {
       const profitLockText = cfg.profitLock === false
         ? ""
         : Number(cfg.targetR ?? 3) === 0
-          ? "; locks +0.4x at +1.5x, +1.4x at +2.5x, then +1x trail each +1x"
-          : "; locks +0.4x at +1.5x, +1.4x at +2.5x";
+          ? "; locks +0.4x at +1.5x, +0.7x at +1.8x, +1.4x at +2.5x, then +1x trail each +1x"
+          : "; locks +0.4x at +1.5x, +0.7x at +1.8x, +1.4x at +2.5x";
       return `${stopDesc} ${cfg.fadeLongs === true ? "beyond" : "above"} the fill, on the exchange${Number(cfg.breakevenAtR ?? 1) > 0 ? `; moved to ${Number(cfg.breakevenLockR ?? 0.2) > 0 ? `entry +${cfg.breakevenLockR ?? 0.2}x` : "the entry"} at +${cfg.breakevenAtR ?? 1}x the stop` : ""}${profitLockText}`;
     }
     if (Number(cfg.stopAtrMult ?? 0) > 0) {
-      return `max(${cfg.stopAtrMult}x 14-day ATR%, 0.2x 1st-bar range) (${cfg.stopMinPct ?? 1.0}%–${cfg.stopMaxPct ?? 2.5}%) from the fill, on the exchange${Number(cfg.breakevenAtR ?? 0) > 0 ? `; +${cfg.breakevenLockR ?? 0.2}x at +${cfg.breakevenAtR}x` : ""}${cfg.profitLock === true ? "; +0.4x/+1.4x profit lock" : ""}`;
+      return `max(${cfg.stopAtrMult}x 14-day ATR%, 0.2x 1st-bar range) (${cfg.stopMinPct ?? 1.0}%–${cfg.stopMaxPct ?? 2.5}%) from the fill, on the exchange${Number(cfg.breakevenAtR ?? 0) > 0 ? `; +${cfg.breakevenLockR ?? 0.2}x at +${cfg.breakevenAtR}x` : ""}${cfg.profitLock === true ? "; +0.4x/+0.7x/+1.4x profit lock" : ""}`;
     }
     return `${cfg.stopAtrFraction ?? 0.2} x 14-day ATR from the fill, on the exchange`;
   }
@@ -88,7 +88,7 @@ function targetText(ctx: DetailCtx): string {
     if (cfg.setup !== "FADE" && cfg.setup !== "TREND" && cfg.setup !== "OI" && cfg.setup !== "OI_LIVE" && Number(cfg.targetR ?? 0) > 0) return `${cfg.targetR}x the stop, closed at market`;
     if (cfg.setup === "OI" && Number(cfg.targetR ?? 3) > 0) return `${cfg.targetR ?? 3}x the stop (${(Number(cfg.stopPct ?? 1) * Number(cfg.targetR ?? 3)).toFixed(1)}% below the entry), closed at market`;
     if (cfg.setup === "FADE" && Number(cfg.targetR ?? 3) > 0) return Number(cfg.stopAtrMult ?? 0) > 0 ? `${cfg.targetR ?? 3}x the stop, closed at market` : `${cfg.targetR ?? 3}x the stop (${(Number(cfg.stopPct ?? 1.2) * Number(cfg.targetR ?? 3)).toFixed(1)}% ${cfg.fadeLongs === true ? "from" : "below"} the entry), closed at market`;
-    if (cfg.setup === "FADE" && cfg.profitLock !== false) return "None: infinite +1x trailing stop (+0.4x at +1.5x, +1.4x at +2.5x, ...), else 15:05";
+    if (cfg.setup === "FADE" && cfg.profitLock !== false) return "None: infinite +1x trailing stop (+0.4x at +1.5x, +0.7x at +1.8x, +1.4x at +2.5x, ...), else 15:05";
     return "None: held until the stop or 15:05";
   }
   if (cfg.exitExactAtTarget) return `Fixed ${rs(cfg.targetRs ?? 500)}`;

@@ -64,6 +64,7 @@ test('resolveConfig preserves legacy ORB defaults when unconfigured and applies 
   assert.deepEqual(engine.lockSteps(radarOrb), [
     [1.2, 0.2],
     [1.5, 0.4],
+    [1.8, 0.7],
     [2.5, 1.4],
   ]);
 });

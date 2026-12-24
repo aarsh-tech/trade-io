@@ -730,7 +730,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               />
               <span>
                 <span className="block text-xs font-semibold text-foreground">Profit lock (after breakeven)</span>
-                <span className="block text-xs text-muted-foreground">At +1.5R moves stop to +0.4R; at +2.5R moves stop to +1.4R.</span>
+                <span className="block text-xs text-muted-foreground">At +1.5R moves stop to +0.4R; at +1.8R to +0.7R; at +2.5R to +1.4R.</span>
               </span>
             </label>
           </div>
@@ -830,7 +830,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               />
               <span>
                 <span className="block text-xs font-semibold text-foreground">Profit lock</span>
-                <span className="block text-xs text-muted-foreground">Trail stop to +0.4R at +1.5R and +1.4R at +2.5R.</span>
+                <span className="block text-xs text-muted-foreground">Trail stop to +0.4R at +1.5R, +0.7R at +1.8R, and +1.4R at +2.5R.</span>
               </span>
             </label>
           </div>

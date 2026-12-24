@@ -69,7 +69,7 @@ export interface StrategyFormState {
   sipFadeReentries: string;
   /** FADE: stop just past the day's high (short) / low (long) when that is beyond the % stop but within this % ("0" = off). */
   sipWickStopMaxPct: string;
-  /** FADE: lock +0.4R at +1.5R and +1.4R at +2.5R after breakeven (and +1R trail each +1R when targetR is 0). */
+  /** FADE: lock +0.4R at +1.5R, +0.7R at +1.8R, and +1.4R at +2.5R after breakeven (and +1R trail each +1R when targetR is 0). */
   sipProfitLock: boolean;
   /** FADE: also trade the long mirror on gap-down stocks (trades per day then count per side). */
   sipFadeLongs: boolean;
