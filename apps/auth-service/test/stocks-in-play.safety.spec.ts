@@ -1420,17 +1420,17 @@ describe('FADE spread guard and marketable LIMIT collar', () => {
     expect(p).toBeUndefined();
     expect(w.entryOrders()).toHaveLength(0);
     expect(s.tradesToday).toBe(0);
-    expect(s.logs.some((l: string) => /0\.10% cap/.test(l))).toBe(true);
+    expect(s.logs.some((l: string) => /\d+\.\d+% cap/.test(l))).toBe(true);
   });
 
   it('places a LIMIT collar order when live bid-ask spread is within 0.10%', async () => {
-    const w = makeWorld({ entryFill: 99.9 });
+    const w = makeWorld({ entryFill: 99.75 });
     w.client.kite.getQuote = async () => ({ 'NSE:ABC': { depth: { buy: [{ price: 100.0 }], sell: [{ price: 100.05 }] } } });
     const s = makeState(w);
     const p = await enter(w, s);
     expect(p).toBeDefined();
     expect(w.entryOrders()).toHaveLength(1);
-    expect(w.entryOrders()[0]).toMatchObject({ symbol: 'ABC', side: 'SELL', orderType: 'LIMIT', price: 99.9 });
+    expect(w.entryOrders()[0]).toMatchObject({ symbol: 'ABC', side: 'SELL', orderType: 'LIMIT', price: 99.75 });
     expect(w.workingStops()).toHaveLength(1);
     expect(s.tradesToday).toBe(1);
   });

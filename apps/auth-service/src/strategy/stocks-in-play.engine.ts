@@ -238,10 +238,12 @@ const ENTRY_FOLLOW_MS = 1000;
 const ENTRY_FILL_WAIT_MS = 5000;
 /** FADE: skip live entry when bid-ask spread exceeds this % (protects against wide/illiquid spreads). */
 const FADE_MAX_ENTRY_SPREAD_PCT = 0.10;
-/** FADE: marketable LIMIT entry collar (% beyond current bid/ask touch) to cap entry slippage. */
-const FADE_ENTRY_LIMIT_COLLAR_PCT = 0.06;
+/** FADE: marketable LIMIT entry collar (% beyond current bid/ask touch) to cap entry slippage while catching fast breaks. */
+const FADE_ENTRY_LIMIT_COLLAR_PCT = 0.25;
 /** Marketable LIMIT entry gets this long for its first fill before unfilled remainder is cancelled. */
 const LIMIT_ENTRY_FILL_WAIT_MS = 2500;
+/** Max chase (in R) allowed for the 1-time MARKET fallback if the initial marketable LIMIT cancels with 0 filled. */
+const MAX_LIMIT_CANCEL_CHASE_R = 0.5;
 /** Max wait for the pre-entry bid/ask quote read so a slow quote API never stalls an entry. */
 const ENTRY_QUOTE_TIMEOUT_MS = 800;
 /** A stop order rejected or cancelled at the broker is replaced this many times; after that the position is flattened. */
@@ -375,6 +377,8 @@ interface Candidate {
   checkedThrough: number;
   /** FADE long: the turn-up came; buy above `level` (first-candle high) until this time (epoch ms). 0 = not armed. */
   armedUntil: number;
+  /** FADE short delay: original overbought trigger (`MFI`/`STOCH`/`CMF`) stored until red < VWAP confirms. */
+  delayedTrigger?: FadeTrigger;
   /** FADE short delay: over-extended (>4.5% off day's high); enter once a red 5m bar closes below VWAP up to this time (epoch ms). */
   shortDelayUntil?: number;
   /** TREND: the day low (long) / high (short) through the signal candle = the stop. 0 = no signal yet. */
@@ -559,6 +563,15 @@ interface EngineState {
   realizedTodayRs: number;
   logs: string[];
   busy: boolean;
+  /** True while `managePositions` / `exitPosition` / `checkTrendExits` is mutating open positions (independent of `busy`). */
+  posBusy?: boolean;
+  /** Per-day cache of partial 09:20 candle/history fetches across `buildCandidates` retries. */
+  candidatePrefetch?: {
+    day: string;
+    firsts: Map<string, { o: number; h: number; l: number; c: number; v: number }>;
+    histories: Map<string, { candles: FadeCandle[]; at: number }>;
+    circuits: Map<string, { lower: number; upper: number }>;
+  };
   stopping: boolean;
   completeReason: string | null;
   client: any | null;
@@ -661,15 +674,18 @@ export function fadeLimitEntry(
   tick: number,
   maxSpreadPct = FADE_MAX_ENTRY_SPREAD_PCT,
   collarPct = FADE_ENTRY_LIMIT_COLLAR_PCT,
-): { spreadPct: number; tooWide: boolean; limitPrice: number } | null {
+): { spreadPct: number; maxSpreadPct: number; tooWide: boolean; limitPrice: number } | null {
   if (!quote || !(quote.bid > 0) || !(quote.ask > 0) || quote.ask < quote.bid) return null;
-  const spreadPct = ((quote.ask - quote.bid) * 200) / (quote.ask + quote.bid);
+  const mid = (quote.ask + quote.bid) / 2;
+  const spreadPct = ((quote.ask - quote.bid) * 100) / mid;
+  const safeTick = tick > 0 ? tick : 0.05;
+  // Allow at least 2.5 ticks (capped at 0.25%) so a normal 2-tick quote on ₹60-₹120 stocks is not rejected as illiquid.
+  const effMaxSpreadPct = Math.max(maxSpreadPct, Math.min(0.25, ((safeTick * 2.5) / mid) * 100));
   const touch = side === 'BUY' ? quote.ask : quote.bid;
   const rawLimit = side === 'BUY' ? touch * (1 + collarPct / 100) : touch * (1 - collarPct / 100);
-  const safeTick = tick > 0 ? tick : 0.05;
   const limitPrice = roundTo(rawLimit, safeTick, side === 'BUY' ? 'up' : 'down');
   if (!(limitPrice > 0)) return null;
-  return { spreadPct, tooWide: spreadPct > maxSpreadPct, limitPrice };
+  return { spreadPct, maxSpreadPct: effMaxSpreadPct, tooWide: spreadPct > effMaxSpreadPct, limitPrice };
 }
 
 /** TREND: from the price to the day low/high, at least TREND_MIN_STOP_PCT away. */
@@ -1179,11 +1195,12 @@ export class StocksInPlayEngine {
     const state = this.running.get(strategyId);
     if (!state) return { success: false, message: 'Strategy is not running' };
     const deadline = Date.now() + 15_000;
-    while (state.busy && Date.now() < deadline) await sleep(200);
-    if (state.busy) return { success: false, message: 'Engine busy, try again in a moment' };
+    while ((state.busy || state.posBusy) && Date.now() < deadline) await sleep(200);
+    if (state.busy || state.posBusy) return { success: false, message: 'Engine busy, try again in a moment' };
     if (state.positions.length === 0) return { success: false, message: 'No open position to square off' };
 
     state.busy = true;
+    state.posBusy = true;
     try {
       const client = await this.getClient(state);
       this.log(state, `⚡ Manual square-off requested for ${state.positions.map((p) => p.symbol).join(', ')}`);
@@ -1192,6 +1209,7 @@ export class StocksInPlayEngine {
         ? { success: false, message: 'Exit not confirmed for every position — check the console and Kite' }
         : { success: true, message: 'Squared off all positions' };
     } finally {
+      state.posBusy = false;
       state.busy = false;
       await this.persistLogs(state);
     }
@@ -1244,10 +1262,17 @@ export class StocksInPlayEngine {
       if (hhmm < MARKET_OPEN_HHMM) return;
 
       await this.refreshPrices(state, client, now);
-      if (state.positions.length > 0) await this.managePositions(state, client, now);
+      if (state.positions.length > 0) await this.runManagePositions(state, client, now);
 
-      // TREND exits on 5m closes (the 15-EMA crossing back), checked before any new entry.
-      if (state.config.setup === 'TREND' && state.positions.length > 0) await this.checkTrendExits(state, client, new Date());
+      // TREND exits on 5m closes (the 15-EMA crossing back), checked before any new entry (serialized with posBusy).
+      if (state.config.setup === 'TREND' && state.positions.length > 0 && !state.posBusy) {
+        state.posBusy = true;
+        try {
+          await this.checkTrendExits(state, client, new Date());
+        } finally {
+          state.posBusy = false;
+        }
+      }
 
       // No early `return` below: the completion check after the try block must still run.
       const fade = state.config.setup === 'FADE';
@@ -1334,13 +1359,19 @@ export class StocksInPlayEngine {
       // brief move (4 Nov VIJAYA: a few seconds through the +1.5R level between checks, the lock never fired).
       if (px && px > 0) { p.ltp = px; p.ltpAt = Date.now(); this.trackBest(p, px); touched = true; }
     }
-    if (!touched || state.busy || state.stopping || !state.client) return;
+    if (!touched || state.stopping || !state.client) return;
 
-    state.busy = true;
     const now = new Date();
+    // Target exits and profit-lock trailing run immediately on websocket ticks even while `tick()` holds `state.busy` polling histories.
+    if (state.positions.length > 0 && !state.posBusy) {
+      this.runManagePositions(state, state.client, now)
+        .catch((e) => this.log(state, `❌ Realtime position check error: ${e?.message || e}`));
+    }
+
+    if (state.busy) return;
+    state.busy = true;
     (async () => {
-      if (state.positions.length > 0) await this.managePositions(state, state.client, now);
-      // FADE shorts and TREND enter only on 5m closes (tick loop); armed FADE longs and the stop/target/breakeven react to every tick.
+      // FADE shorts and TREND enter only on 5m closes (tick loop); armed FADE longs and ORB breaks react to every tick.
       if (state.candidates && getIstHhmm(now) < SQUARE_OFF_HHMM) {
         if (state.config.setup === 'ORB') await this.checkEntries(state, state.client, now);
         else if (state.config.allowLongs) await this.checkFadeLongBreaks(state, state.client, now);
@@ -1348,6 +1379,16 @@ export class StocksInPlayEngine {
     })()
       .catch((e) => this.log(state, `❌ Realtime check error: ${e?.message || e}`))
       .finally(() => { state.busy = false; });
+  }
+
+  private async runManagePositions(state: EngineState, client: any, now: Date) {
+    if (state.posBusy || state.stopping) return;
+    state.posBusy = true;
+    try {
+      await this.managePositions(state, client, now);
+    } finally {
+      state.posBusy = false;
+    }
   }
 
   private async getClient(state: EngineState): Promise<any | null> {
@@ -1544,13 +1585,17 @@ export class StocksInPlayEngine {
 
     // The first candle of each stock: from the loaded history when the engine started after 09:20, else from
     // quotes (screen) + the 5m candle itself for the shortlist.
-    const firsts = new Map<string, { o: number; h: number; l: number; c: number; v: number }>();
+    const day = getIstDateStr(now);
+    const cache = state.candidatePrefetch?.day === day
+      ? state.candidatePrefetch
+      : (state.candidatePrefetch = { day, firsts: new Map(), histories: new Map(), circuits: new Map() });
+    const firsts = cache.firsts;
     for (const [sym, b] of eligible) if (b.first) firsts.set(sym, b.first);
-    const circuits = new Map<string, { lower: number; upper: number }>();
+    const circuits = cache.circuits;
     const fade = cfg.setup === 'FADE';
     const trend = cfg.setup === 'TREND';
     // FADE and TREND keep the shortlist's history (previous sessions included) as the indicators' warm-up.
-    const histories = new Map<string, { candles: FadeCandle[]; at: number }>();
+    const histories = cache.histories;
     const missing = eligible.filter(([sym]) => !firsts.has(sym)).map(([sym]) => sym);
     if (missing.length > 0) {
       let shortlist: string[] = [];
@@ -1558,6 +1603,7 @@ export class StocksInPlayEngine {
       const ranked: { sym: string; rv: number }[] = [];
       // The day's OHLC and volume from the same quotes, for the log-only check against Kite's 09:15 candle (see logQuoteCandleCheck).
       const quoteFirsts = new Map<string, QuoteCandle>();
+      const screenMinRvol = fade ? cfg.minRvol * 0.9 : cfg.minRvol * 0.7;
       for (let i = 0; i < missing.length; i += 500) {
         const keys = missing.slice(i, i + 500).map((s) => `NSE:${s}`);
         let q: Record<string, any> = {};
@@ -1570,27 +1616,29 @@ export class StocksInPlayEngine {
           circuits.set(sym, { lower: Number(x.lower_circuit_limit) || 0, upper: Number(x.upper_circuit_limit) || 0 });
           const rv = x.volume / base.get(sym)!.avgFirstVol;
           if (trend) ranked.push({ sym, rv });
-          else if (rv >= cfg.minRvol * 0.7) shortlist.push(sym);
+          else if (rv >= screenMinRvol) shortlist.push(sym);
         }
       }
       if (trend) shortlist = ranked.sort((a, b) => b.rv - a.rv).slice(0, Math.max(15, cfg.watchCount * 5)).map((r) => r.sym);
-      const from = new Date(`${getIstDateStr(now)}T09:15:00.000+05:30`);
+      const from = new Date(`${day}T09:15:00.000+05:30`);
       if (fade || trend) from.setDate(from.getDate() - FADE_HISTORY_DAYS);
-      for (let i = 0; i < shortlist.length; i += 3) {
-        await Promise.all(shortlist.slice(i, i + 3).map(async (sym) => {
+      const toFetch = shortlist.filter((sym) => !firsts.has(sym) || ((fade || trend) && !histories.has(sym)));
+      for (let i = 0; i < toFetch.length; i += 3) {
+        await Promise.all(toFetch.slice(i, i + 3).map(async (sym) => {
           try {
             const raw: any[] = await client.getHistoricalData(sym, 'NSE', '5minute', from, new Date());
-            const k = (raw || []).find((r: any) => getIstHhmm(new Date(r.date)) === 9 * 60 + 15 && getIstDateStr(new Date(r.date)) === getIstDateStr(now));
+            const k = (raw || []).find((r: any) => getIstHhmm(new Date(r.date)) === 9 * 60 + 15 && getIstDateStr(new Date(r.date)) === day);
             if (k) firsts.set(sym, { o: Number(k.open), h: Number(k.high), l: Number(k.low), c: Number(k.close), v: Number(k.volume) || 0 });
             if (fade || trend) histories.set(sym, { candles: toCompletedCandles(raw, Date.now()), at: Date.now() });
           } catch { /* retried below */ }
         }));
       }
-      // Kite publishes the 09:15 candle a moment after 09:20: try again shortly unless it is getting late.
+      // Kite publishes the 09:15 candle a moment after 09:20: keep already-fetched data and retry only missing symbols shortly.
       const got = shortlist.filter((s) => firsts.has(s)).length;
       if (got < shortlist.length && getIstHhmm(now) < 9 * 60 + 22) return;
       if (fade) this.logQuoteCandleCheck(state, shortlist, firsts, quoteFirsts, histories, now);
     }
+    state.candidatePrefetch = undefined;
 
     const oiRows = (() => {
       if (!cfg.oiBoost) return null;
@@ -1943,7 +1991,7 @@ export class StocksInPlayEngine {
           if (bar.c < bar.o && prev && prev.t >= dayOpenMs && bar.c < prev.l) {
             const vwap1m = await this.vwapFromMinutes(state, client, c.symbol, dayOpenMs, closeMs);
             const vwap = vwap1m ?? sessionVwap5m(c.candles);
-            if (bar.c < vwap) signals.push({ c, trigger: 'CMF', idx, delayedConfirm: { vwap, prevLow: prev.l } });
+            if (bar.c < vwap) signals.push({ c, trigger: c.delayedTrigger ?? 'CMF', idx, delayedConfirm: { vwap, prevLow: prev.l } });
           }
           return;
         }
@@ -2001,12 +2049,15 @@ export class StocksInPlayEngine {
         continue;
       }
       if (s.delayNeeded) {
+        s.c.delayedTrigger = s.trigger;
         s.c.shortDelayUntil = delayLastStart + FIVE_MIN_MS + FADE_CANDLE_WAIT_MS;
         continue;
       }
-      s.c.done = true;
       s.c.level = s.c.candles![s.idx].c;
-      if (this.fadeTrades(state) >= cfg.maxPositions || this.fadeSideTrades(state, 'SHORT') >= cfg.perSideTrades || state.stopping) continue;
+      if (this.fadeTrades(state) >= cfg.maxPositions || this.fadeSideTrades(state, 'SHORT') >= cfg.perSideTrades || state.stopping) {
+        s.c.done = true;
+        continue;
+      }
       if (Date.now() - closeMs > FADE_MAX_ENTRY_DELAY_MS) {
         this.log(state, `⏭ ${s.c.symbol} fade signal is over ${FADE_MAX_ENTRY_DELAY_MS / 60_000} min old — not entering late.`);
         continue;
@@ -3274,7 +3325,8 @@ export class StocksInPlayEngine {
       }
       return;
     }
-    c.done = true;
+    const keepAliveOnTempSkip = fade && c.side === 'SHORT' && !reentry && !run && !c.rangeFallback;
+    if (!keepAliveOnTempSkip) c.done = true;
     if (c.ltp === null || !(c.ltp > 0)) {
       this.log(state, `⏭ ${c.symbol}: no current price available — not entering blind.`);
       return;
@@ -3297,6 +3349,7 @@ export class StocksInPlayEngine {
     if (wick) {
       const lim = wick.sl * (c.side === 'SHORT' ? 1.005 : 0.995);
       if ((c.side === 'SHORT' && (c.upperCircuit ?? 0) > 0 && lim >= c.upperCircuit!) || (c.side === 'LONG' && (c.lowerCircuit ?? 0) > 0 && lim <= c.lowerCircuit!)) {
+        c.done = true;
         this.log(state, `⏭ ${c.symbol} skipped: the stop past the day's ${c.side === 'SHORT' ? 'high' : 'low'} ₹${wick.sl.toFixed(2)} is at or past the ${c.side === 'SHORT' ? 'upper' : 'lower'} circuit ₹${(c.side === 'SHORT' ? c.upperCircuit : c.lowerCircuit)!.toFixed(2)} (Zerodha would refuse the stop order).`);
         return;
       }
@@ -3319,6 +3372,7 @@ export class StocksInPlayEngine {
       const lvl = yday ? (c.side === 'SHORT' ? yday.l : yday.h) : null;
       const roomR = lvl !== null && stopDist > 0 ? (sign * (lvl - ltp)) / stopDist : null;
       if (lvl !== null && roomR !== null && roomR > 0 && roomR < cfg.skipNearPdlR) {
+        c.done = true;
         this.log(state, `⏭ ${c.symbol} skipped: yesterday's ${c.side === 'SHORT' ? 'low' : 'high'} ₹${lvl.toFixed(2)} is only ${roomR.toFixed(2)}R ${c.side === 'SHORT' ? 'below' : 'above'} ₹${ltp.toFixed(2)} (needs at least ${cfg.skipNearPdlR}R of room).`);
         return;
       }
@@ -3338,6 +3392,7 @@ export class StocksInPlayEngine {
       return;
     }
     if (tradesToday >= tradeCap) {
+      c.done = true;
       state.tradesToday = Math.max(state.tradesToday, tradesToday);
       this.log(state, `⛔ Daily trade limit reached: ${tradesToday}/${tradeCap} trades${reentry ? ' (re-entries included)' : ''} already taken today. Skipping ${c.symbol}.`);
       return;
@@ -3349,7 +3404,7 @@ export class StocksInPlayEngine {
       : null;
     const collar = fade && !state.isPaperTrade ? fadeLimitEntry(resolvedQuote, entrySide, c.tick) : null;
     if (collar?.tooWide) {
-      this.log(state, `⏭ ${c.symbol} skipped: bid-ask spread ${collar.spreadPct.toFixed(3)}% (bid ₹${resolvedQuote!.bid.toFixed(2)}, ask ₹${resolvedQuote!.ask.toFixed(2)}) > ${FADE_MAX_ENTRY_SPREAD_PCT.toFixed(2)}% cap — protecting against slippage.`);
+      this.log(state, `⏭ ${c.symbol} skipped: bid-ask spread ${collar.spreadPct.toFixed(3)}% (bid ₹${resolvedQuote!.bid.toFixed(2)}, ask ₹${resolvedQuote!.ask.toFixed(2)}) > ${collar.maxSpreadPct.toFixed(2)}% cap — protecting against slippage.`);
       logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: cfg.setup, event: 'SKIP_WIDE_SPREAD', symbol: c.symbol, side: c.side, bid: resolvedQuote!.bid, ask: resolvedQuote!.ask, spreadPct: collar.spreadPct, isPaper: state.isPaperTrade });
       return;
     }
@@ -3368,6 +3423,7 @@ export class StocksInPlayEngine {
       slotCapital = liveCashNow / Math.max(1, cfg.maxPositions - state.positions.length);
     }
     if (margin?.kind === 'BLOCKED') {
+      c.done = true;
       this.log(state, `⏭ ${c.symbol} skipped: Zerodha does not allow it intraday (${margin.reason}).`);
       return;
     }
@@ -3381,6 +3437,7 @@ export class StocksInPlayEngine {
     const qty = Math.min(qtyByCap, qtyByRisk);
     const riskNote = dynamic ? ` [risk ₹${riskRs} = ${cfg.riskPct}%]` : '';
     if (qty < 1) {
+      c.done = true;
       this.log(state, `⏭ ${c.symbol} skipped: 1 share needs ₹${(ltp / lev).toFixed(0)} margin at ${levText} or risks ₹${stopDist.toFixed(2)} (capital per slot ₹${slotCapital.toFixed(0)}, max loss ₹${riskRs}).`);
       return;
     }
@@ -3410,6 +3467,7 @@ export class StocksInPlayEngine {
       // Checked and claimed with no await in between, so two engines entering on the same 5m close cannot both pass.
       const holder = symbolHeldByOther(state.strategyId, state.brokerAccountId, c.symbol);
       if (holder) {
+        c.done = true;
         this.log(state, `⏭ ${c.symbol}: "${holder}" already has a position in this stock on the same Zerodha account — skipping (the broker would net the two positions and break both strategies' exit checks).`);
         return;
       }
@@ -3418,7 +3476,7 @@ export class StocksInPlayEngine {
       if (run) this.noteRunSent(state, c.symbol);
       state.enteringSymbol = normalizeSymbol(c.symbol);
       try {
-        fill = await this.placeLiveEntry(state, client, c, entrySide, qty, ltp, collar?.limitPrice);
+        fill = await this.placeLiveEntry(state, client, c, entrySide, qty, ltp, collar?.limitPrice, stopDist);
       } finally {
         state.enteringSymbol = null;
       }
@@ -3435,6 +3493,7 @@ export class StocksInPlayEngine {
     const sign = c.side === 'LONG' ? 1 : -1;
     const entrySide: 'BUY' | 'SELL' = c.side === 'LONG' ? 'BUY' : 'SELL';
     const ltp = c.ltp ?? fill.price;
+    c.done = true;
     state.tradedSymbols.add(c.symbol);
 
     // FADE wick stop: the price chosen when the order was sized stays the stop (the quantity was sized to it); 1R is its distance from the real fill.
@@ -3528,8 +3587,41 @@ export class StocksInPlayEngine {
     } catch { /* recording must not disturb trading */ }
   }
 
-  /** Entry order through the gateway (LIMIT collar when bid/ask is available, else MARKET), then real fill. */
-  private async placeLiveEntry(state: EngineState, client: any, c: Candidate, side: 'BUY' | 'SELL', qty: number, ltp: number, limitPrice?: number): Promise<EntryFill | null> {
+  /** Entry order through the gateway (LIMIT collar when bid/ask is available, with one bounded MARKET fallback on timeout), then real fill. */
+  private async placeLiveEntry(state: EngineState, client: any, c: Candidate, side: 'BUY' | 'SELL', qty: number, ltp: number, limitPrice?: number, stopDist = 0): Promise<EntryFill | null> {
+    const first = await this.submitLiveEntryOnce(state, client, c, side, qty, ltp, limitPrice);
+    if (first.fill || !first.limitTimedOut) return first.fill;
+
+    // Marketable LIMIT cancelled with 0 filled (price ran ahead of the collar): allow one MARKET retry if still within MAX_LIMIT_CANCEL_CHASE_R.
+    const freshPx = await this.readFreshEntryPrice(client, c);
+    if (!(freshPx > 0)) {
+      this.log(state, `⏭ ${c.symbol} LIMIT cancelled unfilled and fresh LTP is unavailable — skipping MARKET fallback.`);
+      return null;
+    }
+    const sign = c.side === 'LONG' ? 1 : -1;
+    const effStopDist = stopDist > 0 ? stopDist : (ltp * 1.5) / 100;
+    const chase = (freshPx - ltp) * sign;
+    const chaseR = effStopDist > 0 ? chase / effStopDist : Infinity;
+    if (chaseR > MAX_LIMIT_CANCEL_CHASE_R) {
+      this.log(state, `⏭ ${c.symbol} LIMIT missed and price moved to ₹${freshPx.toFixed(2)} (${chaseR.toFixed(2)}R past ₹${ltp.toFixed(2)}, > ${MAX_LIMIT_CANCEL_CHASE_R}R cap) — skipping MARKET fallback.`);
+      return null;
+    }
+    this.log(state, `🔁 ${c.symbol} LIMIT ₹${limitPrice!.toFixed(2)} missed unfilled — retrying once at MARKET (LTP ₹${freshPx.toFixed(2)}, ${chaseR.toFixed(2)}R move).`);
+    const retry = await this.submitLiveEntryOnce(state, client, c, side, qty, freshPx, undefined);
+    return retry.fill;
+  }
+
+  private async readFreshEntryPrice(client: any, c: Candidate): Promise<number> {
+    try {
+      const key = `NSE:${c.symbol}`;
+      const ltps = await Promise.race([client.getLTP([key]), sleep(ENTRY_QUOTE_TIMEOUT_MS).then(() => null)]);
+      const px = Number(ltps?.[key]);
+      if (px > 0) return px;
+    } catch { /* fall through to fresh tick LTP */ }
+    return c.ltp && c.ltp > 0 && Date.now() - c.ltpAt <= 10_000 ? c.ltp : 0;
+  }
+
+  private async submitLiveEntryOnce(state: EngineState, client: any, c: Candidate, side: 'BUY' | 'SELL', qty: number, ltp: number, limitPrice?: number): Promise<{ fill: EntryFill | null; limitTimedOut: boolean }> {
     const symbol = c.symbol;
     const kite = client['kite'] || client;
     const useLimit = typeof limitPrice === 'number' && limitPrice > 0;
@@ -3545,12 +3637,12 @@ export class StocksInPlayEngine {
       orderId = await this.placeOrder(state, orderParams, ltp);
     } catch (e: any) {
       this.log(state, `❌ Entry order for ${symbol} failed: ${e?.message || e}`);
-      if (isDefiniteRefusal(e)) return null;
+      if (isDefiniteRefusal(e)) return { fill: null, limitTimedOut: false };
       // A timeout or a dropped connection does not mean the order failed: it may be live with no stop and nobody watching.
       const found = await this.findLostEntry(state, kite, symbol, side);
       if (!found) {
         this.markEntryUncertain(state, { symbol, side: c.side, qty, orderId: null, replyLost: true, candidate: c }, `🚨 The entry order for ${symbol} returned an error and Zerodha's order book does not show it yet, but it may still be live. Blocking new entries and watching for it.`);
-        return null;
+        return { fill: null, limitTimedOut: false };
       }
       orderId = found;
       replyLost = true;
@@ -3564,18 +3656,19 @@ export class StocksInPlayEngine {
     const seenMs = Date.now() - t0;
     const viaPush = !!order && order === this.pushedOrder(orderId);
     logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: state.config.setup, event: 'ENTRY_TIMING', symbol, orderId, orderType, limitPrice: useLimit ? limitPrice : null, sentMs, seenMs, viaPush, replyLost, isPaper: state.isPaperTrade });
-    if (order && order.filledQty === 0 && !isFinalOrder(order)) {
-      this.log(state, `⏳ Entry ${orderId} (${orderType}${useLimit ? ` ₹${limitPrice!.toFixed(2)}` : ''}) still ${order.status} with nothing filled — cancelling it.`);
+    const timedOutOpen = !!(order && order.filledQty === 0 && !isFinalOrder(order));
+    if (timedOutOpen) {
+      this.log(state, `⏳ Entry ${orderId} (${orderType}${useLimit ? ` ₹${limitPrice!.toFixed(2)}` : ''}) still ${order!.status} with nothing filled — cancelling it.`);
       order = (await this.cancelOrderUntilFinal(client, orderId)) ?? order;
     }
     if (order && order.filledQty > 0 && order.avgPrice > 0) {
       const remainderOpen = !isFinalOrder(order);
       this.log(state, `✅ Entry ${orderId} (${orderType}${useLimit ? ` ₹${limitPrice!.toFixed(2)}` : ''}) filled ${order.filledQty}/${qty} @ ₹${order.avgPrice.toFixed(2)} (${order.status}) | order accepted in ${sentMs} ms, fill seen after ${seenMs} ms${viaPush ? ' (websocket)' : ''}${remainderOpen ? ' | the rest is still working and is followed up' : ''}`);
-      return { qty: order.filledQty, price: order.avgPrice, orderId, orderType, limitPrice: useLimit ? limitPrice : undefined, remainderOpen, cancelAfter: placedAt + fillWaitMs, replyLost };
+      return { fill: { qty: order.filledQty, price: order.avgPrice, orderId, orderType, limitPrice: useLimit ? limitPrice : undefined, remainderOpen, cancelAfter: placedAt + fillWaitMs, replyLost }, limitTimedOut: false };
     }
     if (order && (order.status === 'REJECTED' || order.status === 'CANCELLED')) {
       this.log(state, `❌ Entry ${orderId} ${order.status}${order.message ? `: ${order.message}` : ''}. Not counted as a trade.`);
-      return null;
+      return { fill: null, limitTimedOut: useLimit && timedOutOpen && order.status === 'CANCELLED' };
     }
     // Order book silent: the position book decides whether we are in.
     const pos = await getLiveBrokerPosition(kite, symbol, this.logger, { exchange: 'NSE', product: 'MIS' });
@@ -3583,10 +3676,10 @@ export class StocksInPlayEngine {
     const held = side === 'BUY' ? pos.netQty : -pos.netQty;
     if (held > 0 && avg > 0) {
       this.log(state, `✅ Entry ${orderId} confirmed from positions: ${held} qty @ ₹${avg.toFixed(2)}`);
-      return { qty: held, price: avg, orderId, orderType, limitPrice: useLimit ? limitPrice : undefined, remainderOpen: !(order && isFinalOrder(order)), cancelAfter: placedAt + fillWaitMs, replyLost };
+      return { fill: { qty: held, price: avg, orderId, orderType, limitPrice: useLimit ? limitPrice : undefined, remainderOpen: !(order && isFinalOrder(order)), cancelAfter: placedAt + fillWaitMs, replyLost }, limitTimedOut: false };
     }
     this.markEntryUncertain(state, { symbol, side: c.side, qty, orderId, replyLost, candidate: c }, `🚨 Entry ${orderId} for ${symbol} could not be confirmed (order ${order?.status ?? 'not found'}, position ${pos.netQty}). Blocking new entries and watching it.`);
-    return null;
+    return { fill: null, limitTimedOut: false };
   }
 
   /** Looks for this strategy's entry order in Zerodha's book after a lost reply. Null when it is not there (or the book is unreadable). */
@@ -4121,11 +4214,11 @@ export class StocksInPlayEngine {
    * On failure the previous stop stays on the exchange and it is retried after BREAKEVEN_RETRY_MS.
    */
   private async moveStopToLock(state: EngineState, client: any, p: OpenPosition, step: [number, number], now: Date) {
-    p.lastBeAttempt = now.getTime();
     const [atR, lockR] = step;
     const allDone = (r: number) => this.lockSteps(state.config).every(([, lk]) => lk <= r + 1e-9);
     const newSl = this.lockPrice(p, lockR);
     if (p.side === 'LONG' ? newSl <= p.sl : newSl >= p.sl) {
+      p.lastBeAttempt = 0;
       p.lockedR = Math.max(p.lockedR ?? 0, lockR);
       p.beDone = allDone(p.lockedR);
       return;
@@ -4140,6 +4233,7 @@ export class StocksInPlayEngine {
       p.sl = newSl;
       p.lockedR = lockR;
       p.beDone = allDone(lockR);
+      p.lastBeAttempt = 0;
       if (p.slOrderId) {
         this.prisma.order.updateMany({ where: { brokerOrderId: p.slOrderId, isPaperTrade: true, status: 'OPEN' }, data: { triggerPrice: newSl, price: newSl } }).catch(() => undefined);
       }
@@ -4147,6 +4241,7 @@ export class StocksInPlayEngine {
       return;
     }
     if (!p.slOrderId || !client?.modifyOrder) {
+      p.lastBeAttempt = now.getTime();
       this.log(state, `⚠ ${tag} ${p.symbol}: no broker SL order to move right now — keeping ₹${p.sl.toFixed(2)}, retrying shortly.`);
       return;
     }
@@ -4156,8 +4251,11 @@ export class StocksInPlayEngine {
       p.sl = newSl;
       p.lockedR = lockR;
       p.beDone = allDone(lockR);
+      // Only throttle failed broker edits; a succeeded step lets the next profit-lock trigger immediately on fast spikes.
+      p.lastBeAttempt = 0;
       this.log(state, `${tag} ${p.symbol} reached ${reached} — broker SL ${p.slOrderId} ${what.replace('stop moved', 'moved')} (limit ₹${limit.toFixed(2)}).`);
     } catch (e: any) {
+      p.lastBeAttempt = now.getTime();
       this.log(state, `⚠ ${tag} Could not move the broker SL for ${p.symbol} (${e?.message || e}). It stays at ₹${p.sl.toFixed(2)}; retrying in ${BREAKEVEN_RETRY_MS / 1000}s.`);
     }
   }
