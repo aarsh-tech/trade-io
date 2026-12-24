@@ -12,7 +12,8 @@ export const DASHBOARD_KEYS = {
   overview: ["dashboard", "overview"] as const,
 };
 
-export function useDashboard() {
+export function useDashboard(options?: { includeOverview?: boolean }) {
+  const includeOverview = options?.includeOverview ?? false;
   const { subscribe } = useMarketSocket();
   const feed = useMarketStore((s) => s.feed);
 
@@ -22,6 +23,7 @@ export function useDashboard() {
       const res = await marketApi.marketOverview();
       return res.data.data;
     },
+    enabled: includeOverview,
     // 30s automatic polling fallback (WebSocket streams real-time LTP ticks)
     refetchInterval: 30000,
     staleTime: 15000,
@@ -82,9 +84,10 @@ export function useDashboard() {
     feed,
     movers: moversQuery.data || { topGainers: [], topLosers: [] },
     isLoading: marketOverviewQuery.isLoading || moversQuery.isLoading,
-    refresh: () => {
-      marketOverviewQuery.refetch();
-      moversQuery.refetch();
-    },
+    refresh: () =>
+      Promise.all([
+        moversQuery.refetch(),
+        includeOverview ? marketOverviewQuery.refetch() : Promise.resolve(),
+      ]),
   };
 }

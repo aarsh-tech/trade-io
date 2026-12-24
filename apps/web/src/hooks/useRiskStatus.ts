@@ -18,7 +18,7 @@ export function useRiskStatus() {
   return useQuery({
     queryKey: ["risk", "status"],
     queryFn: async () => (await riskApi.getStatus()).data?.data as RiskStatus,
-    refetchInterval: 60_000,
+    refetchInterval: 20_000,
     refetchOnWindowFocus: true,
   });
 }

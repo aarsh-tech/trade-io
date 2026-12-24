@@ -31,6 +31,7 @@ interface LiveAlgoPositionsCardProps {
     broker: string;
     isActive: boolean;
   } | null;
+  refreshTrigger?: number;
 }
 
 interface Strategy {
@@ -40,6 +41,7 @@ interface Strategy {
   isActive: boolean;
   isPaperTrade?: boolean;
   autoStart?: boolean;
+  todayPnl?: number;
   config?: any;
   latestExecution?: {
     id: string;
@@ -48,14 +50,23 @@ interface Strategy {
   };
 }
 
+interface StrategyRuntime {
+  symbols: string[];
+  openPnlRs: number;
+  realizedTodayRs?: number;
+  tradesToday?: number;
+}
+
 interface Position {
   symbol: string;
+  exchange?: string;
   qty: number;
   avgPrice: number;
   ltp: number;
   pnl: number;
   side: "BUY" | "SELL";
   product: string;
+  strategyId?: string;
 }
 
 /**
@@ -71,7 +82,6 @@ export function formatKiteInstrument(rawSymbol: string): {
   if (!rawSymbol) return { display: "", exchange: "NSE" };
 
   const sym = rawSymbol.trim().toUpperCase();
-  const exchange = sym.includes("CE") || sym.includes("PE") || sym.includes("FUT") ? "NFO" : "NSE";
 
   // 1. Weekly Option: e.g. NIFTY2490823900PE, NIFTY2690823900PE, BANKNIFTY24O1048000CE
   const weeklyMatch = sym.match(/^([A-Z]+)(\d{2})([1-9OND])(\d{2})(\d+)(CE|PE)$/);
@@ -94,7 +104,7 @@ export function formatKiteInstrument(rawSymbol: string): {
 
     return {
       display: `${base} ${day}${suffix} ʷ ${month} ${strike} ${type}`,
-      exchange,
+      exchange: "NFO",
       isWeekly: true,
     };
   }
@@ -105,7 +115,7 @@ export function formatKiteInstrument(rawSymbol: string): {
     const [, base, , mmm, strike, type] = monthlyMatch;
     return {
       display: `${base} ${mmm} ${strike} ${type}`,
-      exchange,
+      exchange: "NFO",
       isWeekly: false,
     };
   }
@@ -116,14 +126,14 @@ export function formatKiteInstrument(rawSymbol: string): {
     const [, base, , mmm] = futMatch;
     return {
       display: `${base} ${mmm} FUT`,
-      exchange,
+      exchange: "NFO",
     };
   }
 
   // 4. Default Equity (e.g. INFY, RELIANCE)
   return {
     display: sym,
-    exchange,
+    exchange: "NSE",
   };
 }
 
@@ -146,7 +156,71 @@ function describeStrategyRule(s: Strategy, cfg: any): string {
   return [cfg.symbol || "AUTO", cfg.product || "MIS", risk, "09:15–15:05 IST"].filter(Boolean).join(" • ");
 }
 
-export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardProps) {
+function extractPositionsFromState(s: Strategy, state: any): Position[] {
+  if (!state) return [];
+  const product = s.isPaperTrade ? "PAPER" : (s.config?.product || "MIS");
+
+  // Prefer the full positions array (supports multi-position engines like Stocks in Play).
+  if (Array.isArray(state.positions) && state.positions.length > 0) {
+    const out: Position[] = [];
+    for (const p of state.positions) {
+      const sym = String(p?.symbol || "").trim();
+      const rawQty = Number(p?.qty || 0);
+      if (!sym || rawQty === 0) continue;
+      const isOpt = sym.endsWith("CE") || sym.endsWith("PE");
+      const isShort = (p.side === "SHORT" || p.side === "SELL" || p.side === "PUT") && !isOpt;
+      const absQty = Math.abs(rawQty);
+      const signedQty = isShort ? -absQty : absQty;
+      const avgPrice = Number(p.entryPrice || 0);
+      const ltp = Number(p.currentLtp || p.entryPrice || 0);
+      const pnl = Number(p.pnlRs ?? (avgPrice > 0 && ltp > 0 ? (ltp - avgPrice) * signedQty : 0));
+      out.push({
+        symbol: sym,
+        exchange: p.exchange || formatKiteInstrument(sym).exchange,
+        qty: signedQty,
+        avgPrice,
+        ltp,
+        pnl,
+        side: isShort ? "SELL" : "BUY",
+        product,
+        strategyId: s.id,
+      });
+    }
+    return out;
+  }
+
+  // Legacy single-position engines fallback.
+  const sym = state.optionSymbol || state.activeSymbol || state.activeStockSymbol || state.futureSymbol || state.symbol || s.config?.symbol;
+  if (
+    (state.stateType === "ACTIVE_POSITION" || (Number(state.entryPrice) > 0 && Number(state.qty || state.positionQty) > 0) || state.entryTriggered) &&
+    sym
+  ) {
+    const isShortTrade = (state.entryTriggered === "SHORT" || state.signalSide === "SELL" || state.signalSide === "PUT") && !sym.endsWith("CE") && !sym.endsWith("PE");
+    const rawQty = Number(state.positionQty || state.qty || 1);
+    const signedQty = isShortTrade ? -Math.abs(rawQty) : Math.abs(rawQty);
+    return [{
+      symbol: sym,
+      exchange: state.exchange || formatKiteInstrument(sym).exchange,
+      qty: signedQty,
+      avgPrice: Number(state.entryPrice || 0),
+      ltp: Number(state.currentLtp || state.entryPrice || 0),
+      pnl: Number(state.pnlRs || 0),
+      side: isShortTrade ? "SELL" : "BUY",
+      product,
+      strategyId: s.id,
+    }];
+  }
+
+  return [];
+}
+
+function resolveOrderExchange(pos: Position): string {
+  if (pos.exchange) return pos.exchange;
+  if (pos.symbol.includes("-")) return "NFO";
+  return formatKiteInstrument(pos.symbol).exchange;
+}
+
+export function LiveAlgoPositionsCard({ activeBroker, refreshTrigger }: LiveAlgoPositionsCardProps) {
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [isStrategiesLoading, setIsStrategiesLoading] = useState(true);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
@@ -163,6 +237,7 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
   } = usePortfolio(activeBroker?.id);
 
   const [paperPositions, setPaperPositions] = useState<Position[]>([]);
+  const [strategyRuntimeById, setStrategyRuntimeById] = useState<Record<string, StrategyRuntime>>({});
 
   // Load user strategies & active engine positions
   const loadStrategies = useCallback(async () => {
@@ -171,40 +246,32 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
       const list = res.data?.data ?? [];
       setStrategies(list);
 
-      // Check running strategies for active virtual/paper positions
+      // Check running strategies for active virtual/paper positions & live telemetry
       const active = list.filter((s: Strategy) => s.isActive);
       if (active.length > 0) {
         const virtualPositions: Position[] = [];
+        const runtimeMap: Record<string, StrategyRuntime> = {};
         await Promise.all(
           active.map(async (s: Strategy) => {
             try {
               const statusRes = await strategyApi.status(s.id);
               const state = statusRes.data?.data?.state;
-              const sym = state?.optionSymbol || state?.activeSymbol || state?.activeStockSymbol || state?.futureSymbol || state?.symbol || s.config?.symbol;
-              if (
-                state &&
-                (state.stateType === "ACTIVE_POSITION" || (Number(state.entryPrice) > 0 && Number(state.qty || state.positionQty) > 0) || state.entryTriggered) &&
-                sym
-              ) {
-                const isShortTrade = (state.entryTriggered === "SHORT" || state.signalSide === "SELL" || state.signalSide === "PUT") && !sym.endsWith("CE") && !sym.endsWith("PE");
-                const rawQty = Number(state.positionQty || state.qty || 1);
-                const signedQty = isShortTrade ? -Math.abs(rawQty) : Math.abs(rawQty);
-                virtualPositions.push({
-                  symbol: sym,
-                  qty: signedQty,
-                  avgPrice: Number(state.entryPrice || 0),
-                  ltp: Number(state.currentLtp || state.entryPrice || 0),
-                  pnl: Number(state.pnlRs || 0),
-                  side: isShortTrade ? "SELL" : "BUY",
-                  product: s.isPaperTrade ? "PAPER" : (s.config?.product || "MIS"),
-                });
-              }
+              const extracted = extractPositionsFromState(s, state);
+              virtualPositions.push(...extracted);
+              runtimeMap[s.id] = {
+                symbols: extracted.map((p) => p.symbol),
+                openPnlRs: Number(state?.pnlRs ?? extracted.reduce((sum, p) => sum + p.pnl, 0)),
+                realizedTodayRs: typeof state?.realizedTodayRs === "number" ? state.realizedTodayRs : undefined,
+                tradesToday: typeof state?.tradesToday === "number" ? state.tradesToday : undefined,
+              };
             } catch { }
           })
         );
         setPaperPositions(virtualPositions);
+        setStrategyRuntimeById(runtimeMap);
       } else {
         setPaperPositions([]);
+        setStrategyRuntimeById({});
       }
     } catch {
       // ignore
@@ -222,7 +289,13 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
     return () => clearInterval(interval);
   }, [loadStrategies]);
 
-  // Combined positions: broker positions + active virtual/paper positions not in broker
+  useEffect(() => {
+    if (refreshTrigger) {
+      loadStrategies();
+    }
+  }, [refreshTrigger, loadStrategies]);
+
+  // Combined positions: broker positions + active virtual/paper positions
   const allPositions = useMemo(() => {
     const brokerPos = (positions as Position[]) || [];
     const brokerSymbols = new Set(brokerPos.map((p) => p.symbol));
@@ -230,11 +303,11 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
       brokerPos.filter((p) => Number(p.qty) === 0).map((p) => p.symbol)
     );
 
-    // Only include paper positions if symbol is not already represented or closed at broker
-    const uniquePaper = paperPositions.filter(
-      (p) => !brokerSymbols.has(p.symbol) && !closedBrokerSymbols.has(p.symbol)
+    // Only deduplicate live virtual entries against broker rows; keep PAPER positions distinct.
+    const uniqueVirtual = paperPositions.filter(
+      (p) => p.product === "PAPER" || (!brokerSymbols.has(p.symbol) && !closedBrokerSymbols.has(p.symbol))
     );
-    return [...brokerPos, ...uniquePaper];
+    return [...brokerPos, ...uniqueVirtual];
   }, [positions, paperPositions]);
 
   // Live LTP & P&L from the tick feed between refreshes (same formula as Kite, keeps a partial exit's booked P&L).
@@ -285,33 +358,65 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
 
   // Square off an individual position
   const handleSquareOffSinglePosition = async (pos: Position) => {
-    setActionInProgress(`exit-${pos.symbol}`);
+    const rowKey = `${pos.product}-${pos.strategyId ?? "broker"}-${pos.symbol}`;
+    setActionInProgress(`exit-${rowKey}`);
     try {
       if (pos.product === "PAPER") {
-        for (const s of activeStrategies) {
-          await strategyApi.squareOff(s.id).catch(() => {});
+        const ownerId =
+          pos.strategyId ||
+          activeStrategies.find(
+            (s) => s.isPaperTrade && strategyRuntimeById[s.id]?.symbols.includes(pos.symbol)
+          )?.id;
+        if (!ownerId) {
+          toast.error(`No active paper strategy found owning ${pos.symbol}`);
+          return;
         }
-        toast.success(`Square-off exit order executed for ${pos.qty} ${pos.symbol}`);
-      } else if (activeBroker?.id) {
-        const exitSide = Number(pos.qty) > 0 ? "SELL" : "BUY";
-        const exitQty = Math.abs(Number(pos.qty));
+        const sqRes = await strategyApi.squareOff(ownerId);
+        const result = sqRes.data?.data;
+        if (result?.success === false) {
+          toast.error(result.message || `Failed to square off paper position ${pos.symbol}`);
+        } else {
+          toast.success(`Paper square-off executed for ${pos.qty} ${pos.symbol}`);
+        }
+      } else {
+        // If a running live strategy holds this symbol, exit through the engine first so pending SL orders are cancelled cleanly.
+        const ownerLive = activeStrategies.find(
+          (s) =>
+            !s.isPaperTrade &&
+            (s.id === pos.strategyId || strategyRuntimeById[s.id]?.symbols.includes(pos.symbol))
+        );
+        let handledByEngine = false;
+        if (ownerLive) {
+          try {
+            const sqRes = await strategyApi.squareOff(ownerLive.id);
+            handledByEngine = Boolean(sqRes.data?.data?.success);
+          } catch {
+            handledByEngine = false;
+          }
+        }
 
-        await brokerApi.placeOrder(activeBroker.id, {
-          symbol: pos.symbol,
-          exchange:
-            pos.symbol.includes("-") ||
-            pos.symbol.startsWith("NIFTY") ||
-            pos.symbol.startsWith("BANKNIFTY")
-              ? "NFO"
-              : "NSE",
-          side: exitSide,
-          product: pos.product || "MIS",
-          orderType: "MARKET",
-          qty: exitQty,
-          price: 0,
-        });
+        if (handledByEngine) {
+          toast.success(`Engine squared off ${pos.symbol} and cancelled pending SL`);
+        } else {
+          if (!activeBroker?.id) {
+            toast.error("No active broker connected");
+            return;
+          }
+          const exitSide = Number(pos.qty) > 0 ? "SELL" : "BUY";
+          const exitQty = Math.abs(Number(pos.qty));
 
-        toast.success(`Square-off exit order placed for ${exitQty} ${pos.symbol}`);
+          await brokerApi.placeOrder(activeBroker.id, {
+            symbol: pos.symbol,
+            exchange: resolveOrderExchange(pos),
+            side: exitSide,
+            product: pos.product || "MIS",
+            orderType: "MARKET",
+            qty: exitQty,
+            price: 0,
+          });
+
+          toast.success(`Square-off exit order placed for ${exitQty} ${pos.symbol}`);
+        }
       }
       await Promise.all([refreshPositions(), loadStrategies()]);
     } catch (err: any) {
@@ -323,38 +428,53 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
 
   // Bulk Square-Off All
   const handleSquareOffAll = async () => {
-    if (!activeBroker?.id) {
+    const brokerOpen = openPositions.filter((p) => p.product !== "PAPER");
+    if (brokerOpen.length > 0 && !activeBroker?.id) {
       toast.error("No active broker connected");
       return;
     }
     setIsBulkSquaringOff(true);
     try {
+      const engineHandledSymbols = new Set<string>();
+      let strategySquareOffCount = 0;
+
       for (const strat of activeStrategies) {
-        await strategyApi.squareOff(strat.id).catch(() => { });
+        try {
+          const sqRes = await strategyApi.squareOff(strat.id);
+          if (sqRes?.data?.data?.success) {
+            strategySquareOffCount++;
+            for (const sym of strategyRuntimeById[strat.id]?.symbols ?? []) {
+              if (!strat.isPaperTrade) engineHandledSymbols.add(sym);
+            }
+          }
+        } catch { }
       }
 
-      let closedCount = 0;
-      for (const pos of openPositions) {
-        const exitSide = Number(pos.qty) > 0 ? "SELL" : "BUY";
-        const exitQty = Math.abs(Number(pos.qty));
+      // Only place manual broker exits for non-PAPER positions not already closed by an engine.
+      let brokerOrderCount = 0;
+      if (activeBroker?.id && brokerOpen.length > 0) {
+        const refreshed = await refreshPositions();
+        const latestBrokerOpen = ((refreshed.data as Position[]) || []).filter(
+          (p) => Number(p.qty) !== 0 && !engineHandledSymbols.has(p.symbol)
+        );
+        for (const pos of latestBrokerOpen) {
+          const exitSide = Number(pos.qty) > 0 ? "SELL" : "BUY";
+          const exitQty = Math.abs(Number(pos.qty));
 
-        await brokerApi.placeOrder(activeBroker.id, {
-          symbol: pos.symbol,
-          exchange:
-            pos.symbol.includes("-") ||
-              pos.symbol.startsWith("NIFTY") ||
-              pos.symbol.startsWith("BANKNIFTY")
-              ? "NFO"
-              : "NSE",
-          side: exitSide,
-          product: pos.product || "MIS",
-          orderType: "MARKET",
-          qty: exitQty,
-          price: 0,
-        }).then(() => closedCount++).catch(() => { });
+          await brokerApi.placeOrder(activeBroker.id, {
+            symbol: pos.symbol,
+            exchange: resolveOrderExchange(pos),
+            side: exitSide,
+            product: pos.product || "MIS",
+            orderType: "MARKET",
+            qty: exitQty,
+            price: 0,
+          }).then(() => brokerOrderCount++).catch(() => { });
+        }
       }
 
-      toast.success(`Successfully squared off all positions (${closedCount} orders executed)`);
+      const totalClosed = strategySquareOffCount + brokerOrderCount;
+      toast.success(`Squared off positions (${strategySquareOffCount} engine, ${brokerOrderCount} manual broker ${totalClosed === 1 ? "exit" : "exits"})`);
       setShowBulkSquareOff(false);
       await Promise.all([refreshPositions(), loadStrategies()]);
     } catch (err: any) {
@@ -500,10 +620,12 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
               {openPositions.map((pos) => {
                   const isProfitable = pos.pnl >= 0;
                   const formatted = formatKiteInstrument(pos.symbol);
+                  const rowKey = `${pos.product}-${pos.strategyId ?? "broker"}-${pos.symbol}`;
+                  const actionKey = `exit-${rowKey}`;
 
                   return (
                     <tr
-                      key={pos.symbol}
+                      key={rowKey}
                       className="hover:bg-muted/35 transition-colors group text-sm text-foreground"
                     >
                       {/* Product Tag */}
@@ -577,11 +699,11 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
                         <Button
                           variant="outline"
                           size="sm"
-                          disabled={actionInProgress === `exit-${pos.symbol}`}
+                          disabled={actionInProgress === actionKey}
                           onClick={() => handleSquareOffSinglePosition(pos)}
                           className="h-6 px-2 text-[11px] font-semibold text-loss border-loss/30 hover:bg-loss-subtle rounded"
                         >
-                          {actionInProgress === `exit-${pos.symbol}` ? (
+                          {actionInProgress === actionKey ? (
                             <Loader2 className="h-2.5 w-2.5 animate-spin" />
                           ) : (
                             <Square className="h-2.5 w-2.5 fill-loss mr-1" />
@@ -653,6 +775,36 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
                 const isEmaVwap = s.type === "EMA_VWAP_CROSSOVER";
                 const isSip = s.type === "STOCKS_IN_PLAY";
 
+                const rt = strategyRuntimeById[s.id];
+                const matchingLivePositions = openPositions.filter((p) =>
+                  s.isPaperTrade
+                    ? p.strategyId === s.id
+                    : p.product !== "PAPER" &&
+                      (p.strategyId === s.id || rt?.symbols.includes(p.symbol))
+                );
+                const hasLiveOpen = matchingLivePositions.length > 0 || (rt?.symbols.length ?? 0) > 0;
+                const openMtm =
+                  matchingLivePositions.length > 0
+                    ? matchingLivePositions.reduce(
+                        (sum, p) =>
+                          sum +
+                          (p.avgPrice > 0 && p.ltp > 0
+                            ? (p.ltp - p.avgPrice) * p.qty
+                            : p.pnl),
+                        0
+                      )
+                    : (rt?.openPnlRs ?? 0);
+                const closedTodayPnl =
+                  typeof s.todayPnl === "number"
+                    ? s.todayPnl
+                    : rt && (rt.tradesToday ?? 0) > 0 && typeof rt.realizedTodayRs === "number"
+                      ? rt.realizedTodayRs
+                      : null;
+                const strategyPnl =
+                  hasLiveOpen || closedTodayPnl !== null
+                    ? (hasLiveOpen ? openMtm : 0) + (closedTodayPnl ?? 0)
+                    : null;
+
                 return (
                   <div
                     key={s.id}
@@ -705,6 +857,29 @@ export function LiveAlgoPositionsCard({ activeBroker }: LiveAlgoPositionsCardPro
                                   ? "Option Chain Scalper"
                                   : s.type}
                         </span>
+
+                        {strategyPnl !== null && (
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1 text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded border",
+                              strategyPnl >= 0
+                                ? "bg-profit-subtle text-profit border-profit/30"
+                                : "bg-loss-subtle text-loss border-loss/30"
+                            )}
+                            title={hasLiveOpen ? "Live open MTM + today's realised P&L" : "Today's realised P&L"}
+                          >
+                            {hasLiveOpen && (
+                              <span
+                                className={cn(
+                                  "h-1.5 w-1.5 rounded-full animate-pulse",
+                                  strategyPnl >= 0 ? "bg-profit" : "bg-loss"
+                                )}
+                              />
+                            )}
+                            {hasLiveOpen ? "Live" : "Today"} {strategyPnl >= 0 ? "+" : ""}
+                            {formatINR(strategyPnl)}
+                          </span>
+                        )}
                       </div>
 
                       <Link

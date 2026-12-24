@@ -74,6 +74,8 @@ interface TodaySummaryProps {
   marginsUsed?: number;
   openingBalance?: number;
   commodityAvailable?: number;
+  /** Tick-adjusted unrealized P&L computed from open broker positions; overrides the slower 20s risk poll when ready. */
+  liveUnrealizedPnl?: number;
   holdings?: HoldingsSummary;
 }
 
@@ -82,9 +84,12 @@ export function TodaySummary({
   marginsUsed,
   openingBalance,
   commodityAvailable,
+  liveUnrealizedPnl,
   holdings,
 }: TodaySummaryProps) {
-  const { realised, unrealized, total, risk } = useDayPnl();
+  const { realised, unrealized: polledUnrealized, total: _polledTotal, risk } = useDayPnl();
+  const unrealized = liveUnrealizedPnl !== undefined ? liveUnrealizedPnl : polledUnrealized;
+  const total = realised && unrealized !== undefined ? realised.realizedPnl + unrealized : undefined;
 
   const { data: strategies } = useQuery({
     queryKey: queryKeys.strategies.lists(),

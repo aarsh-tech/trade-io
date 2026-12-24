@@ -21,7 +21,7 @@ export function useDayPnl() {
   const { data: realised, isLoading } = useQuery({
     queryKey: ["orders", "day-pnl"],
     queryFn: async () => (await orderApi.dayPnl()).data?.data as DayRealised,
-    refetchInterval: 60_000,
+    refetchInterval: 20_000,
     refetchOnWindowFocus: true,
   });
 

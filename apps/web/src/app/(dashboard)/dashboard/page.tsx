@@ -9,9 +9,13 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { useBrokers } from "@/hooks/useBrokers";
 import { useDashboard } from "@/hooks/useDashboard";
+import { useLivePositions, type BrokerPosition } from "@/hooks/useLivePositions";
 import { usePortfolio } from "@/hooks/usePortfolio";
+import { marketApi } from "@/lib/api";
+import { queryKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ExternalLink,
   Loader2,
@@ -66,7 +70,9 @@ interface Broker {
   isActive: boolean;
 }
 
-function getMarketSession(): { open: boolean; label: string } {
+type SessionState = "pre-open" | "open" | "closed" | "holiday" | "weekend";
+
+function getMarketSessionFallback(): { open: boolean; label: string } {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Kolkata",
     weekday: "short",
@@ -83,14 +89,38 @@ function getMarketSession(): { open: boolean; label: string } {
   return { open, label: open ? "NSE Market Open" : "NSE Market Closed" };
 }
 
+function formatMarketSession(state?: SessionState): { open: boolean; label: string } {
+  switch (state) {
+    case "open":
+      return { open: true, label: "NSE Market Open" };
+    case "pre-open":
+      return { open: true, label: "NSE Pre-open" };
+    case "holiday":
+      return { open: false, label: "NSE Holiday" };
+    case "weekend":
+      return { open: false, label: "Weekend · Market Closed" };
+    case "closed":
+      return { open: false, label: "NSE Market Closed" };
+    default:
+      return getMarketSessionFallback();
+  }
+}
+
 export default function DashboardPage() {
+  const queryClient = useQueryClient();
   const { user } = useAuthStore();
   const { movers, isLoading: isDashboardLoading, refresh: refreshDashboard } = useDashboard();
   const { brokers } = useBrokers();
+  const { data: sessionInfo } = useQuery({
+    queryKey: ["market", "session"],
+    queryFn: async () => (await marketApi.session()).data?.data as { state?: SessionState },
+    refetchInterval: 60_000,
+  });
 
   const [showRenewModal, setShowRenewModal] = useState(false);
   const [requestToken, setRequestToken] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   // Order Window State (Kite Style)
   const [orderState, setOrderState] = React.useState<{
@@ -120,13 +150,22 @@ export default function DashboardPage() {
 
   const {
     holdings = [],
+    positions = [],
     margins,
     isLoading: isPortfolioLoading,
-    refreshHoldings,
+    isPositionsLoading,
+    positionsError,
+    refreshAll,
     renewSession,
     isRenewing,
     getLoginUrl,
   } = usePortfolio(activeBroker?.id);
+
+  const openBrokerPositions = useMemo(
+    () => ((positions as BrokerPosition[]) || []).filter((p) => Number(p.qty) !== 0),
+    [positions]
+  );
+  const { positions: liveOpenPositions } = useLivePositions(openBrokerPositions);
 
   // Auto-detect Zerodha request_token on desktop redirect
   useEffect(() => {
@@ -208,8 +247,16 @@ export default function DashboardPage() {
 
   const handleManualRefresh = async () => {
     setIsRefreshing(true);
+    setRefreshTrigger((n) => n + 1);
     try {
-      await Promise.all([refreshDashboard(), refreshHoldings()]);
+      await Promise.allSettled([
+        refreshDashboard(),
+        refreshAll(),
+        queryClient.refetchQueries({ queryKey: ["orders", "day-pnl"] }),
+        queryClient.refetchQueries({ queryKey: ["risk", "status"] }),
+        queryClient.refetchQueries({ queryKey: ["market", "session"] }),
+        queryClient.refetchQueries({ queryKey: queryKeys.strategies.all, exact: false }),
+      ]);
     } finally {
       setTimeout(() => setIsRefreshing(false), 500);
     }
@@ -266,10 +313,20 @@ export default function DashboardPage() {
 
   const firstName = user?.name?.split(" ")[0] ?? "";
   const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
-  const market = getMarketSession();
+  const market = formatMarketSession(sessionInfo?.state);
   // Broker funds are only real once the margins call has answered; before that we show "—", never ₹0.
   const hasMargins = Boolean(margins);
   const hasHoldings = !isPortfolioLoading && Boolean(activeBroker) && stats.holdingsCount > 0;
+  const liveUnrealizedPnl = useMemo(() => {
+    if (!hasMargins || positionsError || isPositionsLoading) return undefined;
+    return liveOpenPositions.reduce((sum, p) => {
+      const qty = Number(p.qty || 0);
+      const avg = Number(p.avgPrice || 0);
+      const ltp = Number(p.ltp || 0);
+      const posUnrealized = avg > 0 && ltp > 0 ? (ltp - avg) * qty : Number(p.pnl || 0);
+      return sum + posUnrealized;
+    }, 0);
+  }, [hasMargins, positionsError, isPositionsLoading, liveOpenPositions]);
 
   if (isDashboardLoading && isPortfolioLoading) {
     return (
@@ -362,6 +419,7 @@ export default function DashboardPage() {
         marginsUsed={hasMargins ? stats.marginsUsed : undefined}
         openingBalance={hasMargins ? stats.openingBalance : undefined}
         commodityAvailable={hasMargins ? stats.commodityMarginAvailable : undefined}
+        liveUnrealizedPnl={liveUnrealizedPnl}
         holdings={{
           count: stats.holdingsCount,
           pnl: stats.pnl,
@@ -373,7 +431,7 @@ export default function DashboardPage() {
       />
 
       {/* ── 3. Live Algo Positions & Strategy Controls ── */}
-      <LiveAlgoPositionsCard activeBroker={activeBroker} />
+      <LiveAlgoPositionsCard activeBroker={activeBroker} refreshTrigger={refreshTrigger} />
 
       {/* ── 4. Market Movers: Top Gainers & Top Losers (2-Grid) ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">

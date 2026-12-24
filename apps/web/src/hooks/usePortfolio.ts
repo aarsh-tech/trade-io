@@ -111,6 +111,12 @@ export function usePortfolio(brokerId?: string | null) {
     positionsError: positionsQuery.isError && !positionsQuery.data ? positionsQuery.error : null,
     refreshHoldings: () => holdingsQuery.refetch(),
     refreshPositions: () => positionsQuery.refetch(),
+    refreshAll: () =>
+      Promise.all([
+        holdingsQuery.refetch(),
+        positionsQuery.refetch(),
+        marginsQuery.refetch(),
+      ]),
     getLoginUrl: async () => {
       if (!brokerId) return null;
       try {
