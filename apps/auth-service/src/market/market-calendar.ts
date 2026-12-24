@@ -37,6 +37,18 @@ const BUILT_IN_HOLIDAYS: Record<number, string[]> = {
     '2026-11-24', // Guru Nanak Jayanti
     '2026-12-25', // Christmas
   ],
+  2027: [
+    '2027-01-26', // Republic Day
+    '2027-03-10', // Id-Ul-Fitr (Ramadan Eid)
+    '2027-03-22', // Holi
+    '2027-03-26', // Good Friday
+    '2027-04-14', // Dr. Baba Saheb Ambedkar Jayanti
+    '2027-04-15', // Shri Ram Navami
+    '2027-04-19', // Shri Mahavir Jayanti
+    '2027-05-17', // Bakri Id
+    '2027-06-16', // Muharram
+    '2027-10-29', // Diwali Laxmi Pujan (Muhurat via MARKET_SPECIAL_SESSIONS once timings published)
+  ],
 };
 
 export const PRE_OPEN_MINUTE = 9 * 60;

@@ -182,6 +182,8 @@ const RUN_CUM_CANDLES = (RUN_LAST_CANDLE_HHMM - (9 * 60 + 15)) / 5 + 1;
 const RUN_MAX_SHORTLIST = 12;
 /** FADE: minimum opening 5m candle rupee turnover (₹ Cr) to filter thin opens (+₹3.1k Net, PF 1.88 -> 1.92 over 517d). */
 const FADE_MIN_FIRST_BAR_VALUE_CR = 5;
+/** FADE: minimum opening 5m candle high-low range (% of open) to skip flat/sleepy opens (PF 1.93 -> 1.98 over 517d). */
+const FADE_MIN_FIRST_BAR_RANGE_PCT = 1.2;
 /** FADE long: after the oversold turn-up, the first-candle high must break within this long. */
 const FADE_LONG_BREAK_WINDOW_MS = 30 * 60_000;
 /**
@@ -885,7 +887,7 @@ export class StocksInPlayEngine {
           ? ` | Profit lock: ${lockList}, then +1R trail each +1R (+2.4R at +3.5R, ...)`
           : ` | Profit lock: ${lockList}`;
       this.log(state, `▶ In-play Fade (${config.allowLongs ? 'short + long' : 'short'}) started | ${mode}`);
-      this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close${config.maxGapPct > 0 ? ` (gap <= ${config.maxGapPct}%)` : ''} and whose first 5m candle traded >= ${config.minRvol}x their usual volume & >= ₹${FADE_MIN_FIRST_BAR_VALUE_CR} Cr (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} where MFI, Stochastic or CMF turns down from overbought (if > ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}% off day's high, wait for a red 5m close below VWAP and prior bar low up to ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)}) | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${profitLockDesc}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ${riskDesc} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
+      this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close${config.maxGapPct > 0 ? ` (gap <= ${config.maxGapPct}%)` : ''} and whose first 5m candle traded >= ${config.minRvol}x their usual volume, >= ₹${FADE_MIN_FIRST_BAR_VALUE_CR} Cr & >= ${FADE_MIN_FIRST_BAR_RANGE_PCT}% range (NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} where MFI, Stochastic or CMF turns down from overbought (if > ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}% off day's high, wait for a red 5m close below VWAP and prior bar low up to ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)}) | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${profitLockDesc}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ${riskDesc} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
       if (config.rangeFallback) {
         this.log(state, `⚙ Fallback (when Fade finishes with 0 trades today): short tight 5-day range breakdowns (5D range <= ${RANGE_FB_MAX_RANGE_PCT}%, ATR >= ${RANGE_FB_MIN_ATR_PCT}%, red 5m close < 5D low, >= ${RANGE_FB_MIN_DROP_FROM_PREV_CLOSE_PCT}% below prev close & < VWAP, vol pace >= ${RANGE_FB_MIN_VOL_PACE}x, up to ${hhmmText(RANGE_FB_LAST_CANDLE_HHMM + 5)} close) | Stop ${stopDesc} | Same BE lock & 15:05 exit (max ${config.maxPositions} trade/day).`);
       } else if (config.pickerFallback) {
@@ -1653,6 +1655,7 @@ export class StocksInPlayEngine {
     const list: Candidate[] = [];
     const gapSkipped: string[] = [];
     const thinSkipped: string[] = [];
+    const flatSkipped: string[] = [];
     for (const [sym, b] of eligible) {
       const f = firsts.get(sym);
       if (!f || !(f.v > 0)) continue;
@@ -1671,6 +1674,11 @@ export class StocksInPlayEngine {
         const firstValCr = (f.c * f.v) / 1e7;
         if (firstValCr < FADE_MIN_FIRST_BAR_VALUE_CR) {
           thinSkipped.push(`${sym} (1st bar ₹${firstValCr.toFixed(1)}Cr, ${rvol.toFixed(1)}x)`);
+          continue;
+        }
+        const firstRangePct = f.o > 0 && f.h >= f.l ? ((f.h - f.l) / f.o) * 100 : 0;
+        if (firstRangePct < FADE_MIN_FIRST_BAR_RANGE_PCT) {
+          flatSkipped.push(`${sym} (1st bar ${firstRangePct.toFixed(2)}%, ${rvol.toFixed(1)}x)`);
           continue;
         }
         const signedGapPct = (f.o / b.prevClose - 1) * 100;
@@ -1702,6 +1710,9 @@ export class StocksInPlayEngine {
     }
     if (thinSkipped.length > 0) {
       this.log(state, `⏭ Skipped (thin 1st 5m bar < ₹${FADE_MIN_FIRST_BAR_VALUE_CR} Cr): ${thinSkipped.slice(0, 8).join(', ')}${thinSkipped.length > 8 ? ` and ${thinSkipped.length - 8} more` : ''}`);
+    }
+    if (flatSkipped.length > 0) {
+      this.log(state, `⏭ Skipped (flat 1st 5m bar < ${FADE_MIN_FIRST_BAR_RANGE_PCT}% range): ${flatSkipped.slice(0, 8).join(', ')}${flatSkipped.length > 8 ? ` and ${flatSkipped.length - 8} more` : ''}`);
     }
     const surv = await this.surveillanceFor(state, 500);
     const restricted = surv ? list.filter((c) => surv.bySymbol.has(c.symbol)).sort((a, b) => b.rvol - a.rvol) : [];

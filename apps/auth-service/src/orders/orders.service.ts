@@ -12,6 +12,8 @@ import { ClosedTrade, Fill, istDate, matchFills, tradeStatus } from './ledger';
 
 const EOD_SYNC_MINUTE = 15 * 60 + 40;
 const EOD_CHECK_INTERVAL_MS = 60_000;
+/** Only retry Zerodha virtual contract-note charges on recent orders so expired F&O contracts do not spam every restart. */
+const BROKER_CHARGES_LOOKBACK_DAYS = 3;
 /** Orders priced per virtual contract note request, and at most per account per sync (bounds the first backfill). */
 const CHARGES_CHUNK = 50;
 const CHARGES_PER_SYNC = 500;
@@ -324,6 +326,10 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     if (!client.getOrderCharges || this.chargesRunning.has(accountId)) return 0;
     this.chargesRunning.add(accountId);
     try {
+      const chargesSince = new Date(Math.max(
+        new Date(`${BROKER_CHARGES_FROM}T00:00:00+05:30`).getTime(),
+        Date.now() - BROKER_CHARGES_LOOKBACK_DAYS * 86_400_000,
+      ));
       const pending = (
         await this.prisma.order.findMany({
           where: {
@@ -336,7 +342,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
             // ITI 3 Nov: ₹60 vs ₹29 on the contract note). The equity estimate is exact.
             exchange: { in: [...FNO_EXCHANGES] },
             status: { in: [OrderStatus.COMPLETE, OrderStatus.CANCELLED] },
-            createdAt: { gte: new Date(`${BROKER_CHARGES_FROM}T00:00:00+05:30`) },
+            createdAt: { gte: chargesSince },
             brokerOrderId: { not: null },
             NOT: { brokerOrderId: { startsWith: 'PAPER_' } },
           },

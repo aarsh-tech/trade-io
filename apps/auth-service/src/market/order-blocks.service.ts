@@ -33,6 +33,7 @@ interface StockState {
 }
 
 const TIMER_MS = 20_000;
+const INTRADAY_DEMAND_WINDOW_MS = 20 * 60_000;
 const PRE_SCAN_FROM = 8 * 60 + 55;
 const QUIET_FROM = 9 * 60 + 14;
 const FIRST_INTRADAY = 9 * 60 + 31;
@@ -60,6 +61,7 @@ export class OrderBlockService implements OnModuleInit, OnModuleDestroy {
   private dailyLoaded = false;
   private stocks = new Map<string, StockState>();
   private latest: ObBoard | null = null;
+  private lastBoardReadAt = 0;
   private chartCache = new Map<string, { at: number; chart: ObChart }>();
 
   constructor(
@@ -83,6 +85,7 @@ export class OrderBlockService implements OnModuleInit, OnModuleDestroy {
 
   getBoard(): ObBoard {
     this.rollDay();
+    this.lastBoardReadAt = Date.now();
     if (this.stocks.size === 0) {
       if (this.latest) return { ...this.latest, status: this.status, stale: this.latest.day !== this.day };
       return { day: this.day, status: this.status, scannedAt: '', priceAt: '', stale: false, universe: 0, nearPct: NEAR_PCT, counts: EMPTY_COUNTS, rows: [] };
@@ -181,10 +184,17 @@ export class OrderBlockService implements OnModuleInit, OnModuleDestroy {
     return account?.accessToken ? this.factory.createClient(account) : null;
   }
 
-  /** -1 = the pre-market scan, 0.. = the 15-minute slots from 09:31; null = no scan now. */
+  /** -1 = pre-market baseline (always once daily for InPlayRadar), 0.. = 15m intraday slots (only when UI viewed or env enabled, or once mid-day if empty). */
   private slotFor(minute: number): number | null {
     if (minute >= PRE_SCAN_FROM && minute < QUIET_FROM) return -1;
-    if (minute >= FIRST_INTRADAY && minute <= LAST_SCAN + 5) return Math.min(Math.floor((minute - FIRST_INTRADAY) / 15), LAST_SLOT);
+    if (minute >= FIRST_INTRADAY && minute <= LAST_SCAN + 5) {
+      const demandActive =
+        process.env.ENABLE_ORDER_BLOCKS_INTRADAY === 'true' ||
+        this.stocks.size === 0 ||
+        Date.now() - this.lastBoardReadAt < INTRADAY_DEMAND_WINDOW_MS;
+      if (!demandActive) return null;
+      return Math.min(Math.floor((minute - FIRST_INTRADAY) / 15), LAST_SLOT);
+    }
     return null;
   }
 

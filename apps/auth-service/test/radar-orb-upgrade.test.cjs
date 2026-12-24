@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { StocksInPlayEngine } = require('../dist/strategy/stocks-in-play.engine');
 const { validateStrategyConfig } = require('../dist/strategy/strategy-config.validator');
 const { pickOiLiveSignals } = require('../dist/strategy/oi-live-signals');
+const { isTradingDay, closedReason } = require('../dist/market/market-calendar');
 
 function makeEngine() {
   return Object.create(StocksInPlayEngine.prototype);
@@ -112,7 +113,7 @@ test('pickOiLiveSignals enforces VWAP alignment, minAtrPct, and minVolumePace wh
   assert.deepEqual(skipped.map((s) => s.symbol), ['BAD_VWAP', 'LOW_ATR', 'LOW_PACE']);
 });
 
-test('FADE buildCandidates rejects thin 1st 5m candles (< ₹5 Cr) while keeping >= ₹5 Cr candidates', async () => {
+test('FADE buildCandidates rejects thin (< ₹5 Cr) and flat (< 1.2% range) 1st 5m candles while keeping >= ₹5 Cr & >= 1.2% candidates', async () => {
   const engine = makeEngine();
   engine.surveillanceFor = async () => null;
   engine.dropNearCircuit = async (_s, _k, cands) => cands;
@@ -129,13 +130,21 @@ test('FADE buildCandidates rejects thin 1st 5m candles (< ₹5 Cr) while keeping
       tick: 0.05,
       first: { o: 103, h: 104, l: 102, c: 103, v: 200_000 }, // 20x RVOL, but ₹2.06 Cr (< ₹5 Cr)
     }],
+    ['FLAT', {
+      prevClose: 100,
+      avgFirstVol: 25_000,
+      avgValueCr: 20,
+      atr: 3,
+      tick: 0.05,
+      first: { o: 103, h: 103.5, l: 103, c: 103.2, v: 550_000 }, // 22x RVOL, ₹5.68 Cr, but 0.49% range (< 1.2%)
+    }],
     ['LIQUID', {
       prevClose: 100,
       avgFirstVol: 25_000,
       avgValueCr: 20,
       atr: 3,
       tick: 0.05,
-      first: { o: 103, h: 104, l: 102, c: 103, v: 550_000 }, // 22x RVOL, ₹5.67 Cr (>= ₹5 Cr)
+      first: { o: 103, h: 104, l: 102, c: 103, v: 550_000 }, // 22x RVOL, ₹5.67 Cr (>= ₹5 Cr), 1.94% range (>= 1.2%)
     }],
   ]);
 
@@ -157,4 +166,14 @@ test('FADE buildCandidates rejects thin 1st 5m candles (< ₹5 Cr) while keeping
   await engine.buildCandidates(state, {}, new Date('2026-12-22T09:20:05+05:30'));
   assert.deepEqual(state.candidates.map((c) => c.symbol), ['LIQUID']);
   assert.ok(state.logs.some((m) => m.includes('thin 1st 5m bar') && m.includes('THIN')));
+  assert.ok(state.logs.some((m) => m.includes('flat 1st 5m bar') && m.includes('FLAT')));
+});
+
+test('2026 Christmas & 2027 NSE holidays are marked closed in market-calendar', () => {
+  assert.equal(isTradingDay(new Date('2026-12-25T05:00:00Z')), false);
+  assert.equal(closedReason(new Date('2026-12-25T05:00:00Z')), 'holiday');
+  assert.equal(isTradingDay(new Date('2027-01-26T05:00:00Z')), false);
+  assert.equal(closedReason(new Date('2027-01-26T05:00:00Z')), 'holiday');
+  assert.equal(isTradingDay(new Date('2027-10-29T05:00:00Z')), false);
+  assert.equal(isTradingDay(new Date('2027-01-27T05:00:00Z')), true);
 });
