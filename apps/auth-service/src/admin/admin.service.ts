@@ -10,6 +10,7 @@ import { Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 import { UsersService } from '../users/users.service';
+import { resolveEffectiveEntitlement } from '../subscription/subscription.plans';
 
 @Injectable()
 export class AdminService {
@@ -26,6 +27,16 @@ export class AdminService {
         twoFaEnabled: true,
         createdAt: true,
         updatedAt: true,
+        subscriptionPlan: true,
+        subscriptionStatus: true,
+        subscriptionStartsAt: true,
+        subscriptionExpiresAt: true,
+        maxLiveStrategies: true,
+        allowedStrategies: true,
+        allowLiveTrading: true,
+        allowScanners: true,
+        subscriptionNotes: true,
+        riskAcceptedAt: true,
         _count: {
           select: {
             refreshTokens: true,
@@ -63,6 +74,7 @@ export class AdminService {
         strategiesCount: u._count.strategies,
         hasActiveSession,
         lastActiveAt: latestToken ? latestToken.createdAt : null,
+        entitlement: resolveEffectiveEntitlement(u, now),
       };
     });
 

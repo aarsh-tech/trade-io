@@ -2,17 +2,22 @@ import { Controller, Get, Header, Param, Post, UseGuards, Request, Query } from 
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { SwingScannerService } from './swing-scanner.service';
+import { SubscriptionService } from '../subscription/subscription.service';
 
 @ApiTags('Swing Scanner')
 @Controller('swing-scanner')
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()
 export class SwingScannerController {
-  constructor(private readonly scanner: SwingScannerService) {}
+  constructor(
+    private readonly scanner: SwingScannerService,
+    private readonly subscriptionService: SubscriptionService,
+  ) {}
 
   @Post('run')
   @ApiOperation({ summary: 'Run a full swing scan (VCP / Rocket Base / Tight Area)' })
   async run(@Request() req) {
+    await this.subscriptionService.assertCanUseScanners(req.user.id);
     const data = await this.scanner.runScan(req.user.id);
     return { success: true, data };
   }

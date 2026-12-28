@@ -130,6 +130,7 @@ export interface StrategyFormState {
   b15PartialBookingPct: string;
   b15PartialBookingR: string;
   b15EnableCprSupportResistance: boolean;
+  b15StagnationMinutes?: string;
   // Index Option Chain Scalper (NIFTY / SENSEX)
   scalperAllowExpiryDay?: boolean;
   scalperEnableTrendPullback?: boolean;

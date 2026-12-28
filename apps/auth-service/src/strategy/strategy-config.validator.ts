@@ -76,6 +76,8 @@ const RANGES: [string, string, number, number, boolean][] = [
   ['minVolumeMultiple', 'Crossover volume multiple', 0, 10, false],
   ['maxSpreadPts', 'Max bid/ask spread (pts)', 0.05, 25, false],
   ['adxThreshold', 'ADX threshold', 10, 60, false],
+  ['adxMaxTrap', 'Trap max ADX', 10, 60, false],
+  ['maxOrAtrRatio', 'Max opening range / ATR ratio', 0.2, 2.0, false],
   ['bookProfitPerLot', 'Book profit per lot (₹)', 200, 100_000, false],
   ['otmPct', 'Short OTM (%)', 1, 15, false],
   ['wingPct', 'Wing width (%)', 1, 15, false],

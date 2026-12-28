@@ -302,12 +302,33 @@ export const adminApi = {
     api.patch(`/admin/users/${userId}/status`, { isActive }),
   updateRole: (userId: string, role: "ADMIN" | "USER") =>
     api.patch(`/admin/users/${userId}/role`, { role }),
+  updateSubscription: (
+    userId: string,
+    data: {
+      plan: "FREE" | "PAPER" | "SINGLE_STRATEGY" | "PRO" | "ELITE" | "UNLIMITED";
+      status?: "ACTIVE" | "TRIAL" | "EXPIRED" | "CANCELLED";
+      durationDays?: number;
+      expiresAt?: string | null;
+      maxLiveStrategies?: number;
+      allowedStrategies?: string[];
+      allowLiveTrading?: boolean;
+      allowScanners?: boolean;
+      notes?: string | null;
+    }
+  ) => api.patch(`/admin/users/${userId}/subscription`, data),
   resetPassword: (userId: string, newPassword?: string) =>
     api.post(`/admin/users/${userId}/reset-password`, { newPassword }),
   revokeSessions: (userId: string) =>
     api.post(`/admin/users/${userId}/revoke-sessions`),
   deleteUser: (userId: string) =>
     api.delete(`/admin/users/${userId}`),
+};
+
+// ─── Subscription & Policies ──────────────────────────────────────────────────
+export const subscriptionApi = {
+  plans: () => api.get("/subscription/plans"),
+  me: () => api.get("/subscription/me"),
+  acknowledgeRisk: () => api.post("/subscription/acknowledge-risk"),
 };
 
 // ─── Risk Management System (RMS) ─────────────────────────────────────────────

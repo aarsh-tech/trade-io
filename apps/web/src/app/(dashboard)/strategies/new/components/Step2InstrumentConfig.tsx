@@ -573,13 +573,13 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
               </span>
             </div>
             <select
-              value={form.b15EntryTimeframe || "3min"}
+              value={form.b15EntryTimeframe || "5min"}
               onChange={(e) => set("b15EntryTimeframe", e.target.value)}
               className="flex h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 font-semibold"
             >
-              <option value="3min">3-Minute Candles (Recommended — Optimal Institutional Trap Detection)</option>
-              <option value="1min">1-Minute Candles (High Sensitivity &amp; Fastest Reversal Entry)</option>
-              <option value="5min">5-Minute Candles (Standard Breakout Timeframe)</option>
+              <option value="5min">5-Minute Candles (Recommended — Backtest-Verified ORB &amp; Trap Signals)</option>
+              <option value="3min">3-Minute Candles (Faster Entry)</option>
+              <option value="1min">1-Minute Candles (High Sensitivity)</option>
             </select>
           </div>
         </div>

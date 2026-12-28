@@ -1,6 +1,7 @@
 import { Injectable, ConflictException, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
+import { resolveEffectiveEntitlement } from '../subscription/subscription.plans';
 
 const AUTH_USER_CACHE_TTL_MS = 30_000;
 const AUTH_USER_CACHE_MAX = 1000;
@@ -55,15 +56,37 @@ export class UsersService {
     }
     const user = await this.prisma.user.findUnique({
       where: { id },
-      select: { id: true, email: true, name: true, role: true, isActive: true, twoFaEnabled: true, createdAt: true },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        isActive: true,
+        twoFaEnabled: true,
+        createdAt: true,
+        subscriptionPlan: true,
+        subscriptionStatus: true,
+        subscriptionStartsAt: true,
+        subscriptionExpiresAt: true,
+        maxLiveStrategies: true,
+        allowedStrategies: true,
+        allowLiveTrading: true,
+        allowScanners: true,
+        subscriptionNotes: true,
+        riskAcceptedAt: true,
+      },
     });
     if (!user) throw new NotFoundException('User not found');
+    const enriched = {
+      ...user,
+      entitlement: resolveEffectiveEntitlement(user),
+    };
     if (UsersService.authCache.size >= AUTH_USER_CACHE_MAX) {
       const oldest = UsersService.authCache.keys().next().value;
       if (oldest) UsersService.authCache.delete(oldest);
     }
-    UsersService.authCache.set(id, { user, expiresAt: now + AUTH_USER_CACHE_TTL_MS });
-    return user;
+    UsersService.authCache.set(id, { user: enriched, expiresAt: now + AUTH_USER_CACHE_TTL_MS });
+    return enriched;
   }
 
   async enableTwoFa(userId: string) {

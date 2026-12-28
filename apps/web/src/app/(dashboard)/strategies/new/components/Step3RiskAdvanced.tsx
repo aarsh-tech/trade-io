@@ -29,9 +29,9 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               <p>• <strong className="text-foreground font-semibold">Live Zerodha CPR Engine</strong>: Real-time settlement Pivot, TC, BC, R1/S1, R2/S2. Blocks breakouts running into immediate CPR walls; Wide CPR days restrict to Trap Reversals only.</p>
               <p>• <strong className="text-foreground font-semibold">1-Loss &amp; Done Capital Shield</strong>: Halts strategy immediately after 1 stop-loss hit per day to cap daily drawdown.</p>
               <p>• <strong className="text-foreground font-semibold">The Banker &amp; The Runner Partial Booking</strong>: Books 50% at +1.8R, moves the remaining stop-loss toward entry cost, and lets the remaining 50% trail on EMA/VWAP.</p>
-              <p>• <strong className="text-foreground font-semibold">Midday Dead-Zone Filter (11:45 – 13:00 IST)</strong>: Skips entries during the low-liquidity midday chop zone, reserving capital for high-volume sessions.</p>
-              <p>• <strong className="text-foreground font-semibold">Structural Candle SL</strong>: Placed at the entry candle extreme (45–80 pts on Bank Nifty) rather than the full 200–350 pt opening range extreme.</p>
-              <p>• <strong className="text-foreground font-semibold">Early Breakeven (+0.7R)</strong>: Automatically moves SL toward entry cost when unrealized profit reaches +0.7R.</p>
+              <p>• <strong className="text-foreground font-semibold">Midday Dead-Zone Filter (12:00 – 13:00 IST)</strong>: Skips new entries during the low-liquidity midday chop zone, reserving capital for morning &amp; afternoon trends.</p>
+              <p>• <strong className="text-foreground font-semibold">Adaptive OR-Midpoint &amp; Trap SL</strong>: Places ORB stops at the 15m Opening Range midpoint (instead of 250+ pt full range) and Trap stops beyond the sweep extreme, sized strictly within your ₹ stop-loss budget.</p>
+              <p>• <strong className="text-foreground font-semibold">Profit-Lock Breakeven (+1.2R -&gt; +0.2R)</strong>: Moves SL to +0.2R past entry when unrealized profit reaches +1.2R, letting trades breathe past normal retests while protecting winners.</p>
             </div>
           </div>
 
@@ -165,7 +165,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                     <label className="text-xs font-semibold block mb-1 text-foreground">Dead-Zone Start (IST)</label>
                     <Input
                       type="text"
-                      value={form.b15MiddayDeadZoneStart || "11:45"}
+                      value={form.b15MiddayDeadZoneStart || "12:00"}
                       onChange={(e) => set("b15MiddayDeadZoneStart", e.target.value)}
                       className="font-semibold text-xs h-9 bg-background border-border text-foreground rounded-lg"
                     />
@@ -223,9 +223,9 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               <div className="flex items-center gap-2.5">
                 <Zap className="h-4 w-4 text-warn shrink-0" />
                 <div>
-                  <p className="text-xs font-semibold text-foreground">Early Breakeven Trailing (+0.7R -&gt; COST)</p>
+                  <p className="text-xs font-semibold text-foreground">Profit-Lock Breakeven (+1.2R -&gt; +0.2R)</p>
                   <p className="text-xs text-foreground/75 font-medium mt-0.5">
-                    Moves SL toward entry cost when unrealized profit reaches +0.7R
+                    Moves SL to +0.2R past entry when unrealized profit reaches the trigger R
                   </p>
                 </div>
               </div>
@@ -269,7 +269,7 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                   <div>
                     <label className="text-xs font-semibold block mb-1 text-foreground">Trailing EMA Period</label>
                     <select
-                      value={form.b15TrailingEmaPeriod || "9"}
+                      value={form.b15TrailingEmaPeriod || "15"}
                       onChange={(e) => set("b15TrailingEmaPeriod", e.target.value)}
                       className="flex h-9 w-full rounded-lg border border-border bg-background px-3 py-1 text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-profit/30"
                     >
@@ -393,12 +393,26 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                 step="0.1"
                 min={0.3}
                 max={2.0}
-                value={form.b15BreakevenTriggerR || "0.7"}
+                value={form.b15BreakevenTriggerR || "1.2"}
                 onChange={(e) => set("b15BreakevenTriggerR", e.target.value)}
                 className="font-semibold text-xs bg-background border-border text-foreground rounded-lg h-9"
               />
               <p className="text-xs text-foreground/75 font-medium mt-1">
                 R-multiple to trail to COST
+              </p>
+            </div>
+            <div>
+              <label className="text-xs font-semibold mb-1.5 block text-foreground">Stagnation Exit (min)</label>
+              <Input
+                type="number"
+                min={0}
+                max={180}
+                value={form.b15StagnationMinutes ?? "45"}
+                onChange={(e) => set("b15StagnationMinutes", e.target.value)}
+                className="font-semibold text-xs bg-background border-border text-foreground rounded-lg h-9"
+              />
+              <p className="text-xs text-foreground/75 font-medium mt-1">
+                Exit flat options (0 = off)
               </p>
             </div>
           </div>

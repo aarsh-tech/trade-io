@@ -12,6 +12,7 @@ import { sendAlert } from '../common/utils/alert';
 import { buildDailySummary, readSignalRows } from './daily-summary';
 import { getIstDateStr } from './emavwap-signals';
 import { istDayStart } from './position-recovery';
+import { SubscriptionService } from '../subscription/subscription.service';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -85,6 +86,7 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
     private readonly stockIronCondorEngine: StockIronCondorEngine,
     @Inject(forwardRef(() => RiskService))
     private readonly riskService: RiskService,
+    private readonly subscriptionService: SubscriptionService,
   ) { }
 
   onModuleInit() {
@@ -439,6 +441,21 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
         if (user?.killSwitchActive) {
           this.logger.warn(`Auto-start: ${strategy.name} — Kill Switch is ACTIVE for user ${strategy.userId}. Skipped for safety.`);
           continue;
+        }
+
+        // Enforce subscription entitlement only on fresh auto-start (still allow boot recovery if strategy.isActive was true so open positions are never orphaned!)
+        if (!strategy.isActive) {
+          try {
+            await this.subscriptionService.assertCanStartStrategy(
+              strategy.userId,
+              strategy.id,
+              strategy.type as any,
+              Boolean(strategy.isPaperTrade),
+            );
+          } catch (subErr: any) {
+            this.logger.warn(`Auto-start: ${strategy.name} skipped — ${subErr?.message || 'subscription inactive'}`);
+            continue;
+          }
         }
 
         try {

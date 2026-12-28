@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateStrategyDto, UpdateStrategyDto } from './dto/strategy.dto';
 import { assertValidStrategyConfig } from './strategy-config.validator';
 import { isFnoSymbol, legCharges, orderBrokerage, segmentOf } from '../orders/charges';
+import { SubscriptionService } from '../subscription/subscription.service';
 
 /** One shared IST `YYYY-MM-DD` formatter. Building an Intl.DateTimeFormat per call (per candle / per instrument) costs
  *  ~1 ms and ~30 MB of native memory per 1,000 calls, enough to push the process past PM2's memory-restart limit. */
@@ -14,7 +15,10 @@ const IST_DATE_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata'
 
 @Injectable()
 export class StrategyService {
-  constructor(private prisma: PrismaService) { }
+  constructor(
+    private prisma: PrismaService,
+    private subscription: SubscriptionService,
+  ) { }
 
   // Orphaned RUNNING executions are reconciled by MarketSchedulerService.reconcileOnBoot(),
   // which resumes active strategies instead of blanket-stopping them.
@@ -121,6 +125,8 @@ export class StrategyService {
 
   async create(userId: string, dto: CreateStrategyDto) {
     assertValidStrategyConfig(dto.type, dto.config);
+    const isPaperTrade = dto.isPaperTrade !== undefined ? dto.isPaperTrade : true;
+    await this.subscription.assertCanCreateStrategy(userId, dto.type as any, isPaperTrade);
     let validBrokerAccountId: string | null = null;
     if (dto.brokerAccountId) {
       const brokerAccount = await this.prisma.brokerAccount.findFirst({
@@ -139,14 +145,19 @@ export class StrategyService {
         config: dto.config,
         brokerAccountId: validBrokerAccountId,
         isActive: false,
-        isPaperTrade: dto.isPaperTrade !== undefined ? dto.isPaperTrade : true,
+        isPaperTrade,
       },
     });
   }
 
   async update(userId: string, id: string, dto: UpdateStrategyDto) {
     const existing = await this.assertOwner(userId, id);
-    if (dto.config) assertValidStrategyConfig(dto.type ?? existing.type, dto.config);
+    const nextType = (dto.type ?? existing.type) as any;
+    const nextPaper = dto.isPaperTrade !== undefined ? dto.isPaperTrade : existing.isPaperTrade;
+    if (dto.type || dto.isPaperTrade !== undefined) {
+      await this.subscription.assertCanUpdateStrategy(userId, nextType, nextPaper);
+    }
+    if (dto.config) assertValidStrategyConfig(nextType, dto.config);
     let validBrokerAccountId: string | null | undefined = undefined;
     if (dto.brokerAccountId !== undefined) {
       if (dto.brokerAccountId) {
@@ -190,7 +201,15 @@ export class StrategyService {
   }
 
   async setAutoStart(userId: string, id: string, autoStart: boolean) {
-    await this.assertOwner(userId, id);
+    const existing = await this.assertOwner(userId, id);
+    if (autoStart) {
+      await this.subscription.assertCanStartStrategy(
+        userId,
+        existing.id,
+        existing.type as any,
+        existing.isPaperTrade,
+      );
+    }
     return this.prisma.strategy.update({
       where: { id },
       data: { autoStart } as any,

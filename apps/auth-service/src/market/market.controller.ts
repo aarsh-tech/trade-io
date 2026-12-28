@@ -10,6 +10,7 @@ import { ExecuteRadarOrderDto, InPlayRadarService } from './in-play-radar.servic
 import { OiBuildupService } from './oi-buildup.service';
 import { OrderBlockService } from './order-blocks.service';
 import { getMarketSessionInfo } from './market-calendar';
+import { SubscriptionService } from '../subscription/subscription.service';
 
 @ApiTags('Market')
 @Controller('market')
@@ -22,6 +23,7 @@ export class MarketController {
     private readonly inPlayRadar: InPlayRadarService,
     private readonly oiBuildup: OiBuildupService,
     private readonly orderBlocks: OrderBlockService,
+    private readonly subscriptionService: SubscriptionService,
   ) { }
 
   @Get('ohl-stocks')
@@ -34,6 +36,7 @@ export class MarketController {
     @Query('filter') filter: string = 'all',
     @Request() req: any,
   ) {
+    if (req.user?.id) await this.subscriptionService.assertCanUseScanners(req.user.id);
     const tolNum = parseFloat(tolerance) || 0.05;
     const data = await this.ohlScannerService.scan(requireUserId(req), universe, tolNum, filter);
     return { success: true, data };
@@ -41,25 +44,29 @@ export class MarketController {
 
   @Get('in-play-radar')
   @ApiOperation({ summary: 'Live In-Play Confluence Radar (ORB + OI confluence) and Missed/Secondary FADE setups with dynamic ATR SL levels' })
-  getInPlayRadar() {
+  async getInPlayRadar(@Request() req: any) {
+    await this.subscriptionService.assertCanUseScanners(req.user.id);
     return { success: true, data: this.inPlayRadar.getBoard() };
   }
 
   @Post('in-play-radar/execute')
   @ApiOperation({ summary: 'Execute a risk-sized manual MIS market order and auto-arm broker SL + target' })
   async executeInPlayRadar(@Request() req: any, @Body() body: ExecuteRadarOrderDto) {
+    await this.subscriptionService.assertCanUseScanners(req.user.id);
     return { success: true, data: await this.inPlayRadar.executeBracket(req.user.id, body) };
   }
 
   @Get('oi-buildup')
   @ApiOperation({ summary: 'Live futures OI build-up of every F&O stock vs yesterday and the last 15 min (refreshed each minute)' })
-  getOiBuildup() {
+  async getOiBuildup(@Request() req: any) {
+    await this.subscriptionService.assertCanUseScanners(req.user.id);
     return { success: true, data: this.oiBuildup.getBoard() };
   }
 
   @Get('order-blocks')
   @ApiOperation({ summary: 'F&O stocks at or near an unbroken order block (5m / 15m / daily); candles rescanned every 15 min, prices each minute' })
-  getOrderBlocks() {
+  async getOrderBlocks(@Request() req: any) {
+    await this.subscriptionService.assertCanUseScanners(req.user.id);
     return { success: true, data: this.orderBlocks.getBoard() };
   }
 

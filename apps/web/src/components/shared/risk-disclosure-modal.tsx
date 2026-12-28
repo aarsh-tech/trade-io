@@ -17,6 +17,8 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
+import Link from "next/link";
+import { subscriptionApi } from "@/lib/api";
 
 export const RISK_DISCLOSURE_ACCEPTED_KEY = "tradeio_risk_disclosure_accepted";
 export const RISK_DISCLOSURE_DATE_KEY = "tradeio_risk_disclosure_accepted_date";
@@ -90,6 +92,7 @@ export function RiskDisclosureModal() {
       sessionStorage.removeItem(RISK_DISCLOSURE_LOGIN_FLAG);
     }
 
+    subscriptionApi.acknowledgeRisk().catch(() => {});
     setIsOpen(false);
     toast.success("Risk disclosures acknowledged", {
       description: "Trade responsibly with disciplined stop-loss risk management.",
@@ -255,7 +258,10 @@ export function RiskDisclosureModal() {
         {/* Modal Action Footer */}
         <div className="px-5 sm:px-6 py-3.5 bg-muted/50 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
           <span className="text-[11px] text-muted-foreground hidden sm:inline">
-            Mandatory acknowledgment pursuant to SEBI circulars
+            Mandatory acknowledgment pursuant to SEBI circulars &middot;{" "}
+            <Link href="/policies" onClick={() => setIsOpen(false)} className="text-primary underline">
+              Full Policy &amp; Terms
+            </Link>
           </span>
           <Button
             type="button"

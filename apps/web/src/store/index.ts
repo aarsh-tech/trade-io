@@ -1,6 +1,23 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
+export interface UserEntitlement {
+  plan: "FREE" | "PAPER" | "SINGLE_STRATEGY" | "PRO" | "ELITE" | "UNLIMITED";
+  planName: string;
+  status: "ACTIVE" | "TRIAL" | "EXPIRED" | "CANCELLED";
+  isActive: boolean;
+  isOwnerBypass: boolean;
+  allowLiveTrading: boolean;
+  allowScanners: boolean;
+  maxLiveStrategies: number;
+  allowedStrategies: string[];
+  startsAt: string | null;
+  expiresAt: string | null;
+  daysRemaining: number | null;
+  riskAcceptedAt: string | null;
+  notes: string | null;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -8,6 +25,7 @@ export interface User {
   role?: "ADMIN" | "USER";
   isActive?: boolean;
   twoFaEnabled: boolean;
+  entitlement?: UserEntitlement;
 }
 
 interface AuthStore {

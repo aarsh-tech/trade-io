@@ -17,6 +17,8 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '@prisma/client';
 import { AdminService } from './admin.service';
+import { SubscriptionService } from '../subscription/subscription.service';
+import { UpdateUserSubscriptionDto } from '../subscription/dto/subscription.dto';
 import {
   CreateUserDto,
   UpdateUserStatusDto,
@@ -30,7 +32,10 @@ import {
 @Roles(Role.ADMIN)
 @ApiBearerAuth()
 export class AdminController {
-  constructor(private readonly adminService: AdminService) { }
+  constructor(
+    private readonly adminService: AdminService,
+    private readonly subscriptionService: SubscriptionService,
+  ) { }
 
   @Get('users')
   @ApiOperation({ summary: 'List all users and session statistics (Admin only)' })
@@ -65,6 +70,16 @@ export class AdminController {
     @Body() dto: UpdateUserRoleDto,
   ) {
     const data = await this.adminService.updateRole(id, dto.role, req.user.id);
+    return { success: true, data };
+  }
+
+  @Patch('users/:id/subscription')
+  @ApiOperation({ summary: 'Assign or update a user subscription plan & allowed strategies (Admin only)' })
+  async updateSubscription(
+    @Param('id') id: string,
+    @Body() dto: UpdateUserSubscriptionDto,
+  ) {
+    const data = await this.subscriptionService.adminUpdateSubscription(id, dto);
     return { success: true, data };
   }
 

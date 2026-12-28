@@ -17,6 +17,22 @@ enum Role {
   USER
 }
 
+enum SubscriptionPlan {
+  FREE
+  PAPER
+  SINGLE_STRATEGY
+  PRO
+  ELITE
+  UNLIMITED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  TRIAL
+  EXPIRED
+  CANCELLED
+}
+
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
@@ -30,6 +46,18 @@ model User {
   resetExpires DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+
+  // Subscription & Per-Strategy Entitlements
+  subscriptionPlan       SubscriptionPlan   @default(PAPER)
+  subscriptionStatus     SubscriptionStatus @default(ACTIVE)
+  subscriptionStartsAt   DateTime?
+  subscriptionExpiresAt  DateTime?
+  maxLiveStrategies      Int                @default(0)
+  allowedStrategies      StrategyType[]     @default([])
+  allowLiveTrading       Boolean            @default(false)
+  allowScanners          Boolean            @default(true)
+  subscriptionNotes      String?
+  riskAcceptedAt         DateTime?
 
   // RMS & Trading Safety Settings
   maxDailyLoss          Float?    @default(5000)
@@ -90,6 +118,7 @@ enum BrokerType {
   ZERODHA
   ANGEL
   UPSTOX
+  FYERS
   FIVEPAISA
   ALICEBLUE
 }

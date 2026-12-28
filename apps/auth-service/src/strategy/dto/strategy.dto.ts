@@ -79,6 +79,11 @@ export interface Breakout15MinConfig {
   enableParabolicVwapLock?: boolean;         // Lock profits using VWAP when trade goes parabolic (>2.5% gain or +2R) (default: true)
   enableTwoCandleEmaConfirmation?: boolean;  // Require 2nd candle confirmation before exiting on EMA to prevent shakeouts (default: true)
   enableTrendReEntry?: boolean;              // Allow 1 trend continuation re-entry if price reclaims EMA with volume (default: true)
+  allowExpiryDay?: boolean;                  // Trade 0-DTE same-day expiring options (default: false -> rolls to next expiry)
+  adxThreshold?: number;                     // Min ADX(14) for trend ORB entries (default: 22)
+  adxMaxTrap?: number;                       // Max ADX(14) for trap reversal entries (default: 25)
+  maxOrAtrRatio?: number;                    // Max 15m Opening Range / Daily ATR14 ratio (default: 0.55)
+  stagnationMinutes?: number;                // Exit flat option trades stuck near entry after N min (default: 0 = off)
 }
 
 export interface EmaVwapCrossoverConfig {

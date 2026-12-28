@@ -88,7 +88,7 @@ export const STRATEGY_TYPES: StrategyTypeMeta[] = [
       instrumentType: "INDEX",
       product: "MIS",
       lots: "1",
-      targetRs: "1500",
+      targetRs: "2000",
       stopLossRs: "1000",
       maxTradesPerDay: "2",
     },
@@ -189,8 +189,8 @@ export const PRESET_LEVELS: PresetLevel[] = ["Conservative", "Balanced", "Aggres
 type P = Partial<StrategyFormState>;
 const PRESETS: Record<string, Record<PresetLevel, P>> = {
   BREAKOUT_15MIN: {
-    Conservative: { stopLossRs: "500", targetRs: "1000", maxTradesPerDay: "1", b15MaxLossesPerDay: "1" },
-    Balanced: { stopLossRs: "1000", targetRs: "1500", maxTradesPerDay: "2", b15MaxLossesPerDay: "1" },
+    Conservative: { stopLossRs: "650", targetRs: "1300", maxTradesPerDay: "1", b15MaxLossesPerDay: "1" },
+    Balanced: { stopLossRs: "1000", targetRs: "2000", maxTradesPerDay: "2", b15MaxLossesPerDay: "1" },
     Aggressive: { stopLossRs: "1500", targetRs: "3000", maxTradesPerDay: "3", b15MaxLossesPerDay: "2" },
   },
   EMA_VWAP_CROSSOVER: {

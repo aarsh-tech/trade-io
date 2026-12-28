@@ -4,6 +4,7 @@ import {
   BookOpen,
   Boxes,
   ClipboardList,
+  CreditCard,
   Crosshair,
   LayoutDashboard,
   Layers,
@@ -63,6 +64,7 @@ export const NAV_GROUPS: NavGroup[] = [
     title: "Reports",
     items: [
       { href: "/ledger", label: "P&L Ledger", icon: BookOpen },
+      { href: "/subscription", label: "Plan & Access", icon: CreditCard },
       { href: "/settings", label: "Settings", icon: Settings },
     ],
   },

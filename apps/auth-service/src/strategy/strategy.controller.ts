@@ -14,6 +14,7 @@ import { MarketSchedulerService } from './market-scheduler.service';
 import { CreateStrategyDto, UpdateStrategyDto } from './dto/strategy.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { OrdersService } from '../orders/orders.service';
+import { SubscriptionService } from '../subscription/subscription.service';
 
 @ApiTags('Strategies')
 @Controller('strategies')
@@ -30,6 +31,7 @@ export class StrategyController {
     private readonly scheduler: MarketSchedulerService,
     private readonly prisma: PrismaService,
     private readonly ordersService: OrdersService,
+    private readonly subscriptionService: SubscriptionService,
   ) { }
 
   @Get()
@@ -101,6 +103,12 @@ export class StrategyController {
     }
 
     const strategy = await this.strategyService.get(req.user.id, id);
+    await this.subscriptionService.assertCanStartStrategy(
+      req.user.id,
+      strategy.id,
+      strategy.type as any,
+      Boolean(strategy.isPaperTrade),
+    );
     const engine = this.getEngine(strategy.type);
     const result = await engine.start(id);
     return { success: true, data: result };

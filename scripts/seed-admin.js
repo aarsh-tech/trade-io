@@ -25,6 +25,11 @@ async function main() {
       role: 'ADMIN',
       isActive: true,
       name,
+      subscriptionPlan: 'UNLIMITED',
+      subscriptionStatus: 'ACTIVE',
+      maxLiveStrategies: -1,
+      allowLiveTrading: true,
+      allowScanners: true,
     },
     create: {
       email,
@@ -32,6 +37,11 @@ async function main() {
       passwordHash,
       role: 'ADMIN',
       isActive: true,
+      subscriptionPlan: 'UNLIMITED',
+      subscriptionStatus: 'ACTIVE',
+      maxLiveStrategies: -1,
+      allowLiveTrading: true,
+      allowScanners: true,
     },
     select: {
       id: true,

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
-import { useAuthStore } from "@/store";
+import { useAuthStore, type UserEntitlement } from "@/store";
 import { adminApi } from "@/lib/api";
 import { toast } from "sonner";
 import Link from "next/link";
@@ -22,6 +22,7 @@ import {
   Check,
   Copy,
   AlertTriangle,
+  CreditCard,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import {
@@ -47,7 +48,25 @@ interface AdminUser {
   strategiesCount: number;
   hasActiveSession: boolean;
   lastActiveAt: string | null;
+  entitlement?: UserEntitlement;
 }
+
+const PLAN_OPTIONS = [
+  { id: "PAPER", label: "Starter Paper (₹499/mo)", maxLive: 0, live: false, scanners: true },
+  { id: "SINGLE_STRATEGY", label: "Single Strategy (₹999/mo)", maxLive: 1, live: true, scanners: true },
+  { id: "PRO", label: "Pro Multi-Strategy (₹1,499/mo)", maxLive: 2, live: true, scanners: true },
+  { id: "ELITE", label: "Elite Scale (₹2,499/mo)", maxLive: 5, live: true, scanners: true },
+  { id: "UNLIMITED", label: "Owner Unlimited (Full)", maxLive: -1, live: true, scanners: true },
+  { id: "FREE", label: "Free Trial (Paper Only)", maxLive: 0, live: false, scanners: false },
+] as const;
+
+const STRATEGY_CHOICES = [
+  { id: "BREAKOUT_15MIN", label: "15-Min Index Breakout" },
+  { id: "STOCKS_IN_PLAY", label: "Stocks-in-Play (Fade / ORB)" },
+  { id: "EMA_VWAP_CROSSOVER", label: "Intraday Stock Picker" },
+  { id: "NIFTY_OPTIONS_SCALPER", label: "Index Option Chain Scalper" },
+  { id: "STOCK_IRON_CONDOR", label: "Stock Iron Condor" },
+] as const;
 
 interface AdminStats {
   totalUsers: number;
@@ -90,6 +109,29 @@ export default function AdminUsersPage() {
   const [resetModalUser, setResetModalUser] = useState<AdminUser | null>(null);
   const [customNewPass, setCustomNewPass] = useState("");
   const [generatedPassResult, setGeneratedPassResult] = useState<string | null>(null);
+
+  // Subscription / Access Modal
+  const [subModalUser, setSubModalUser] = useState<AdminUser | null>(null);
+  const [subForm, setSubForm] = useState<{
+    plan: "FREE" | "PAPER" | "SINGLE_STRATEGY" | "PRO" | "ELITE" | "UNLIMITED";
+    status: "ACTIVE" | "TRIAL" | "EXPIRED" | "CANCELLED";
+    durationDays: string;
+    maxLiveStrategies: string;
+    allowedStrategies: string[];
+    allowLiveTrading: boolean;
+    allowScanners: boolean;
+    notes: string;
+  }>({
+    plan: "SINGLE_STRATEGY",
+    status: "ACTIVE",
+    durationDays: "30",
+    maxLiveStrategies: "1",
+    allowedStrategies: ["BREAKOUT_15MIN"],
+    allowLiveTrading: true,
+    allowScanners: true,
+    notes: "",
+  });
+  const [savingSub, setSavingSub] = useState(false);
 
   // Confirm Action Dialogs
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -305,6 +347,49 @@ export default function AdminUsersPage() {
     }
   }
 
+  function openSubscriptionModal(target: AdminUser) {
+    const ent = target.entitlement;
+    setSubModalUser(target);
+    setSubForm({
+      plan: ent?.plan ?? "PAPER",
+      status: ent?.status ?? "ACTIVE",
+      durationDays: ent?.daysRemaining && ent.daysRemaining > 0 ? String(ent.daysRemaining) : "30",
+      maxLiveStrategies: String(ent?.maxLiveStrategies ?? 0),
+      allowedStrategies: ent?.allowedStrategies ? [...ent.allowedStrategies] : [],
+      allowLiveTrading: ent?.allowLiveTrading ?? false,
+      allowScanners: ent?.allowScanners ?? true,
+      notes: ent?.notes ?? "",
+    });
+  }
+
+  async function handleSaveSubscription(e: React.FormEvent) {
+    e.preventDefault();
+    if (!subModalUser) return;
+    setSavingSub(true);
+    try {
+      const days = parseInt(subForm.durationDays, 10);
+      await adminApi.updateSubscription(subModalUser.id, {
+        plan: subForm.plan,
+        status: subForm.status,
+        durationDays: subForm.plan === "UNLIMITED" || subForm.plan === "FREE" ? undefined : (Number.isFinite(days) && days > 0 ? days : 30),
+        maxLiveStrategies: parseInt(subForm.maxLiveStrategies, 10) || 0,
+        allowedStrategies: subForm.allowedStrategies,
+        allowLiveTrading: subForm.allowLiveTrading,
+        allowScanners: subForm.allowScanners,
+        notes: subForm.notes.trim() || null,
+      });
+      toast.success(`Updated subscription for ${subModalUser.name}`);
+      setSubModalUser(null);
+      fetchUsers();
+    } catch (err: any) {
+      toast.error("Failed to update subscription", {
+        description: err?.response?.data?.message || err.message,
+      });
+    } finally {
+      setSavingSub(false);
+    }
+  }
+
   // Filtered dataset for DataTable
   const filteredUsers = useMemo(() => {
     return users.filter((u) => {
@@ -425,6 +510,38 @@ export default function AdminUsersPage() {
         },
       },
       {
+        id: "subscription",
+        header: "Plan & Access",
+        cell: ({ row }) => {
+          const ent = row.original.entitlement;
+          if (!ent) return <span className="text-[11px] text-muted-foreground">-</span>;
+          return (
+            <div className="space-y-0.5 text-[11px]">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`font-semibold px-2 py-0.5 rounded-full border text-[10px] ${
+                    ent.isOwnerBypass || ent.plan === "UNLIMITED"
+                      ? "bg-brand-subtle text-accent-foreground border-primary/30"
+                      : ent.isActive
+                        ? "bg-profit-subtle text-profit border-profit/30"
+                        : "bg-loss-subtle text-loss border-loss/30"
+                  }`}
+                >
+                  {ent.planName}
+                </span>
+              </div>
+              <p className="text-[10px] text-muted-foreground">
+                {ent.isOwnerBypass || ent.plan === "UNLIMITED"
+                  ? "All strategies · Never expires"
+                  : ent.expiresAt
+                    ? `${ent.status} · ${ent.daysRemaining ?? 0}d left`
+                    : `${ent.status} · No expiry`}
+              </p>
+            </div>
+          );
+        },
+      },
+      {
         id: "resources",
         header: "Resources",
         cell: ({ row }) => {
@@ -449,6 +566,16 @@ export default function AdminUsersPage() {
           const isSelf = u.id === currentUser?.id;
           return (
             <div className="flex items-center justify-end gap-1.5">
+              {/* Manage Subscription */}
+              <button
+                type="button"
+                onClick={() => openSubscriptionModal(u)}
+                className="p-1.5 rounded-lg border border-border hover:bg-brand-subtle hover:text-accent-foreground text-foreground/75 transition-colors"
+                title="Manage Plan & Strategy Access"
+              >
+                <CreditCard className="h-3.5 w-3.5" />
+              </button>
+
               {/* Toggle Status */}
               <button
                 type="button"
@@ -951,6 +1078,173 @@ export default function AdminUsersPage() {
               </DialogFooter>
             </form>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ─── Modal 3: Manage Subscription & Strategy Access ─── */}
+      <Dialog open={Boolean(subModalUser)} onOpenChange={(open) => !open && setSubModalUser(null)}>
+        <DialogContent className="sm:max-w-lg p-6 max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <div className="flex items-center gap-2 text-primary mb-1">
+              <CreditCard className="h-5 w-5" />
+              <DialogTitle className="text-lg font-semibold text-foreground">
+                Manage Plan &amp; Strategy Access
+              </DialogTitle>
+            </div>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Configure monthly subscription, duration, and allowed live strategies for{" "}
+              <strong className="text-foreground">{subModalUser?.email}</strong>.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSaveSubscription} className="space-y-4 py-2 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-foreground/80 mb-1">Plan Tier</label>
+                <select
+                  value={subForm.plan}
+                  onChange={(e) => {
+                    const nextPlan = e.target.value as typeof subForm.plan;
+                    const preset = PLAN_OPTIONS.find((p) => p.id === nextPlan);
+                    setSubForm((prev) => ({
+                      ...prev,
+                      plan: nextPlan,
+                      maxLiveStrategies: String(preset?.maxLive ?? 0),
+                      allowLiveTrading: preset?.live ?? false,
+                      allowScanners: preset?.scanners ?? true,
+                      allowedStrategies: nextPlan === "UNLIMITED" ? [] : prev.allowedStrategies,
+                    }));
+                  }}
+                  className="w-full px-3 py-2 bg-muted/50 border border-border rounded-lg"
+                >
+                  {PLAN_OPTIONS.map((p) => (
+                    <option key={p.id} value={p.id}>{p.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-foreground/80 mb-1">Status</label>
+                <select
+                  value={subForm.status}
+                  onChange={(e) => setSubForm((prev) => ({ ...prev, status: e.target.value as any }))}
+                  className="w-full px-3 py-2 bg-muted/50 border border-border rounded-lg"
+                >
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="TRIAL">TRIAL</option>
+                  <option value="EXPIRED">EXPIRED</option>
+                  <option value="CANCELLED">CANCELLED</option>
+                </select>
+              </div>
+            </div>
+
+            {subForm.plan !== "UNLIMITED" && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-foreground/80 mb-1">Validity (Days from today)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={3650}
+                    value={subForm.durationDays}
+                    onChange={(e) => setSubForm((prev) => ({ ...prev, durationDays: e.target.value }))}
+                    className="w-full px-3 py-2 bg-muted/50 border border-border rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-foreground/80 mb-1">Max Live Slots (-1 = Unlimited)</label>
+                  <input
+                    type="number"
+                    min={-1}
+                    max={50}
+                    value={subForm.maxLiveStrategies}
+                    onChange={(e) => setSubForm((prev) => ({ ...prev, maxLiveStrategies: e.target.value }))}
+                    className="w-full px-3 py-2 bg-muted/50 border border-border rounded-lg"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-4 pt-1">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={subForm.allowLiveTrading}
+                  onChange={(e) => setSubForm((prev) => ({ ...prev, allowLiveTrading: e.target.checked }))}
+                  className="h-4 w-4 accent-primary"
+                />
+                <span className="font-semibold">Allow Live Execution</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={subForm.allowScanners}
+                  onChange={(e) => setSubForm((prev) => ({ ...prev, allowScanners: e.target.checked }))}
+                  className="h-4 w-4 accent-primary"
+                />
+                <span className="font-semibold">Allow Market Scanners</span>
+              </label>
+            </div>
+
+            {subForm.plan !== "UNLIMITED" && (
+              <div className="space-y-1.5">
+                <label className="block font-semibold text-foreground/80">
+                  Allowed Live Strategies <span className="font-normal text-muted-foreground">(Uncheck all = all enabled by plan)</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg border border-border bg-muted/20 p-3">
+                  {STRATEGY_CHOICES.map((st) => {
+                    const checked = subForm.allowedStrategies.includes(st.id);
+                    return (
+                      <label key={st.id} className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setSubForm((prev) => ({
+                              ...prev,
+                              allowedStrategies: e.target.checked
+                                ? [...prev.allowedStrategies, st.id]
+                                : prev.allowedStrategies.filter((x) => x !== st.id),
+                            }))
+                          }
+                          className="h-3.5 w-3.5 accent-primary"
+                        />
+                        <span>{st.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="block font-semibold text-foreground/80 mb-1">Admin / Billing Notes</label>
+              <input
+                type="text"
+                placeholder="e.g. UPI Ref # / Single-strategy NIFTY breakout month 1"
+                value={subForm.notes}
+                onChange={(e) => setSubForm((prev) => ({ ...prev, notes: e.target.value }))}
+                className="w-full px-3 py-2 bg-muted/50 border border-border rounded-lg"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <button
+                type="button"
+                onClick={() => setSubModalUser(null)}
+                className="px-4 py-2 font-semibold text-foreground/75 hover:bg-muted rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingSub}
+                className="px-4 py-2 font-semibold bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg disabled:opacity-50"
+              >
+                {savingSub ? "Saving..." : "Save Subscription"}
+              </button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 

@@ -1,17 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Plug, Plus, X, CheckCircle2, RefreshCcw, Trash2, ExternalLink } from "lucide-react";
+import { Plug, Plus, X, CheckCircle2, RefreshCcw, Trash2, Server, Copy, Check, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import Link from "next/link";
 
 import { useBrokers } from "@/hooks/useBrokers";
+import { subscriptionApi } from "@/lib/api";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 
 const BROKERS_CONFIG = [
@@ -25,6 +26,17 @@ export default function BrokersPage() {
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [selectedBroker, setSelectedBroker] = useState<typeof BROKERS_CONFIG[0] | null>(null);
   const [form, setForm] = useState({ apiKey: "", apiSecret: "", clientId: "", password: "", totpSecret: "" });
+  const [serverStaticIp, setServerStaticIp] = useState("15.135.45.92");
+  const [copiedIp, setCopiedIp] = useState(false);
+
+  useEffect(() => {
+    subscriptionApi
+      .plans()
+      .then((res) => {
+        if (res.data?.data?.serverStaticIp) setServerStaticIp(res.data.data.serverStaticIp);
+      })
+      .catch(() => {});
+  }, []);
 
   function openConnect(broker: typeof BROKERS_CONFIG[0]) {
     setSelectedBroker(broker);
@@ -199,6 +211,40 @@ export default function BrokersPage() {
           })}
         </div>
       </div>
+
+      {/* Static IP Onboarding Box */}
+      <Card className="border-primary/30 bg-brand-subtle/20">
+        <CardContent className="py-4 px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <Server className="h-4 w-4 text-primary" />
+              Kite Connect Static IP (Client Setup)
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed max-w-2xl">
+              Zerodha restricts each Kite Connect App to 1 Primary Static IP. Multiple users can all whitelist our cloud execution IP below in{" "}
+              <strong className="text-foreground">developers.kite.trade &rarr; App Settings &rarr; IP Whitelist</strong> — you do not need a home static IP.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 bg-card border border-border rounded-lg px-3 py-2">
+            <code className="font-mono text-xs sm:text-sm font-semibold text-foreground">{serverStaticIp}</code>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                navigator.clipboard.writeText(serverStaticIp);
+                setCopiedIp(true);
+                toast.success("Static IP copied");
+                setTimeout(() => setCopiedIp(false), 2000);
+              }}
+              className="h-7 px-2.5 gap-1 text-xs"
+            >
+              {copiedIp ? <Check className="h-3.5 w-3.5 text-profit" /> : <Copy className="h-3.5 w-3.5" />}
+              {copiedIp ? "Copied" : "Copy IP"}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Connect modal */}
       <Dialog open={showModal} onOpenChange={setShowModal}>

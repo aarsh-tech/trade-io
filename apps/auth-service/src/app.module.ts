@@ -13,6 +13,7 @@ import { SwingScannerModule } from './swing-scanner/swing-scanner.module';
 import { OrdersModule } from './orders/orders.module';
 import { AdminModule } from './admin/admin.module';
 import { RiskModule } from './risk/risk.module';
+import { SubscriptionModule } from './subscription/subscription.module';
 import { HealthController } from './health/health.controller';
 
 @Module({
@@ -22,6 +23,7 @@ import { HealthController } from './health/health.controller';
     PrismaModule,
     UsersModule,
     AuthModule,
+    SubscriptionModule,
     AdminModule,
     BrokersModule,
     MarketModule,

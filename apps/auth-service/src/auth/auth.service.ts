@@ -11,6 +11,7 @@ import * as QRCode from 'qrcode';
 import { UsersService } from '../users/users.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RegisterDto, LoginDto } from './dto/auth.dto';
+import { resolveEffectiveEntitlement } from '../subscription/subscription.plans';
 import { randomBytes } from 'crypto';
 import * as bcrypt from 'bcryptjs';
 
@@ -65,6 +66,7 @@ export class AuthService {
         role: user.role,
         isActive: user.isActive,
         twoFaEnabled: user.twoFaEnabled,
+        entitlement: resolveEffectiveEntitlement(user),
       },
       ...tokens,
     };

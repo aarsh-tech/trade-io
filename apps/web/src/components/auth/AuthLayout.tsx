@@ -69,7 +69,10 @@ export function AuthLayout({
           </p>
         )}
         <p className="text-xs text-muted-foreground">
-          Private algorithmic trading workspace
+          Private algorithmic trading workspace &middot;{" "}
+          <Link href="/policies#no-guaranteed-returns" className="underline hover:text-foreground">
+            No Guaranteed Returns &amp; Risk Policy
+          </Link>
         </p>
       </div>
     </main>

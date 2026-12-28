@@ -132,7 +132,7 @@ export function ConfigTab({ ctx }: { ctx: DetailCtx }) {
       { label: "Breakout retest", ...toggle(cfg.enableRetestConfirmation, "body >= 40%") },
       { label: "CPR trend-day filter", ...toggle(cfg.enableCprFilter, `narrow CPR < ${cfg.cprNarrowThresholdPct ?? 0.18}%`) },
       { label: "CPR support / resistance", ...toggle(cfg.enableCprSupportResistance) },
-      { label: "Midday chop filter", ...toggle(cfg.enableMiddayChopFilter, `${cfg.middayDeadZoneStart ?? "11:45"} to ${cfg.middayDeadZoneEnd ?? "13:00"}`) },
+      { label: "Midday chop filter", ...toggle(cfg.enableMiddayChopFilter, `${cfg.middayDeadZoneStart ?? "12:00"} to ${cfg.middayDeadZoneEnd ?? "13:00"}`) },
     );
   }
   if (isEmaVwap) {
@@ -247,14 +247,14 @@ export function ConfigTab({ ctx }: { ctx: DetailCtx }) {
           ? { value: "Half at the first target, runner exits on a 15-EMA candle close" }
           : { value: undefined }),
     },
-    { label: "Breakeven lock", value: is15Min ? `At +${cfg.breakevenTriggerR ?? 0.7}R` : undefined },
-    { label: "Structural candle SL", ...(is15Min ? toggle(cfg.useStructuralCandleSl, "tight 45 to 80 pt risk") : { value: undefined }) },
-    { label: "Stagnation exit", value: isEmaVwap ? stagnationText(cfg.stagnationMinutes) : undefined },
+    { label: "Breakeven lock", value: is15Min ? `At +${cfg.breakevenTriggerR ?? 1.2}R` : undefined },
+    { label: "Structural candle SL", ...(is15Min ? toggle(cfg.useStructuralCandleSl, "OR-midpoint / sweep SL") : { value: undefined }) },
+    { label: "Stagnation exit", value: isEmaVwap ? stagnationText(cfg.stagnationMinutes) : is15Min ? (Number(cfg.stagnationMinutes ?? 45) === 0 ? "Off" : `Closes flat options (±0.35R) after ${cfg.stagnationMinutes ?? 45} min`) : undefined },
     { label: "Profit lock", ...(isEmaVwap && !cfg.exitExactAtTarget && (cfg.targetMode ?? "EMA") === "EMA" ? toggle(cfg.profitLock, "+1.5R → stop +0.5R, +3R → stop +2R") : { value: undefined }) },
     { label: "Slow trail", ...(isEmaVwap && !cfg.exitExactAtTarget && (cfg.targetMode ?? "EMA") === "EMA" ? toggle(cfg.slowTrail, "after +1.5R, exit on the 40-EMA") : { value: undefined }) },
     { label: "Min day move", value: isEmaVwap ? (cfg.minDayMovePct === undefined || cfg.minDayMovePct === null ? "1.5% past prev close" : Number(cfg.minDayMovePct) > 0 ? `${Number(cfg.minDayMovePct)}% past prev close` : "Off") : undefined },
     { label: "Max stop distance", value: isEmaVwap ? `${Number(cfg.maxStopPct) > 0 ? Number(cfg.maxStopPct) : 1.2}% of entry` : undefined },
-    { label: "Auto square-off", value: isEmaVwap || strategy.type === "STOCKS_IN_PLAY" ? "15:05 IST" : "15:15 IST" },
+    { label: "Auto square-off", value: isEmaVwap || is15Min || strategy.type === "STOCKS_IN_PLAY" ? "15:05 IST" : "15:15 IST" },
   ];
 
   return (

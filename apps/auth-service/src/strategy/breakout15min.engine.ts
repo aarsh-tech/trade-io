@@ -1,28 +1,59 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { BrokerClientFactory } from '../brokers/broker-client.factory';
-import { withKiteRetry } from '../brokers/kite-errors';
-import { Breakout15MinConfig } from './dto/strategy.dto';
-import { autoSelectStock, getInstrumentTickSize } from './smart-stock-picker';
-import { OrderGateway } from '../order-gateway/order-gateway.service';
 import { OrderParams } from '../brokers/interfaces/broker-client.interface';
+import { withKiteRetry } from '../brokers/kite-errors';
 import { emitStrategyUpdate } from '../common/events';
 import { MAX_ENGINE_LOGS, loadResumableLogs, persistExecutionLogs, pushEngineLog } from '../common/utils/engine-log';
+import { OrderUpdateEvent } from '../market/market-tick';
 import { TickerService } from '../market/ticker.service';
-import { findOpenPosition, protectionNotice, PositionUnknownError, recoverTodaysTrades } from './position-recovery';
-import { getLiveBrokerPosition, isSafeToExit, safeCancelPendingOrders, getCompletedBrokerExitDetails } from './broker-position-guard';
+import { OrderGateway } from '../order-gateway/order-gateway.service';
+import { legCharges, orderBrokerage, segmentOf } from '../orders/charges';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  Candle,
+  CprData,
+  OpeningRange,
+  computeBreakoutLimitEntry,
+  computeCprLevels,
+  computeDailyAtrFromBars,
+  computeOpeningRange,
+  computeOptionRiskAndSizing,
+  detectBreakout15MinSignal,
+  filterClosedCandles,
+  getIstDateStr,
+  getIstHhmm,
+  underlyingRiskBounds,
+} from './breakout15min-signals';
+import {
+  getCompletedBrokerExitDetails,
+  getLiveBrokerPosition,
+  isSafeToExit,
+  normalizeSymbol,
+  safeCancelPendingOrders,
+} from './broker-position-guard';
+import { Breakout15MinConfig } from './dto/strategy.dto';
+import {
+  PositionUnknownError,
+  countTodaysTradesForEntry,
+  findOpenPosition,
+  protectionNotice,
+  recoverTodaysTrades,
+} from './position-recovery';
+import { logSignal } from './signal-logger';
+import { evaluateOptionExecutionGate } from './option-scalper-signals';
+import { autoSelectStock, getInstrumentTickSize, roundToInstrumentTick } from './smart-stock-picker';
+import { registerSymbolHolder, symbolHeldByOther, unregisterSymbolHolder } from './symbol-claims';
 
-/** One shared IST `YYYY-MM-DD` formatter. Building an Intl.DateTimeFormat per call (per candle / per instrument) costs
- *  ~1 ms and ~30 MB of native memory per 1,000 calls, enough to push the process past PM2's memory-restart limit. */
-const IST_DATE_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
+const TICK_INTERVAL_MS = 15_000;
+const TICK_STALL_MS = 120_000;
+const SL_BREACH_GRACE_MS = 3_000;
+const ENTRY_FILL_WAIT_MS = 4_000;
+const ENTRY_QUOTE_TIMEOUT_MS = 1_200;
+const CLOSED_CANDLE_SETTLE_MS = 2_000;
 
-interface Candle {
-  date: Date;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
+function parseHhmmMinutes(hhmm: string | undefined, fallbackMin: number): number {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return fallbackMin;
+  return Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 }
 
 interface StrategyState {
@@ -32,123 +63,108 @@ interface StrategyState {
   userId: string;
   brokerAccountId: string;
   isPaperTrade: boolean;
+
   futureSymbol: string | null;
   futureExchange: string;
   refHigh: number | null;
   refLow: number | null;
   refCandleSet: boolean;
+  dailyAtr: number | null;
+  cprData: CprData | null;
+
   entryTriggered: 'LONG' | 'SHORT' | null;
+  signalSide: 'CE' | 'PE' | null;
   optionSymbol: string | null;
+  optionLotSize: number;
+  optionTickSize: number;
+  activeProduct: 'MIS' | 'NRML';
   entryOrderId: string | null;
   slOrderId: string | null;
   targetOrderId: string | null;
-  stopLossPrice?: number | null;
-  targetPrice?: number | null;
-  entryPrice?: number | null;
-  initialSlPrice?: number | null;
-  entryFilled?: boolean;
+  stopLossPrice: number | null;
+  targetPrice: number | null;
+  entryPrice: number | null;
+  initialSlPrice: number | null;
+  entryFilled: boolean;
   setupTimestamp: number | null;
+  setupName: string | null;
   tradesPlacedToday: number;
+  dailyLossesCount: number;
+  dailyRealizedPnlRs: number;
   logs: string[];
 
-  // Dynamic & Adaptive Upgrades State
   dynamicAtr?: number;
+  lastEma?: number | null;
+  lastVwap?: number | null;
   initialRiskPoints?: number;
-  isBreakevenTrailed?: boolean;
+  isBreakevenTrailed: boolean;
+  isProfitLockTrailed: boolean;
+  isDynamicTrailingActive: boolean;
+  isPartialBooked: boolean;
   highestPriceReached?: number;
   lowestPriceReached?: number;
-  lastBreakoutAttempt?: {
-    side: 'LONG' | 'SHORT';
-    timestamp: number;
-    failed: boolean;
-    breakoutPrice: number;
-  } | null;
-  isReversalTrade?: boolean;
   currentLtp?: number;
   currentPnlRs?: number;
   currentPnlPct?: number;
   peakPnlRs?: number;
-
-  // Enterprise Dynamic Sizing & Exchange SL Tracking State
   executedQty?: number;
   lastBrokerSlTrigger?: number;
   lastBrokerSlModifyTime?: number;
-  isProfitLockTrailed?: boolean;
-  isDynamicTrailingActive?: boolean;
-  dailyRealizedPnlRs?: number;
+  slBreachAt?: number | null;
 
-  // Real-Time WebSocket & Ticker Tracking State
+  lastEvalBarMs: number;
+  lastHeartbeatMin: number;
   realtimeActive?: boolean;
   isExiting?: boolean;
+  isMonitoringTick?: boolean;
   isProcessingTick?: boolean;
+  tickGeneration: number;
+  lastTickStartTime?: number;
   isPlacingTrade?: boolean;
+  isSyncingOrderPush?: boolean;
   lastTickTime?: number;
   lastPnlLogTime?: number;
   lastEmitTime?: number;
+  lastPersistedLogCount?: number;
   tickerUnsubscribe?: () => void;
-
-  // Dual-Edge & Liquidity Sweep Trap Tracking State
-  cprData?: {
-    pivot: number;
-    bc: number;
-    tc: number;
-    width: number;
-    widthPct: number;
-    topCpr: number;
-    bottomCpr: number;
-    r1: number;
-    s1: number;
-    r2: number;
-    s2: number;
-    isNarrow: boolean;
-    isWide: boolean;
-  } | null;
-  sweptHigh?: boolean;
-  sweptHighPrice?: number;
-  sweptLow?: boolean;
-  sweptLowPrice?: number;
-  isTrapTrade?: boolean;
-
-  // 9/15 EMA & VWAP Trailing State
-  lastEma?: number | null;
-  lastVwap?: number | null;
-  isTrailingEma?: boolean;
-
-  // Parabolic Mode & Multi-Candle Confirmation State
-  isParabolicActive?: boolean;
-  emaWarningCandle?: {
-    date: Date;
-    low: number;
-    high: number;
-    close: number;
-  } | null;
-  reEntryEligible?: boolean;
-  reEntrySwingPrice?: number | null;
-  reEntryCountToday?: number;
-
-  // Systematic Profitability & Capital Preservation Pillars
-  dailyLossesCount: number;
-  isPartialBooked?: boolean;
+  orderUnsubscribe?: () => void;
 }
 
 @Injectable()
-export class Breakout15MinEngine {
+export class Breakout15MinEngine implements OnModuleDestroy {
   private readonly logger = new Logger(Breakout15MinEngine.name);
   private readonly running = new Map<string, StrategyState>();
   private readonly timers = new Map<string, ReturnType<typeof setInterval>>();
+  private readonly latestClients = new Map<string, any>();
+  private readonly candleCache = new Map<string, { candles: Candle[]; expiresAt: number; closedUntil: number }>();
+  private now = (): Date => new Date();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly factory: BrokerClientFactory,
     private readonly tickerService: TickerService,
     private readonly orderGateway: OrderGateway,
-  ) { }
+  ) {}
 
-  /** All broker orders go through the OrderGateway (kill switch, limits, tagging, DB record). */
+  onModuleDestroy() {
+    for (const [strategyId, timer] of this.timers) {
+      clearInterval(timer);
+      this.timers.delete(strategyId);
+    }
+    for (const state of this.running.values()) {
+      this.stopRealtimeMonitor(state);
+      unregisterSymbolHolder(state.strategyId);
+    }
+    this.running.clear();
+    this.latestClients.clear();
+    this.candleCache.clear();
+  }
+
   private async placeOrder(state: StrategyState, params: OrderParams): Promise<string> {
     const placed = await this.orderGateway.place(state.userId, state.brokerAccountId, params, {
       strategyId: state.strategyId,
       executionId: state.executionId,
+      estimatedPrice: params.price || state.currentLtp || state.entryPrice || undefined,
     });
     return placed.orderId;
   }
@@ -172,130 +188,151 @@ export class Breakout15MinEngine {
     }
 
     const config: Breakout15MinConfig = JSON.parse(strategy.config);
-    // A RUNNING row still open here means the previous run never stopped cleanly (process crash,
-    // memory-cap restart, redeploy) — recover its console history before superseding it, so a
-    // restart mid-session doesn't wipe the log the user is watching.
     const resumedLogs = await loadResumableLogs(this.prisma, strategyId);
     await this.prisma.strategyExecution.updateMany({
       where: { strategyId, status: 'RUNNING' },
       data: { status: 'STOPPED', stoppedAt: new Date() },
     });
     const execution = await this.prisma.strategyExecution.create({ data: { strategyId, status: 'RUNNING' } });
-
     await this.prisma.strategy.update({ where: { id: strategyId }, data: { isActive: true } });
 
-    // ── Recover today's executed trades and realized P&L (broker order book for live) ──
-    // The in-memory counter dies with the process, so a restart must rebuild it from what actually
-    // filled; otherwise a restart after a trade lets the strategy trade again past maxTradesPerDay.
     const day = await recoverTodaysTrades({
       prisma: this.prisma,
       factory: this.factory,
       strategyId,
-      isPaper: (strategy as any).isPaperTrade,
+      isPaper: Boolean((strategy as any).isPaperTrade),
       brokerAccount,
     });
-    const recoveredTradesToday = day.trades;
-    const recoveredRealizedPnlRs = day.realizedPnlRs;
 
+    const isStockOnly = config.instrumentType === 'STOCK' && config.symbol !== 'AUTO';
     const state: StrategyState = {
       strategyId,
       executionId: execution.id,
       config,
       userId: strategy.userId,
-      brokerAccountId: strategy.brokerAccountId!,
-      isPaperTrade: (strategy as any).isPaperTrade,
-      futureSymbol: config.instrumentType === 'STOCK' ? config.symbol : null,
-      futureExchange: config.instrumentType === 'STOCK' ? config.exchange : 'NFO',
+      brokerAccountId: brokerAccount.id,
+      isPaperTrade: Boolean((strategy as any).isPaperTrade),
+      futureSymbol: isStockOnly ? config.symbol : null,
+      futureExchange: isStockOnly ? config.exchange : 'NFO',
       refHigh: null,
       refLow: null,
       refCandleSet: false,
+      dailyAtr: null,
+      cprData: null,
       entryTriggered: null,
+      signalSide: null,
       optionSymbol: null,
+      optionLotSize: this.getLotSizeForUnderlying(config.symbol),
+      optionTickSize: 0.05,
+      activeProduct: config.product === 'NRML' ? 'NRML' : 'MIS',
       entryOrderId: null,
       slOrderId: null,
       targetOrderId: null,
+      stopLossPrice: null,
+      targetPrice: null,
+      entryPrice: null,
+      initialSlPrice: null,
+      entryFilled: false,
       setupTimestamp: null,
-      tradesPlacedToday: recoveredTradesToday,
+      setupName: null,
+      tradesPlacedToday: day.trades,
+      dailyLossesCount: day.realizedPnlRs < 0 ? 1 : 0,
+      dailyRealizedPnlRs: day.realizedPnlRs,
       logs: resumedLogs,
       isBreakevenTrailed: false,
       isProfitLockTrailed: false,
       isDynamicTrailingActive: false,
-      dailyRealizedPnlRs: recoveredRealizedPnlRs,
-      lastBreakoutAttempt: null,
-      isReversalTrade: false,
-      lastEma: null,
-      lastVwap: null,
-      isTrailingEma: false,
-      isParabolicActive: false,
-      emaWarningCandle: null,
-      reEntryEligible: false,
-      reEntrySwingPrice: null,
-      reEntryCountToday: 0,
-      dailyLossesCount: 0,
       isPartialBooked: false,
+      lastEvalBarMs: 0,
+      lastHeartbeatMin: -1,
+      tickGeneration: 0,
     };
 
     this.running.set(strategyId, state);
+    if (!state.isPaperTrade) {
+      const idxRoot = this.isIndexConfig(config) ? this.resolveIndexRoot(config.symbol) : null;
+      registerSymbolHolder(strategyId, state.brokerAccountId, `15-Min Breakout (${strategy.name})`, (sym) => {
+        if (state.optionSymbol && normalizeSymbol(state.optionSymbol) === sym) return true;
+        if (idxRoot && (state.entryTriggered || state.isPlacingTrade) && sym === idxRoot) return true;
+        if (!state.optionSymbol && state.entryTriggered && state.futureSymbol && normalizeSymbol(state.futureSymbol) === sym) return true;
+        return false;
+      });
+    }
+
     if (resumedLogs.length > 0) {
-      this.log(state, `🔁 Engine reconnected — resuming console from the interrupted session (${config.symbol}:${config.exchange}, ${state.isPaperTrade ? 'PAPER' : 'LIVE'})`);
+      this.log(state, `🔁 Engine reconnected — resuming console (${config.symbol}:${config.exchange}, ${state.isPaperTrade ? 'PAPER' : 'LIVE'})`);
     } else {
-      this.log(state, `▶ Dynamic 15-Min Breakout Strategy started — Symbol: ${config.symbol}:${config.exchange} | Mode: ${state.isPaperTrade ? 'PAPER' : 'LIVE'} | Entry TF: ${config.entryTimeframe ?? '3min'} | Trailing: ${config.enableEmaVwapTrailing !== false ? `${config.trailingEmaPeriod ?? 9}-EMA & VWAP` : 'Ratchet'} | Moneyness: ${config.moneyness ?? 'ITM'} | Dynamic ATR: ${config.enableDynamicAtr !== false ? 'ON' : 'OFF'} | Traps: ${config.enableTrapReversal !== false ? 'ACTIVE' : 'OFF'}`);
+      const tf = config.entryTimeframe ?? '5min';
+      this.log(
+        state,
+        `▶ 15-Min Breakout Strategy started — ${config.symbol}:${config.exchange} | Mode: ${state.isPaperTrade ? 'PAPER' : 'LIVE'} | TF: ${tf} | RR: 1:${(config.riskRewardRatio ?? 2.0).toFixed(1)} | BE: +${(config.breakevenTriggerR ?? 1.2).toFixed(1)}R | Traps: ${config.enableTrapReversal !== false ? 'ON' : 'OFF'} | 1-Loss Shield: ${config.maxLossesPerDay ?? 1}`,
+      );
     }
 
-    if (recoveredTradesToday > 0 || recoveredRealizedPnlRs !== 0) {
-      this.log(state, `📊 [STATE RECOVERY] Restored today's historical state: ${recoveredTradesToday}/${config.maxTradesPerDay} trades executed | Realized P&L: ₹${recoveredRealizedPnlRs.toFixed(2)} [${day.source === 'BROKER' ? 'Zerodha order book' : 'saved orders'}]`);
+    if (day.trades > 0 || day.realizedPnlRs !== 0) {
+      this.log(
+        state,
+        `📊 [STATE RECOVERY] Restored today's state: ${day.trades}/${config.maxTradesPerDay} trades | Realized P&L: ₹${day.realizedPnlRs.toFixed(2)} [${day.source}]`,
+      );
     }
 
-    // ── Open-position recovery (restart / crash) ─────────────────────────────
-    // Must run before the completion checks below, otherwise a restart with an open position would
-    // "complete" the strategy and leave that position unmanaged.
     if (await this.recoverOpenPosition(state, brokerAccount)) {
-      // An adopted position is a trade this strategy opened today, whatever the order records say.
       if (state.tradesPlacedToday < 1) state.tradesPlacedToday = 1;
-      await this.persistLogs(state);
-      const recTimer = setInterval(() => this.tick(strategyId).catch(e => this.logger.error(e)), 60_000);
+      await this.persistLogs(state, true);
+      const recTimer = setInterval(() => this.runTickGuarded(strategyId), TICK_INTERVAL_MS);
       this.timers.set(strategyId, recTimer);
-      this.tick(strategyId).catch(e => this.logger.error(e));
+      void this.runTickGuarded(strategyId);
       return { executionId: execution.id };
     }
 
-    if (recoveredTradesToday >= config.maxTradesPerDay) {
-      this.log(state, `⛔ Max daily trade cap (${config.maxTradesPerDay}) already reached for today. Strategy completed.`);
-      await this.persistLogs(state);
-      await this.stopWithStatus(strategyId, 'COMPLETED', `⛔ Auto-Stopped: Max daily trade cap reached`);
+    if (state.tradesPlacedToday >= config.maxTradesPerDay) {
+      this.log(state, `⛔ Max daily trade cap (${config.maxTradesPerDay}) already reached today. Strategy completed.`);
+      await this.persistLogs(state, true);
+      await this.stopWithStatus(strategyId, 'COMPLETED', '⛔ Auto-Stopped: Max daily trade cap reached');
       return { executionId: execution.id };
     }
 
-    if (config.targetRs && recoveredRealizedPnlRs >= config.targetRs) {
-      this.log(state, `🎯 Daily target achieved (+₹${recoveredRealizedPnlRs.toFixed(2)}). Strategy completed.`);
-      await this.persistLogs(state);
-      await this.stopWithStatus(strategyId, 'COMPLETED', `🎯 Auto-Stopped: Daily target reached`);
-      return { executionId: execution.id };
+    if (config.enableDailyPnLLock !== false) {
+      if (config.targetRs && state.dailyRealizedPnlRs >= config.targetRs) {
+        this.log(state, `🎯 Daily target achieved (+₹${state.dailyRealizedPnlRs.toFixed(2)}). Strategy completed.`);
+        await this.persistLogs(state, true);
+        await this.stopWithStatus(strategyId, 'COMPLETED', '🎯 Auto-Stopped: Daily target reached');
+        return { executionId: execution.id };
+      }
+      if (config.stopLossRs && state.dailyRealizedPnlRs <= -config.stopLossRs) {
+        this.log(state, `🛑 Daily max loss limit reached (-₹${Math.abs(state.dailyRealizedPnlRs).toFixed(2)}). Strategy completed.`);
+        await this.persistLogs(state, true);
+        await this.stopWithStatus(strategyId, 'COMPLETED', '🛑 Auto-Stopped: Daily loss limit reached');
+        return { executionId: execution.id };
+      }
     }
 
-    if (config.stopLossRs && recoveredRealizedPnlRs <= -config.stopLossRs) {
-      this.log(state, `🛑 Daily max loss limit reached (-₹${Math.abs(recoveredRealizedPnlRs).toFixed(2)}). Strategy completed.`);
-      await this.persistLogs(state);
-      await this.stopWithStatus(strategyId, 'COMPLETED', `🛑 Auto-Stopped: Daily loss limit reached`);
-      return { executionId: execution.id };
-    }
-    await this.persistLogs(state);
-
-    const timer = setInterval(() => this.tick(strategyId).catch(e => this.logger.error(e)), 60_000);
+    await this.persistLogs(state, true);
+    const timer = setInterval(() => this.runTickGuarded(strategyId), TICK_INTERVAL_MS);
     this.timers.set(strategyId, timer);
 
-    // Run catch-up first, then start ticking
-    this.initialCatchup(strategyId).then(() => {
-      this.tick(strategyId).catch(e => this.logger.error(e));
-    }).catch(e => this.logger.error(`Catch-up error: ${e.message}`));
+    this.initialCatchup(strategyId)
+      .then(() => this.runTickGuarded(strategyId))
+      .catch((e) => this.logger.error(`Catch-up error: ${e?.message}`));
 
     return { executionId: execution.id };
   }
 
-  /**
-   * Re-adopts a position that was open when the process died (LIVE: from the broker, PAPER: from
-   * saved paper orders) and resumes real-time SL / target / trailing management.
-   */
+  private runTickGuarded(strategyId: string) {
+    const state = this.running.get(strategyId);
+    if (!state) return;
+    if (state.isProcessingTick) {
+      if (state.lastTickStartTime && Date.now() - state.lastTickStartTime > TICK_STALL_MS) {
+        state.tickGeneration++;
+        state.isProcessingTick = false;
+        this.log(state, `⚠️ Tick watchdog reset after ${(TICK_STALL_MS / 1000).toFixed(0)}s stall (gen ${state.tickGeneration}).`);
+      } else {
+        return;
+      }
+    }
+    void this.tick(strategyId).catch((e) => this.logger.error(`Tick error (${strategyId}): ${e?.message || e}`));
+  }
+
   private async recoverOpenPosition(state: StrategyState, brokerAccount: any): Promise<boolean> {
     try {
       const pos = await findOpenPosition({
@@ -308,17 +345,21 @@ export class Breakout15MinEngine {
       });
       if (!pos) return false;
 
-      const isOption = pos.exchange === 'NFO' || pos.exchange === 'BFO' || pos.symbol.endsWith('CE') || pos.symbol.endsWith('PE');
+      const isOption =
+        pos.exchange === 'NFO' || pos.exchange === 'BFO' || pos.symbol.endsWith('CE') || pos.symbol.endsWith('PE');
       const isLong = pos.side === 'LONG';
       const entry = pos.avgPrice;
-      const fallbackRisk = Math.max(0.5, entry * 0.01);
+      const fallbackRisk = Math.max(0.5, entry * 0.12);
       const sl = pos.slPrice ?? (isLong ? entry - fallbackRisk : entry + fallbackRisk);
       const risk = Math.max(0.5, Math.abs(entry - sl));
       const rr = state.config.riskRewardRatio ?? 2.0;
 
       state.entryTriggered = pos.side;
       state.optionSymbol = isOption ? pos.symbol : null;
+      state.signalSide = isOption ? (pos.symbol.endsWith('PE') ? 'PE' : 'CE') : null;
       if (!isOption) state.futureSymbol = pos.symbol;
+      state.activeProduct = pos.product === 'NRML' ? 'NRML' : state.config.product === 'NRML' ? 'NRML' : 'MIS';
+      state.optionTickSize = isOption ? 0.05 : getInstrumentTickSize(pos.symbol, entry);
       state.entryPrice = entry;
       state.currentLtp = entry;
       state.currentPnlRs = 0;
@@ -334,16 +375,18 @@ export class Breakout15MinEngine {
       state.initialSlPrice = sl;
       state.initialRiskPoints = risk;
       state.targetPrice = pos.targetPrice ?? (isLong ? entry + risk * rr : entry - risk * rr);
-      state.setupTimestamp = Date.now();
-      state.highestPriceReached = entry;
+      state.setupTimestamp = this.now().getTime();
       state.lowestPriceReached = entry;
 
-      this.log(state, `🔄 [${pos.isPaper ? 'PAPER' : 'POWER'} RECOVERY] Re-adopted open position ${pos.symbol}: ${pos.qty} qty ${pos.side} @ ₹${entry.toFixed(2)} | SL: ₹${sl.toFixed(2)}${pos.slOrderId ? ` [Order: ${pos.slOrderId}]` : ''} | Target: ₹${state.targetPrice.toFixed(2)}`);
-
+      this.log(
+        state,
+        `🔄 [${pos.isPaper ? 'PAPER' : 'POWER'} RECOVERY] Re-adopted ${pos.symbol}: ${pos.qty} qty ${pos.side} @ ₹${entry.toFixed(2)} | SL: ₹${sl.toFixed(2)}${pos.slOrderId ? ` [${pos.slOrderId}]` : ''} | Target: ₹${state.targetPrice.toFixed(2)}`,
+      );
       const notice = protectionNotice(pos);
       if (notice) this.log(state, notice);
 
       const client = brokerAccount?.accessToken ? this.factory.createClient(brokerAccount) : null;
+      if (client) this.latestClients.set(state.strategyId, client);
       await this.startRealtimeMonitor(state, client);
       return true;
     } catch (err: any) {
@@ -360,18 +403,13 @@ export class Breakout15MinEngine {
     await this.stopWithStatus(strategyId, 'STOPPED', '⏹ Strategy stopped by user');
   }
 
-  /**
-   * Safe shutdown. A live position is NEVER left unprotected:
-   *  1. If a live position is open, flatten it first (protective orders stay in place until flat).
-   *  2. Only cancel SL/target orders once the position is confirmed flat.
-   *  3. If flatten fails, leave the broker-side SL order active and warn loudly.
-   */
+  /** Safe shutdown: flattens any open position before cancelling protective orders; preserves autoStart on COMPLETED. */
   private async stopWithStatus(strategyId: string, status: 'COMPLETED' | 'STOPPED', logReason: string): Promise<void> {
     const state = this.running.get(strategyId);
     if (state) {
       this.log(state, logReason);
-      let client: any = null;
-      if (!state.isPaperTrade) {
+      let client: any = this.latestClients.get(strategyId) ?? null;
+      if (!client && !state.isPaperTrade) {
         try {
           const account = await this.prisma.brokerAccount.findUnique({ where: { id: state.brokerAccountId } });
           if (account?.accessToken) client = this.factory.createClient(account);
@@ -380,13 +418,11 @@ export class Breakout15MinEngine {
         }
       }
 
-      // Remember protective order ids: exitPosition() clears them from state.
       const slIdBefore = state.slOrderId;
       const targetIdBefore = state.targetOrderId;
 
-      // A pending (unfilled) entry order is safe to cancel right away.
       if (client && !state.isPaperTrade && state.entryOrderId && !state.entryFilled) {
-        try { await this.cancelBrokerOrderSafe(client, state.entryOrderId); } catch { }
+        await this.cancelBrokerOrderSafe(client, state.entryOrderId);
       }
 
       let stillOpen = false;
@@ -397,49 +433,52 @@ export class Breakout15MinEngine {
           const symbol = state.optionSymbol || state.futureSymbol || state.config.symbol;
           try {
             const px = state.currentLtp || state.entryPrice || 0;
-            await this.exitPosition(state, client, px, 'FORCE_CLOSE');
+            await this.exitPosition(state, client, px, 'FORCE_CLOSE', true);
           } catch (e: any) {
             this.log(state, `❌ Shutdown square-off failed: ${e?.message || e}`);
           }
-          // exitPosition swallows order errors, so confirm flat against the broker.
           stillOpen = !!state.entryTriggered;
           if (!stillOpen) {
             try {
-              const finalPos = await getLiveBrokerPosition(kite, symbol, this.logger);
+              const finalPos = await getLiveBrokerPosition(kite, symbol, this.logger, this.positionMatch(state));
               stillOpen = !!(finalPos.isOpen && finalPos.netQty !== 0);
             } catch {
-              stillOpen = true; // cannot verify -> assume open
+              stillOpen = true;
             }
           }
         } else {
           stillOpen = true;
         }
         if (stillOpen) {
-          this.log(state, `🚨 POSITION NOT CONFIRMED FLAT. Broker-side stop-loss order is left ACTIVE. Verify and close manually in Kite if needed.`);
+          this.log(state, `🚨 POSITION NOT CONFIRMED FLAT. Broker SL stays ACTIVE. Verify manually in Kite if needed.`);
         }
+      } else if (state.isPaperTrade && state.entryTriggered) {
+        const px = state.currentLtp || state.entryPrice || 0;
+        await this.exitPosition(state, null, px, 'FORCE_CLOSE', true);
       }
 
       this.stopRealtimeMonitor(state);
+      unregisterSymbolHolder(strategyId);
       clearInterval(this.timers.get(strategyId));
       this.timers.delete(strategyId);
       this.running.delete(strategyId);
+      this.latestClients.delete(strategyId);
 
       if (client && !state.isPaperTrade && !stillOpen && (slIdBefore || targetIdBefore)) {
-        try {
-          await this.cancelBrokerOrderSafe(client, slIdBefore);
-          await this.cancelBrokerOrderSafe(client, targetIdBefore);
-        } catch { }
+        await this.cancelBrokerOrderSafe(client, slIdBefore);
+        await this.cancelBrokerOrderSafe(client, targetIdBefore);
       }
 
-      await this.prisma.strategyExecution.update({
-        where: { id: state.executionId },
-        data: { status, stoppedAt: new Date(), logs: JSON.stringify(state.logs.slice(-MAX_ENGINE_LOGS)) },
-      });
+      await this.prisma.strategyExecution
+        .update({
+          where: { id: state.executionId },
+          data: { status, stoppedAt: new Date(), logs: JSON.stringify(state.logs.slice(-MAX_ENGINE_LOGS)) },
+        })
+        .catch(() => {});
       emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
     }
-    // A day's normal end (COMPLETED) keeps autoStart so the strategy runs again next session; any stop clears it.
     const data = status === 'COMPLETED' ? { isActive: false } : { isActive: false, autoStart: false };
-    await this.prisma.strategy.update({ where: { id: strategyId }, data });
+    await this.prisma.strategy.update({ where: { id: strategyId }, data }).catch(() => {});
   }
 
   isRunning(strategyId: string): boolean {
@@ -457,7 +496,7 @@ export class Breakout15MinEngine {
     const isLong = isOption || s.entryTriggered === 'LONG';
     const ltp = s.currentLtp || s.entryPrice || 0;
     const entry = s.entryPrice || 0;
-    const pnlPoints = entry > 0 && ltp > 0 ? (isLong ? (ltp - entry) : (entry - ltp)) : 0;
+    const pnlPoints = entry > 0 && ltp > 0 ? (isLong ? ltp - entry : entry - ltp) : 0;
     const currentQty = Math.abs(s.executedQty || s.config.qty);
     const calculatedPnlRs = pnlPoints * currentQty;
     const calculatedPnlPct = entry > 0 ? (pnlPoints / entry) * 100 : 0;
@@ -497,1487 +536,659 @@ export class Breakout15MinEngine {
     const account = await this.prisma.brokerAccount.findUnique({ where: { id: state.brokerAccountId } });
     const client = account?.accessToken ? this.factory.createClient(account) : null;
     const symbol = state.optionSymbol || state.futureSymbol || state.config.symbol;
-    const exchange = state.optionSymbol ? (symbol.startsWith('SENSEX') ? 'BFO' : 'NFO') : (state.futureExchange || state.config.exchange);
+    const exchange = this.activeExchange(state, symbol);
 
     let exitPrice = state.currentLtp || state.entryPrice || 0;
     if (client && !state.isPaperTrade) {
       try {
-        const ltpData = await client['kite'].getLTP([`${exchange}:${symbol}`]);
+        const ltpData = await withKiteRetry(() => client['kite'].getLTP([`${exchange}:${symbol}`]), 2);
         exitPrice = ltpData[`${exchange}:${symbol}`]?.last_price || exitPrice;
-      } catch { }
-
-      // 1. Cancel pending broker SL order
-      await this.cancelBrokerOrderSafe(client, state.slOrderId);
-      await this.cancelBrokerOrderSafe(client, state.targetOrderId);
-
-      // 2. Check if position was already closed manually on Zerodha
-      let isAlreadyClosed = false;
-      try {
-        const kite = client['kite'];
-        if (kite && kite.getPositions) {
-          const pos = await kite.getPositions().catch(() => null);
-          const allPos = [...(pos?.net || []), ...(pos?.day || [])];
-          const currentPos = allPos.find((p: any) => p.tradingsymbol === symbol);
-          const liveNetQty = currentPos ? Math.abs(currentPos.quantity) : 0;
-          if (liveNetQty === 0) {
-            isAlreadyClosed = true;
-            this.log(state, `ℹ [AUTO-SYNC] ${symbol} was already squared off manually on Zerodha. Skipping duplicate exit order.`);
-          }
-        }
-      } catch { }
-
-      if (!isAlreadyClosed) {
-        const exitSide = (state.optionSymbol ? 'SELL' : (state.entryTriggered === 'LONG' ? 'SELL' : 'BUY'));
-        await this.placeOrder(state, {
-          symbol,
-          exchange,
-          side: exitSide,
-          orderType: 'MARKET',
-          product: state.config.product,
-          qty: state.executedQty || state.config.qty,
-          intent: 'EXIT'
-        }).catch((e: any) => this.log(state, `❌ Square-Off exit order notice: ${e.message}`));
-      }
+      } catch {}
     }
 
     this.log(state, `⚡ Manual Instant Square-Off requested by user @ ₹${exitPrice.toFixed(2)}`);
-    if (state.isPaperTrade) {
-      await this.closePaperTrade(state, 'MANUAL_SQUARE_OFF', exitPrice);
-    } else {
-      state.entryTriggered = null;
-      state.entryFilled = false;
-      state.slOrderId = null;
-      state.targetOrderId = null;
-      state.isBreakevenTrailed = false;
-      state.isProfitLockTrailed = false;
-      state.isDynamicTrailingActive = false;
-      this.stopRealtimeMonitor(state);
-    }
-    await this.persistLogs(state);
+    await this.exitPosition(state, client, exitPrice, 'FORCE_CLOSE');
+    await this.persistLogs(state, true);
     return { success: true, message: `Position squared off at ₹${exitPrice.toFixed(2)}` };
   }
 
   /**
-   * Scans today's historical data to see if a breakout already happened before the engine was started.
+   * Initializes today's Opening Range, CPR, Daily ATR, and bar cursor on mid-session start.
+   * Never creates phantom/retroactive orders (real open positions are restored via recoverOpenPosition).
    */
   private async initialCatchup(strategyId: string) {
     const state = this.running.get(strategyId);
     if (!state) return;
 
-    const now = new Date();
-    const hhmm = this.getIstHhmm(now);
-
-    // Only catch up if we are past 9:30 AM IST
+    const now = this.now();
+    const hhmm = getIstHhmm(now);
     if (hhmm < 9 * 60 + 30) return;
 
-    this.log(state, `🔍 Running initial catch-up for today's data...`);
-
     const account = await this.prisma.brokerAccount.findUnique({ where: { id: state.brokerAccountId } });
-    if (!account || !account.accessToken) return;
-
+    if (!account?.accessToken) return;
     const client = this.factory.createClient(account);
-    const kite = client['kite'];
+    this.latestClients.set(strategyId, client);
 
     try {
-      const todayStr = this.getIstDateStr(now);
+      await this.ensureSignalSymbol(state, client);
+      if (!state.futureSymbol) return;
 
-      // 1. Resolve Tradable Asset
-      if (!state.futureSymbol) {
-        const upper = state.config.symbol.toUpperCase().trim();
-        const clean = upper.replace(/:NSE|:BSE|:NFO|:BFO/g, '').trim();
-        const isIndex = (state.config.instrumentType as string) === 'INDEX' || (state.config.instrumentType as string) === 'OPTION' || clean.includes('NIFTY') || clean.includes('SENSEX') || clean.includes('BANKNIFTY') || clean.includes('FINNIFTY') || clean.includes('MIDCPNIFTY');
-        if (isIndex) {
-          const res = await this.findFutureSymbol(client, state.config.symbol);
-          state.futureSymbol = res.symbol;
-          state.futureExchange = res.exchange;
-        } else if (state.config.symbol === 'AUTO') {
-          const pick = await autoSelectStock(kite, state.config.targetRs, state.config.stopLossRs, this.logger);
-          state.futureSymbol = pick.symbol;
-          state.futureExchange = pick.exchange;
-          state.config.qty = pick.qty;
-          this.log(state, `🎯 Auto-Selected Stock: ${state.futureSymbol} (via Smart Pick) - Qty: ${state.config.qty}`);
-        } else {
-          state.futureSymbol = state.config.symbol;
-          state.futureExchange = state.config.exchange;
-        }
-      }
-
-      // 2. Set Reference Range (Strictly first 15-minute candle OF TODAY)
+      const todayStr = getIstDateStr(now);
       const candles15 = await this.fetchCandlesForSymbol(client, state.futureSymbol, '15minute', now, state.futureExchange);
-      const today15Candles = candles15.filter(c => this.getIstDateStr(c.date) === todayStr);
-      if (today15Candles.length === 0) {
-        this.log(state, `⏳ No 15-minute candle formed yet today for ${state.futureSymbol}. Catch-up waiting for range.`);
-        await this.persistLogs(state);
+      const or = computeOpeningRange(candles15, todayStr, 15);
+      if (!or) {
+        this.log(state, `⏳ Opening 15m range not formed yet for ${state.futureSymbol}.`);
+        await this.persistLogs(state, true);
         return;
       }
 
-      const ref = today15Candles[0];
-      state.refHigh = ref.high;
-      state.refLow = ref.low;
+      state.refHigh = or.high;
+      state.refLow = or.low;
       state.refCandleSet = true;
-      const rangePts = ref.high - ref.low;
-      this.log(state, `📊 (Catch-up) Reference Range Set — H: ₹${ref.high} | L: ₹${ref.low} (Range: ₹${rangePts.toFixed(2)})`);
-
-      // 2.1 Calculate Central Pivot Range (CPR) from Previous Day (Official Zerodha Live Daily data)
+      state.dailyAtr = computeDailyAtrFromBars(candles15, todayStr);
       const prevOhlc = await this.fetchPreviousDayOHLC(client, state.futureSymbol, state.futureExchange, now);
-      if (prevOhlc) {
-        state.cprData = this.calculateCPR(prevOhlc);
-      } else {
-        const prevCandles = candles15.filter(c => this.getIstDateStr(c.date) !== todayStr);
-        if (prevCandles.length > 0) {
-          const prevDayStr = this.getIstDateStr(prevCandles[prevCandles.length - 1].date);
-          const prevDayCandles = prevCandles.filter(c => this.getIstDateStr(c.date) === prevDayStr);
-          state.cprData = this.calculateCPR(prevDayCandles);
-        }
+      state.cprData = computeCprLevels(prevOhlc, state.config.cprNarrowThresholdPct ?? 0.18);
+
+      // Advance bar cursor to latest closed candle so mid-session start only evaluates fresh closes going forward
+      const { interval, minutes } = this.resolveEntryTimeframe(state.config.entryTimeframe);
+      const candlesLower = filterClosedCandles(
+        await this.fetchCandlesForSymbol(client, state.futureSymbol, interval, now, state.futureExchange),
+        now,
+        minutes,
+      );
+      if (candlesLower.length > 0) {
+        state.lastEvalBarMs = candlesLower[candlesLower.length - 1].date.getTime();
       }
+
+      const orAtrInfo = state.dailyAtr ? ` (${((or.range / state.dailyAtr) * 100).toFixed(0)}% of 14D ATR)` : '';
+      this.log(state, `📊 [CATCH-UP] ${state.futureSymbol} OR Set — H: ₹${or.high} | L: ₹${or.low} | Range: ₹${or.range.toFixed(1)}${orAtrInfo}`);
       if (state.cprData) {
-        this.log(state, `🎯 (Catch-up) Live Zerodha CPR: Pivot ₹${state.cprData.pivot.toFixed(1)} | TC: ₹${state.cprData.tc.toFixed(1)}, BC: ₹${state.cprData.bc.toFixed(1)} (Corridor: ₹${state.cprData.bottomCpr.toFixed(1)} - ₹${state.cprData.topCpr.toFixed(1)}, Width: ₹${state.cprData.width.toFixed(1)} / ${state.cprData.widthPct.toFixed(3)}%) | R1: ₹${state.cprData.r1.toFixed(1)}, S1: ₹${state.cprData.s1.toFixed(1)} — Regime: ${state.cprData.isNarrow ? '🔥 NARROW (HIGH TREND/BREAKOUT CONVICTION)' : (state.cprData.isWide ? '🛡 WIDE (CHOP REGIME — TRAPS ONLY)' : '⚖ AVERAGE CPR')}`);
-      }
-
-      // ─── Opening Range Width Filter (Skip exhausted blowout days) ────────
-      const symUpper = (state.config.symbol || '').toUpperCase().trim();
-      const defaultMaxRange = symUpper.includes('BANKNIFTY') ? 300 : (symUpper.includes('NIFTY') ? 120 : (ref.high * 0.012));
-      const maxRangeAllowed = state.config.maxOpeningRangePts ?? defaultMaxRange;
-      if (rangePts > maxRangeAllowed) {
-        this.log(state, `⛔ (Catch-up) Opening 15-min range (₹${rangePts.toFixed(1)} pts) exceeds max allowable threshold (₹${maxRangeAllowed} pts). Volatility exhausted; skipping day to prevent SL whipsaws.`);
-        await this.persistLogs(state);
-        return;
-      }
-
-      // 3. Scan lower timeframe candles for traps & breakouts (STRICTLY FROM TODAY after 9:30 AM)
-      const entryTf = state.config.entryTimeframe || '3min';
-      const tfInterval = entryTf === '1min' ? 'minute' : (entryTf === '3min' ? '3minute' : '5minute');
-      const tfDurationMs = (entryTf === '1min' ? 1 : (entryTf === '3min' ? 3 : 5)) * 60 * 1000;
-      const candles5 = await this.fetchCandlesForSymbol(client, state.futureSymbol, tfInterval, now, state.futureExchange);
-      const today5Candles = candles5.filter(c => this.getIstDateStr(c.date) === todayStr);
-      const breakoutCandidates = today5Candles.filter(c => this.getIstHhmm(new Date(c.date)) >= 9 * 60 + 30);
-
-      const atrs = this.calculateATR(candles5, state.config.atrPeriod ?? 14);
-      const currentAtr = atrs[atrs.length - 1] || Math.max(1, (state.refHigh - state.refLow) * 0.5);
-      state.dynamicAtr = currentAtr;
-
-      const buffer = (state.config.enableDynamicAtr !== false) ? Math.max(0.05, currentAtr * (state.config.atrBufferMultiplier ?? 0.15)) : 0;
-      const vwaps = this.calculateVWAP(candles5);
-      const trailingPeriod = state.config.trailingEmaPeriod || 9;
-      const emaTrailing = this.calculateEMA(candles5, trailingPeriod);
-      const ema9 = this.calculateEMA(candles5, 9);
-      const ema21 = this.calculateEMA(candles5, 21);
-      const rsis = this.calculateRSI(candles5, 14);
-
-      let optionCandles: Candle[] = [];
-      let optionCandleSymbol = '';
-
-      for (let k = 0; k < breakoutCandidates.length; k++) {
-        if (state.tradesPlacedToday >= state.config.maxTradesPerDay) {
-          this.log(state, `⛔ (Catch-up) Max daily trade cap (${state.config.maxTradesPerDay}) reached.`);
-          break;
-        }
-
-        const currentCandle = breakoutCandidates[k];
-        const candleIdxInFull = candles5.findIndex(c => c.date.getTime() === new Date(currentCandle.date).getTime());
-
-        if (state.entryTriggered) {
-          const candleTimeMs = new Date(currentCandle.date).getTime();
-          let currentOptionPriceLow = 0;
-          let currentOptionPriceHigh = 0;
-          let currentOptionPriceClose = 0;
-          let hasOptionData = false;
-
-          if (state.optionSymbol) {
-            if (optionCandleSymbol !== state.optionSymbol) {
-              const exchange = state.optionSymbol.includes('-') || state.optionSymbol.startsWith('NIFTY') || state.optionSymbol.startsWith('BANKNIFTY') || state.optionSymbol.startsWith('FINNIFTY') || state.optionSymbol.startsWith('MIDCPNIFTY') || state.optionSymbol.startsWith('SENSEX') ? (state.optionSymbol.startsWith('SENSEX') ? 'BFO' : 'NFO') : state.futureExchange;
-              const rawData = await client.getHistoricalData(state.optionSymbol, exchange, '5minute', new Date(state.setupTimestamp || currentCandle.date), now);
-              optionCandles = (rawData || []).map((c: any) => ({
-                date: new Date(c.date),
-                open: c.open,
-                high: c.high,
-                low: c.low,
-                close: c.close,
-                volume: c.volume
-              }));
-              optionCandleSymbol = state.optionSymbol;
-            }
-
-            const optCandle = optionCandles.find(c => c.date.getTime() === candleTimeMs);
-            if (optCandle) {
-              currentOptionPriceLow = optCandle.low;
-              currentOptionPriceHigh = optCandle.high;
-              currentOptionPriceClose = optCandle.close;
-              hasOptionData = true;
-            }
-          } else {
-            currentOptionPriceLow = currentCandle.low;
-            currentOptionPriceHigh = currentCandle.high;
-            currentOptionPriceClose = currentCandle.close;
-            hasOptionData = true;
-          }
-
-          if (hasOptionData) {
-            const evalClose = currentOptionPriceClose || currentCandle.close;
-            state.currentLtp = evalClose;
-            const isOption = !!state.optionSymbol;
-            const isLong = isOption || state.entryTriggered === 'LONG';
-            const closePnlPoints = isLong ? (evalClose - state.entryPrice!) : (state.entryPrice! - evalClose);
-            state.currentPnlRs = closePnlPoints * state.config.qty;
-            state.currentPnlPct = state.entryPrice ? (closePnlPoints / state.entryPrice) * 100 : 0;
-            state.peakPnlRs = Math.max(state.peakPnlRs || 0, state.currentPnlRs);
-
-            // Check Dynamic Breakeven Ratchet (+0.7R -> SL to Cost)
-            const evalHighPrice = isLong ? currentOptionPriceHigh : currentOptionPriceLow;
-            const currentPnlPoints = isLong ? (evalHighPrice - state.entryPrice!) : (state.entryPrice! - evalHighPrice);
-            const breakevenPoints = (state.initialRiskPoints ?? 5) * (state.config.breakevenTriggerR ?? 0.7);
-
-            if (!state.isBreakevenTrailed && currentPnlPoints >= breakevenPoints && state.entryPrice) {
-              state.stopLossPrice = this.ratchetSl(state, state.entryPrice, isLong);
-              state.isBreakevenTrailed = true;
-              this.log(state, `🛡 (Catch-up Protection) Position reached +${(state.config.breakevenTriggerR ?? 0.7).toFixed(1)}R profit! Trailed SL to COST (₹${state.entryPrice.toFixed(2)}) — Risk-Free!`);
-            }
-
-            // Multi-Lot Partial Profit Booking ("The Banker & The Runner") in Catch-up
-            const enablePartial = state.config.enablePartialBooking !== false;
-            const partialR = state.config.partialBookingR ?? 1.8;
-            const symClean = (state.config.symbol || state.futureSymbol || '').toUpperCase().trim();
-            const lotSize = this.getLotSizeForUnderlying(symClean);
-            const currentTotalQty = state.config.qty;
-
-            if (enablePartial && !state.isPartialBooked && currentPnlPoints >= ((state.initialRiskPoints ?? 5) * partialR) && currentTotalQty >= 2 * lotSize && state.entryPrice) {
-              const targetPct = (state.config.partialBookingPct ?? 50) / 100;
-              const bookLots = Math.max(1, Math.floor((currentTotalQty / lotSize) * targetPct));
-              const bookQty = bookLots * lotSize;
-              const remainingQty = currentTotalQty - bookQty;
-              if (bookQty > 0 && remainingQty > 0) {
-                state.isPartialBooked = true;
-                state.executedQty = remainingQty;
-                state.stopLossPrice = this.ratchetSl(state, state.entryPrice, isLong);
-                state.isBreakevenTrailed = true;
-                this.log(state, `💰 (Catch-up) [THE BANKER & RUNNER] Partial Profit Booked: ${bookLots} lots (${bookQty} qty) @ +${partialR}R (+₹${(currentPnlPoints * bookQty).toFixed(2)})! Remaining ${remainingQty} qty SL moved to COST (₹${state.entryPrice.toFixed(2)}) — Risk-Free! Trailing along 9/15-EMA & VWAP.`);
-              }
-            }
-
-            const orders = await this.prisma.order.findMany({
-              where: { executionId: state.executionId, status: 'OPEN' }
-            });
-            const slOrder = orders.find(o => o.orderType === 'SL');
-            const targetOrder = orders.find(o => o.orderType === 'LIMIT' && o.brokerOrderId.includes('TARGET'));
-
-            const effectiveSl = state.stopLossPrice || (slOrder ? slOrder.price! : 0);
-
-            const isHitSL = isLong
-              ? (effectiveSl && currentOptionPriceLow <= effectiveSl)
-              : (effectiveSl && currentOptionPriceHigh >= effectiveSl);
-
-            const isHitTarget = isLong
-              ? (targetOrder && currentOptionPriceHigh >= targetOrder.price!)
-              : (targetOrder && currentOptionPriceLow <= targetOrder.price!);
-
-            if (isHitSL) {
-              state.dailyLossesCount = (state.dailyLossesCount || 0) + 1;
-              this.log(state, `🔴 (Catch-up) PAPER SL HIT! ${state.optionSymbol || state.futureSymbol || state.config.symbol} at ₹${effectiveSl} | Daily Losses: ${state.dailyLossesCount}`);
-              await this.closePaperTradeHistorical(state, 'SL_HIT', effectiveSl, new Date(currentCandle.date));
-
-              // Record failed breakout for Fakeout Reversal monitoring
-              state.lastBreakoutAttempt = {
-                side: state.entryTriggered,
-                timestamp: new Date(currentCandle.date).getTime(),
-                failed: true,
-                breakoutPrice: state.entryPrice || 0
-              };
-              this.log(state, `⚠ (Catch-up) Flagged ${state.entryTriggered} breakout as FAILED. Monitoring for Liquidity Trap Reversal.`);
-
-              optionCandles = [];
-              optionCandleSymbol = '';
-              continue;
-            }
-            if (isHitTarget) {
-              this.log(state, `🟢 (Catch-up) PAPER TARGET HIT! ${state.optionSymbol || state.futureSymbol || state.config.symbol} at ₹${targetOrder!.price}`);
-              await this.closePaperTradeHistorical(state, 'TARGET_HIT', targetOrder!.price!, new Date(currentCandle.date));
-              optionCandles = [];
-              optionCandleSymbol = '';
-              continue;
-            }
-
-            // 3:05 PM Intraday EOD Cutoff in Catch-up
-            const candleHhmm = this.getIstHhmm(new Date(currentCandle.date));
-            if (candleHhmm >= 15 * 60 + 5) {
-              const exitPrice = currentOptionPriceClose || currentCandle.close;
-              this.log(state, `⏰ (Catch-up) 3:05 PM EOD Cutoff reached on ${this.formatTime(new Date(currentCandle.date))}! Auto-squaring off position at ₹${exitPrice.toFixed(2)}`);
-              await this.closePaperTradeHistorical(state, 'EOD_CUTOFF_3_05_PM', exitPrice, new Date(currentCandle.date));
-              optionCandles = [];
-              optionCandleSymbol = '';
-              continue;
-            }
-          }
-          continue;
-        }
-
-        // Check if this candle is closed (at least tfDurationMs passed since its start)
-        const candleStart = new Date(currentCandle.date).getTime();
-        if ((now.getTime() - candleStart) < tfDurationMs) continue;
-
-        // Check Daily Max Loss Limit (1-Loss & Done Capital Preservation Shield)
-        const maxLossesAllowed = state.config.maxLossesPerDay ?? 1;
-        if ((state.dailyLossesCount || 0) >= maxLossesAllowed) {
-          this.log(state, `🛡 (Catch-up) 1-Loss Capital Shield active (${state.dailyLossesCount}/${maxLossesAllowed} losses today). Skipping further entries to prevent chop drawdowns.`);
-          break;
-        }
-
-        // Check Midday Dead-Zone Filter (11:45 AM - 13:00 PM IST)
-        const candHhmm = this.getIstHhmm(new Date(currentCandle.date));
-        if (state.config.enableMiddayChopFilter !== false) {
-          const [deadStartH, deadStartM] = (state.config.middayDeadZoneStart || '11:45').split(':').map(Number);
-          const [deadEndH, deadEndM] = (state.config.middayDeadZoneEnd || '13:00').split(':').map(Number);
-          const deadStartMin = (deadStartH || 11) * 60 + (deadStartM || 45);
-          const deadEndMin = (deadEndH || 13) * 60 + (deadEndM || 0);
-          if (candHhmm >= deadStartMin && candHhmm <= deadEndMin) {
-            continue;
-          }
-        }
-
-        // Entry Window Cutoff check for new entries (default: all day until 15:00)
-        const primeEndStr = state.config.primeWindowEndTime || '15:00';
-        if (primeEndStr && primeEndStr !== 'ALL_DAY') {
-          const [primeH, primeM] = primeEndStr.split(':').map(Number);
-          const primeMinutes = (primeH || 15) * 60 + (primeM || 0);
-          if (!state.entryTriggered && candHhmm > primeMinutes) {
-            continue;
-          }
-        }
-
-        // ─── Track Liquidity Sweeps Beyond 15-min Range ────────────────────
-        const sym = state.config.symbol || state.futureSymbol || '';
-        const isSensex = sym.includes('SENSEX') || sym.includes('BSESN');
-        const maxSweepPts = isSensex ? 90 : 65;
-
-        if (currentCandle.high > state.refHigh!) {
-          if ((currentCandle.high - state.refHigh!) <= maxSweepPts) {
-            state.sweptHigh = true;
-            state.sweptHighPrice = Math.max(state.sweptHighPrice || 0, currentCandle.high);
-          } else {
-            state.sweptHigh = false;
-          }
-        }
-        if (currentCandle.low < state.refLow!) {
-          if ((state.refLow! - currentCandle.low) <= maxSweepPts) {
-            state.sweptLow = true;
-            state.sweptLowPrice = state.sweptLowPrice ? Math.min(state.sweptLowPrice, currentCandle.low) : currentCandle.low;
-          } else {
-            state.sweptLow = false;
-          }
-        }
-
-        const curVwap = candleIdxInFull >= 0 ? vwaps[candleIdxInFull] : null;
-        const curTrailingEma = candleIdxInFull >= 0 ? emaTrailing[candleIdxInFull] : null;
-        const curEma9 = candleIdxInFull >= 0 ? ema9[candleIdxInFull] : null;
-        const curEma21 = candleIdxInFull >= 0 ? ema21[candleIdxInFull] : null;
-        const curRsi = candleIdxInFull >= 0 ? rsis[candleIdxInFull] : null;
-
-        state.lastEma = curTrailingEma;
-        state.lastVwap = curVwap;
-
-        // ─── 1. Dual-Edge: Liquidity Sweep Trap Reversals (Turtle Soup / 2B) ────
-        if (state.config.enableTrapReversal !== false && !state.entryTriggered) {
-          const isVwapBear = !curVwap || currentCandle.close < curVwap;
-          const isEmaBear = !curTrailingEma || currentCandle.close <= curTrailingEma;
-          const isVwapBull = !curVwap || currentCandle.close > curVwap;
-          const isEmaBull = !curTrailingEma || currentCandle.close >= curTrailingEma;
-          const isRsiBear = curRsi === null || curRsi <= 55;
-          const isRsiBull = curRsi === null || curRsi >= 40;
-          const isStrongBear = curEma9 && curEma21 ? curEma9 < curEma21 : true;
-          const isStrongBull = curEma9 && curEma21 ? curEma9 > curEma21 : true;
-          const canTakeBearishTrap = !state.cprData || !state.cprData.isNarrow || isStrongBear;
-          const canTakeBullishTrap = !state.cprData || !state.cprData.isNarrow || isStrongBull;
-
-          // Bull Trap (Price swept above 15m high, but fails and closes back inside below VWAP/EMA)
-          if (state.sweptHigh && currentCandle.close < state.refHigh! && (isVwapBear || isEmaBear) && currentCandle.close < currentCandle.open && isRsiBear && canTakeBearishTrap) {
-            this.log(state, `⚡ (Catch-up) BULL TRAP (LIQUIDITY SWEEP) TRIGGERED on ${entryTf}! Price swept above 15m high (₹${state.refHigh}, peak ₹${state.sweptHighPrice?.toFixed(1)}), failed and closed back inside range @ ₹${currentCandle.close} (VWAP: ₹${curVwap?.toFixed(1)}, ${trailingPeriod}-EMA: ₹${curTrailingEma?.toFixed(1)}). Entering SHORT to ride reversal to range bottom!`);
-            state.sweptHigh = false;
-            state.isTrapTrade = true;
-            await this.placeBreakoutTrade(strategyId, state, client, account, 'SELL', currentCandle.close, new Date(currentCandle.date), state.refLow, state.refHigh, currentCandle);
-            continue;
-          }
-          // Bear Trap (Price swept below 15m low, but fails and reclaims range above VWAP/EMA)
-          else if (state.sweptLow && currentCandle.close > state.refLow! && (isVwapBull || isEmaBull) && currentCandle.close > currentCandle.open && isRsiBull && canTakeBullishTrap) {
-            this.log(state, `⚡ (Catch-up) BEAR TRAP (LIQUIDITY SWEEP) TRIGGERED on ${entryTf}! Price swept below 15m low (₹${state.refLow}, trough ₹${state.sweptLowPrice?.toFixed(1)}), failed and reclaimed range @ ₹${currentCandle.close} (VWAP: ₹${curVwap?.toFixed(1)}, ${trailingPeriod}-EMA: ₹${curTrailingEma?.toFixed(1)}). Entering LONG to ride reversal to range top!`);
-            state.sweptLow = false;
-            state.isTrapTrade = true;
-            await this.placeBreakoutTrade(strategyId, state, client, account, 'BUY', currentCandle.close, new Date(currentCandle.date), state.refLow, state.refHigh, currentCandle);
-            continue;
-          }
-        }
-
-        // ─── 2. Regular Dynamic Breakout Check with Retest & CPR Confirmation ──
-        const candRange = Math.max(0.1, currentCandle.high - currentCandle.low);
-        const candBody = Math.abs(currentCandle.close - currentCandle.open);
-        const bodyRatio = candBody / candRange;
-        const isRetestOk = state.config.enableRetestConfirmation === false || bodyRatio >= 0.40;
-        const isCprOk = state.config.enableCprFilter === false || !state.cprData || state.cprData.isNarrow;
-        const isCprWide = state.config.enableCprSupportResistance !== false && state.cprData && state.cprData.isWide;
-        const nearCprResistance = state.config.enableCprSupportResistance !== false && state.cprData && (
-          (state.cprData.pivot > currentCandle.close && (state.cprData.pivot - currentCandle.close) < 25) ||
-          (state.cprData.topCpr > currentCandle.close && (state.cprData.topCpr - currentCandle.close) < 25)
+        this.log(
+          state,
+          `🎯 CPR: Pivot ₹${state.cprData.pivot.toFixed(1)} | Width ${state.cprData.widthPct.toFixed(3)}% (${state.cprData.isNarrow ? 'NARROW' : state.cprData.isWide ? 'WIDE' : 'NORMAL'})`,
         );
-        const nearCprSupport = state.config.enableCprSupportResistance !== false && state.cprData && (
-          (currentCandle.close > state.cprData.pivot && (currentCandle.close - state.cprData.pivot) < 25) ||
-          (currentCandle.close > state.cprData.bottomCpr && (currentCandle.close - state.cprData.bottomCpr) < 25)
-        );
-
-        if (currentCandle.close > (state.refHigh! + buffer)) {
-          const isVwapOk = state.config.enableVwapFilter === false || !curVwap || currentCandle.close >= curVwap;
-          const isEmaOk = !curEma9 || !curEma21 || curEma9 >= curEma21;
-          const isRsiOk = state.config.enableRsiFilter === false || curRsi === null || curRsi >= 55;
-
-          if (isCprWide) {
-            this.log(state, `⏳ (Catch-up) CPR Regime Gate: Wide CPR (${state.cprData?.widthPct.toFixed(2)}%). Breakout chasing blocked to avoid retail chop traps. Prioritizing Liquidity Sweep Trap Reversals!`);
-          } else if (!isCprOk) {
-            this.log(state, `⏳ (Catch-up) CPR Filter: Wide CPR (${state.cprData?.widthPct.toFixed(2)}%). Skipping breakout to prevent chop; waiting for trap reversals.`);
-          } else if (nearCprResistance) {
-            this.log(state, `⏳ (Catch-up) CPR S/R Hurdle: Long breakout @ ₹${currentCandle.close} is directly beneath CPR resistance overhead (Pivot ₹${state.cprData?.pivot.toFixed(1)}, Top CPR ₹${state.cprData?.topCpr.toFixed(1)}). Waiting for clean breakout.`);
-          } else if (!isRetestOk) {
-            this.log(state, `⏳ (Catch-up) Breakout candle closed with weak body conviction (${(bodyRatio * 100).toFixed(0)}% body). Waiting for confirmed retest bounce.`);
-          } else if (isVwapOk && isEmaOk && isRsiOk) {
-            this.log(state, `🚀 (Catch-up) Dynamic BREAKOUT! 5-min candle (${this.formatTime(new Date(currentCandle.date))}) closed at ₹${currentCandle.close} > ₹${(state.refHigh! + buffer).toFixed(2)} (ATR: ₹${currentAtr.toFixed(2)}, RSI: ${curRsi?.toFixed(1) ?? 'N/A'})`);
-            await this.placeBreakoutTrade(strategyId, state, client, account, 'BUY', currentCandle.close, new Date(currentCandle.date), state.refLow, state.refHigh, currentCandle);
-          }
-        } else if (currentCandle.close < (state.refLow! - buffer)) {
-          const isVwapOk = state.config.enableVwapFilter === false || !curVwap || currentCandle.close <= curVwap;
-          const isEmaOk = !curEma9 || !curEma21 || curEma9 <= curEma21;
-          const isRsiOk = state.config.enableRsiFilter === false || curRsi === null || curRsi <= 45;
-
-          if (isCprWide) {
-            this.log(state, `⏳ (Catch-up) CPR Regime Gate: Wide CPR (${state.cprData?.widthPct.toFixed(2)}%). Breakdown chasing blocked to avoid retail chop traps. Prioritizing Liquidity Sweep Trap Reversals!`);
-          } else if (!isCprOk) {
-            this.log(state, `⏳ (Catch-up) CPR Filter: Wide CPR (${state.cprData?.widthPct.toFixed(2)}%). Skipping breakdown to prevent chop; waiting for trap reversals.`);
-          } else if (nearCprSupport) {
-            this.log(state, `⏳ (Catch-up) CPR S/R Hurdle: Short breakdown @ ₹${currentCandle.close} is directly above CPR support underneath (Pivot ₹${state.cprData?.pivot.toFixed(1)}, Bottom CPR ₹${state.cprData?.bottomCpr.toFixed(1)}). Waiting for clean breakdown.`);
-          } else if (!isRetestOk) {
-            this.log(state, `⏳ (Catch-up) Breakdown candle closed with weak body conviction (${(bodyRatio * 100).toFixed(0)}% body). Waiting for confirmed retest bounce.`);
-          } else if (isVwapOk && isEmaOk && isRsiOk) {
-            this.log(state, `🚀 (Catch-up) Dynamic BREAKDOWN! 5-min candle (${this.formatTime(new Date(currentCandle.date))}) closed at ₹${currentCandle.close} < ₹${(state.refLow! - buffer).toFixed(2)} (ATR: ₹${currentAtr.toFixed(2)}, RSI: ${curRsi?.toFixed(1) ?? 'N/A'})`);
-            await this.placeBreakoutTrade(strategyId, state, client, account, 'SELL', currentCandle.close, new Date(currentCandle.date), state.refLow, state.refHigh, currentCandle);
-          }
-        }
       }
-
-      if (!state.entryTriggered) {
-        this.log(state, `✅ Catch-up complete. No active breakout position at this time.`);
-      } else {
-        const activeSym = state.optionSymbol || state.futureSymbol || state.config.symbol;
-        const activeExch = state.optionSymbol ? (activeSym.startsWith('SENSEX') ? 'BFO' : 'NFO') : (state.futureExchange || state.config.exchange);
-        try {
-          const quotes = await kite.getLTP([`${activeExch}:${activeSym}`]);
-          const latestLtp = quotes[`${activeExch}:${activeSym}`]?.last_price;
-          if (latestLtp) {
-            state.currentLtp = latestLtp;
-            const isOption = !!state.optionSymbol;
-            const isLong = isOption || state.entryTriggered === 'LONG';
-            const pnlPoints = isLong ? (latestLtp - state.entryPrice!) : (state.entryPrice! - latestLtp);
-            state.currentPnlRs = pnlPoints * state.config.qty;
-            state.currentPnlPct = state.entryPrice ? (pnlPoints / state.entryPrice) * 100 : 0;
-            state.peakPnlRs = Math.max(state.peakPnlRs || 0, state.currentPnlRs);
-            this.log(state, `📊 Active Position Tracked: ${activeSym} | Entry: ₹${state.entryPrice?.toFixed(2)} | Current LTP: ₹${latestLtp.toFixed(2)} | P&L: ${state.currentPnlRs >= 0 ? '+' : ''}₹${state.currentPnlRs.toFixed(2)} (${state.currentPnlPct >= 0 ? '+' : ''}${state.currentPnlPct.toFixed(2)}%)`);
-          }
-        } catch (e: any) {
-          this.logger.debug?.(`Catch-up latest LTP fetch notice: ${e.message}`);
-        }
-
-        // Always activate real-time tracking if position is open
-        await this.startRealtimeMonitor(state, client);
-      }
-      await this.persistLogs(state);
+      await this.persistLogs(state, true);
     } catch (err: any) {
-      this.log(state, `⚠ Catch-up failed: ${err.message}`);
-      await this.persistLogs(state);
-    }
-  }
-
-  private async cancelBrokerOrderSafe(client: any, orderId: string | null) {
-    if (!orderId || orderId.startsWith('PAPER_') || orderId === 'FAILED') return;
-    try {
-      await client.cancelOrder(orderId);
-      this.logger.log(`Cancelled order: ${orderId}`);
-    } catch (err: any) {
-      this.logger.debug?.(`Cancel order ${orderId} notice: ${err?.message || err}`);
+      this.log(state, `⚠ Initial catch-up notice: ${err?.message || err}`);
+      await this.persistLogs(state, true);
     }
   }
 
   private async tick(strategyId: string) {
     const state = this.running.get(strategyId);
     if (!state) return;
-    if (state.isProcessingTick) return;
+
+    const myGen = state.tickGeneration;
     state.isProcessingTick = true;
+    state.lastTickStartTime = Date.now();
 
     try {
-      const now = new Date();
-      const hhmm = this.getIstHhmm(now);
+      const now = this.now();
+      const hhmm = getIstHhmm(now);
+      const stale = () => state.tickGeneration !== myGen || !this.running.has(strategyId);
 
-    if (hhmm < 9 * 60 + 15 || hhmm >= 15 * 60 + 30) {
-      if (hhmm < 9 * 60 + 15) this.resetDailyState(state);
-      if (state.entryTriggered) {
-        try {
-          const account = await this.prisma.brokerAccount.findUnique({ where: { id: state.brokerAccountId } });
-          if (account?.accessToken) {
-            const client = this.factory.createClient(account);
-            const kite = client['kite'];
-            const activeSym = state.optionSymbol || state.futureSymbol || state.config.symbol;
-            const activeExch = state.optionSymbol ? (activeSym.startsWith('SENSEX') ? 'BFO' : 'NFO') : (state.futureExchange || state.config.exchange);
-            const quotes = await kite.getLTP([`${activeExch}:${activeSym}`]);
-            const latestLtp = quotes[`${activeExch}:${activeSym}`]?.last_price;
-            if (latestLtp) {
-              state.currentLtp = latestLtp;
-              const isOption = !!state.optionSymbol;
-              const isLong = isOption || state.entryTriggered === 'LONG';
-              const pnlPoints = isLong ? (latestLtp - state.entryPrice!) : (state.entryPrice! - latestLtp);
-              state.currentPnlRs = pnlPoints * state.config.qty;
-              state.currentPnlPct = state.entryPrice ? (pnlPoints / state.entryPrice) * 100 : 0;
-              state.peakPnlRs = Math.max(state.peakPnlRs || 0, state.currentPnlRs);
-            }
-          }
-        } catch { }
-      }
-      return;
-    }
-
-    const account = await this.prisma.brokerAccount.findUnique({ where: { id: state.brokerAccountId } });
-    if (!account || !account.accessToken) return;
-
-    const client = this.factory.createClient(account);
-    const kite = client['kite'];
-    const { config } = state;
-    const todayStr = this.getIstDateStr(now);
-    const upper = (config.symbol || '').toUpperCase().trim();
-    const clean = upper.replace(/:NSE|:BSE|:NFO|:BFO/g, '').trim();
-    const isIndex = (config.instrumentType as string) === 'INDEX' || (config.instrumentType as string) === 'OPTION' || clean.includes('NIFTY') || clean.includes('SENSEX') || clean.includes('BANKNIFTY') || clean.includes('FINNIFTY') || clean.includes('MIDCPNIFTY');
-
-    if (!state.futureSymbol) {
-      if (isIndex) {
-        try {
-          const res = await this.findFutureSymbol(client, config.symbol);
-          state.futureSymbol = res.symbol;
-          state.futureExchange = res.exchange;
-          this.log(state, `🔎 Resolved Future: ${state.futureExchange}:${state.futureSymbol}`);
-        } catch (err: any) {
-          this.log(state, `❌ Resolve Error: ${err.message}`);
-          await this.persistLogs(state);
-          return;
-        }
-      } else if (config.symbol === 'AUTO') {
-        try {
-          const pick = await autoSelectStock(kite, config.targetRs, config.stopLossRs, this.logger);
-          state.futureSymbol = pick.symbol;
-          state.futureExchange = pick.exchange;
-          state.config.qty = pick.qty;
-          this.log(state, `🎯 Auto-Selected Stock: ${state.futureExchange}:${state.futureSymbol} - Qty: ${state.config.qty}`);
-        } catch (err: any) {
-          this.log(state, `❌ Auto-Select Error: ${err.message}`);
-          await this.persistLogs(state);
-          return;
-        }
-      } else {
-        state.futureSymbol = config.symbol;
-        state.futureExchange = config.exchange;
-        this.log(state, `📈 Equity Stock: ${config.exchange}:${config.symbol}`);
-      }
-    }
-
-    if (!state.refCandleSet) {
-      if (hhmm < 9 * 60 + 30) {
-        this.log(state, `⏳ Waiting for 15-min Future range (Current: ${this.formatTime(now)})`);
-        await this.persistLogs(state);
+      if (hhmm < 9 * 60 + 15 || hhmm >= 15 * 60 + 30) {
+        if (hhmm < 9 * 60 + 15) this.resetDailyState(state);
         return;
       }
-      try {
-        const candles15 = await this.fetchCandlesForSymbol(client, state.futureSymbol, '15minute', now, state.futureExchange);
-        const today15Candles = candles15.filter(c => this.getIstDateStr(c.date) === todayStr);
-        if (today15Candles.length > 0) {
-          const ref = today15Candles[0];
-          state.refHigh = ref.high;
-          state.refLow = ref.low;
-          state.refCandleSet = true;
-          this.log(state, `📊 FUTURE Range Set — H: ₹${ref.high} | L: ₹${ref.low} (Range: ₹${(ref.high - ref.low).toFixed(2)})`);
 
-          // Calculate Live Zerodha Central Pivot Range (CPR)
-          const prevOhlc = await this.fetchPreviousDayOHLC(client, state.futureSymbol, state.futureExchange, now);
-          if (prevOhlc) {
-            state.cprData = this.calculateCPR(prevOhlc);
-          } else {
-            const prevCandles = candles15.filter(c => this.getIstDateStr(c.date) !== todayStr);
-            if (prevCandles.length > 0) {
-              const prevDayStr = this.getIstDateStr(prevCandles[prevCandles.length - 1].date);
-              const prevDayCandles = prevCandles.filter(c => this.getIstDateStr(c.date) === prevDayStr);
-              state.cprData = this.calculateCPR(prevDayCandles);
-            }
+      const account = await this.prisma.brokerAccount.findUnique({ where: { id: state.brokerAccountId } });
+      if (!account?.accessToken || stale()) return;
+      const client = this.factory.createClient(account);
+      this.latestClients.set(strategyId, client);
+      const kite = client['kite'];
+      const { config } = state;
+      const todayStr = getIstDateStr(now);
+
+      // 1. EOD 3:05 PM mandatory square-off
+      if (hhmm >= 15 * 60 + 5) {
+        if (state.entryTriggered) {
+          const sym = state.optionSymbol || state.futureSymbol || config.symbol;
+          const exch = this.activeExchange(state, sym);
+          let ltp = state.currentLtp || state.entryPrice || 0;
+          if (!ltp || !state.isPaperTrade) {
+            const q = await withKiteRetry(() => kite.getLTP([`${exch}:${sym}`]), 2).catch(() => ({} as Record<string, any>));
+            ltp = q[`${exch}:${sym}`]?.last_price || ltp;
           }
-          if (state.cprData) {
-            this.log(state, `🎯 Live Zerodha CPR: Pivot ₹${state.cprData.pivot.toFixed(1)} | TC: ₹${state.cprData.tc.toFixed(1)}, BC: ₹${state.cprData.bc.toFixed(1)} (Corridor: ₹${state.cprData.bottomCpr.toFixed(1)} - ₹${state.cprData.topCpr.toFixed(1)}, Width: ₹${state.cprData.width.toFixed(1)} / ${state.cprData.widthPct.toFixed(3)}%) | R1: ₹${state.cprData.r1.toFixed(1)}, S1: ₹${state.cprData.s1.toFixed(1)} — Regime: ${state.cprData.isNarrow ? '🔥 NARROW (HIGH TREND/BREAKOUT CONVICTION)' : (state.cprData.isWide ? '🛡 WIDE (CHOP REGIME — TRAPS ONLY)' : '⚖ AVERAGE CPR')}`);
-          }
+          this.log(state, `⏰ 3:05 PM Intraday EOD cutoff reached — squaring off ${sym} @ ₹${ltp.toFixed(2)}`);
+          await this.exitPosition(state, client, ltp, 'EOD');
         }
-      } catch (err: any) {
-        this.log(state, `❌ 15-min error: ${err.message}`);
-        await this.persistLogs(state);
+        await this.persistLogs(state, true);
+        await this.stopWithStatus(strategyId, 'COMPLETED', '🕒 15:05 IST session ended cleanly.');
         return;
       }
-    }
 
-    // ─── 3:05 PM EOD Auto Square Off (NSE CAS Settlement & Broker Safe Exit) ──
-    if (hhmm >= 15 * 60 + 5) {
+      // 2. If position is open: reconcile broker status + fallback LTP check + manage exits
       if (state.entryTriggered) {
-        this.log(state, `⏰ 3:05 PM Intraday EOD cutoff reached! Auto-squaring off position.`);
-        if (state.isPaperTrade) {
-          const quotes = await withKiteRetry(() => kite.getLTP([`${state.futureExchange}:${state.optionSymbol || state.futureSymbol}`]), 2).catch((e: any) => {
-            this.log(state, `⚠ LTP unavailable for paper EOD close, using entry price: ${e.message}`);
-            return {} as Record<string, any>;
-          });
-          const ltp = quotes[`${state.futureExchange}:${state.optionSymbol || state.futureSymbol}`]?.last_price || state.entryPrice || 0;
-          await this.closePaperTrade(state, 'CAS_CUTOFF_3_05_PM', ltp);
-        } else {
-          await this.cancelBrokerOrderSafe(client, state.slOrderId);
-          await this.cancelBrokerOrderSafe(client, state.targetOrderId);
-          const exitSymbol = state.optionSymbol || state.futureSymbol || state.config.symbol;
-          const exitExchange = state.optionSymbol ? (exitSymbol.startsWith('SENSEX') ? 'BFO' : 'NFO') : (state.futureExchange || state.config.exchange);
-          const exitSide = state.optionSymbol ? 'SELL' : (state.entryTriggered === 'LONG' ? 'SELL' : 'BUY');
-          await this.placeOrder(state, {
-            symbol: exitSymbol,
-            exchange: exitExchange,
-            side: exitSide,
-            orderType: 'MARKET',
-            product: state.config.product,
-            qty: state.config.qty,
-            intent: 'EXIT'
-          }).catch((e: any) => this.log(state, `❌ 3:05 PM EOD exit order failed: ${e.message}`));
-          state.entryTriggered = null;
-          state.entryFilled = false;
-          state.slOrderId = null;
-          state.targetOrderId = null;
-          this.stopRealtimeMonitor(state);
-        }
-      }
-      await this.persistLogs(state);
-      return;
-    }
-
-    // ─── Paper/Real Trade Monitoring (safety polling loop) ────
-    if (state.entryTriggered) {
-      // 0. Auto-sync with broker: If position was closed manually on Zerodha, reconcile state immediately
-      if (!state.isPaperTrade && kite && kite.getPositions) {
-        try {
-          const symToMonitor = state.optionSymbol || state.futureSymbol || config.symbol;
-          const brokerStatus = await getLiveBrokerPosition(kite, symToMonitor, this.logger);
-          if (!brokerStatus.isOpen) {
-            this.log(state, `ℹ [BROKER SYNC] Position for ${symToMonitor} is CLOSED on Zerodha (Net Qty: 0). Reconciling strategy state and cancelling pending broker orders.`);
-            await safeCancelPendingOrders(kite, client, [state.slOrderId, state.targetOrderId], this.logger);
-            this.stopRealtimeMonitor(state);
-
-            const isOption = !!state.optionSymbol;
-            const exitSide: 'BUY' | 'SELL' = (isOption || state.entryTriggered === 'LONG') ? 'SELL' : 'BUY';
-            const exitDetails = await getCompletedBrokerExitDetails(kite, symToMonitor, state.slOrderId, state.targetOrderId, exitSide, this.logger);
-
-            let actualExitPrice = exitDetails.exitPrice;
-            if (!actualExitPrice || actualExitPrice <= 0) {
-              actualExitPrice = state.stopLossPrice || state.entryPrice || 0;
-            }
-            const exitOrderId = exitDetails.orderId;
-            const exitQty = exitDetails.filledQty > 0 ? exitDetails.filledQty : (state.executedQty || config.qty);
-
-            // Record exit order in DB
-            await this.trackOrder(state, account, state.executionId, {
-              symbol: symToMonitor,
-              exchange: state.futureExchange || config.exchange,
-              side: exitSide,
-              orderType: (exitDetails.orderType as any) || 'SL',
-              product: config.product,
-              qty: exitQty,
-              price: actualExitPrice,
-            }, exitOrderId, state.strategyId);
-
-            const isLong = isOption || state.entryTriggered === 'LONG';
-            let tradePnl = 0;
-            if (state.entryPrice && state.entryPrice > 0 && actualExitPrice > 0) {
-              tradePnl = (isLong ? (actualExitPrice - state.entryPrice) : (state.entryPrice - actualExitPrice)) * exitQty;
-            }
-            state.dailyRealizedPnlRs = (state.dailyRealizedPnlRs || 0) + tradePnl;
-
-            this.log(state, `🛑 [BROKER EXIT CONFIRMED] ${symToMonitor} exit on Zerodha via ${exitDetails.orderType} (${exitOrderId}) @ ₹${actualExitPrice.toFixed(2)} | Trade P&L: ₹${tradePnl.toFixed(2)} | Today Realized: ₹${state.dailyRealizedPnlRs.toFixed(2)} (Trade ${state.tradesPlacedToday}/${config.maxTradesPerDay})`);
-
-            let shouldStop = false;
-            let stopReason = '';
-
-            if (config.targetRs && state.dailyRealizedPnlRs >= config.targetRs) {
-              shouldStop = true;
-              stopReason = `Daily Profit Target achieved (+₹${state.dailyRealizedPnlRs.toFixed(2)})`;
-            } else if (config.stopLossRs && state.dailyRealizedPnlRs <= -config.stopLossRs) {
-              shouldStop = true;
-              stopReason = `Daily Max Loss limit reached (-₹${Math.abs(state.dailyRealizedPnlRs).toFixed(2)})`;
-            }
-
-            if (!shouldStop && state.tradesPlacedToday >= config.maxTradesPerDay) {
-              shouldStop = true;
-              stopReason = `⛔ Auto-Stopped: Max daily trade cap reached`;
-            }
-
-            state.entryTriggered = null;
-            state.entryFilled = false;
-            state.entryPrice = null;
-            state.stopLossPrice = null;
-            state.targetPrice = null;
-            state.slOrderId = null;
-            state.targetOrderId = null;
-            state.executedQty = undefined;
-            state.currentPnlRs = 0;
-            state.currentPnlPct = 0;
-            state.isParabolicActive = false;
-
-            emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
-            await this.persistLogs(state, true);
-
-            if (shouldStop) {
-              this.log(state, stopReason);
-              await this.persistLogs(state, true);
-              await this.stopWithStatus(state.strategyId, 'COMPLETED', stopReason);
-            }
-            return;
-          }
-        } catch (syncErr: any) {
-          this.logger.debug?.(`Breakout broker sync notice: ${syncErr.message}`);
-        }
+        await this.reconcileOpenPosition(state, client, account, now);
+        return;
       }
 
-      try {
-        try {
-          const entryTf = config.entryTimeframe || '3min';
-          const tfInterval = entryTf === '1min' ? 'minute' : (entryTf === '3min' ? '3minute' : '5minute');
-          const lowerCandles = await this.fetchCandlesForSymbol(client, state.futureSymbol || config.symbol, tfInterval, now, state.futureExchange || config.exchange);
-          if (lowerCandles.length > 0) {
-            const vwaps = this.calculateVWAP(lowerCandles);
-            const trailingPeriod = config.trailingEmaPeriod || 9;
-            const emaTrailing = this.calculateEMA(lowerCandles, trailingPeriod);
-            state.lastVwap = vwaps[vwaps.length - 1];
-            state.lastEma = emaTrailing[emaTrailing.length - 1];
+      // 3. Daily caps / shields before scanning
+      if (state.tradesPlacedToday >= config.maxTradesPerDay) {
+        this.log(state, `⛔ Max daily trade cap (${config.maxTradesPerDay}) reached.`);
+        await this.persistLogs(state, true);
+        await this.stopWithStatus(strategyId, 'COMPLETED', '⛔ Auto-Stopped: Max daily trade cap reached');
+        return;
+      }
 
-            // ── 1. Parabolic VWAP Profit-Lock on Candle Close (TTML Spike Protection) ──
-            const lastCandle = lowerCandles[lowerCandles.length - 1];
-            const isOption = !!state.optionSymbol;
-            const isLong = isOption || state.entryTriggered === 'LONG';
-            const curEma = state.lastEma;
-            const curVwap = state.lastVwap;
-
-            if (state.config.enableParabolicVwapLock !== false && state.isParabolicActive && curVwap && !isOption) {
-              const isVwapBroken = isLong ? (lastCandle.close < curVwap) : (lastCandle.close > curVwap);
-              if (isVwapBroken) {
-                this.log(state, `🎯 [PARABOLIC VWAP LOCK] Candle closed across Session VWAP (₹${lastCandle.close.toFixed(2)} vs VWAP ₹${curVwap.toFixed(2)}). Exiting to protect morning surge gains!`);
-                await this.exitPosition(state, client, lastCandle.close, 'TARGET');
-                await this.persistLogs(state);
-                return;
-              }
-            }
-
-            // ── 2. Two-Candle Confirmation Rule on EMA Exit (CHENNPETRO Shakeout Protection) ──
-            if (state.config.enableTwoCandleEmaConfirmation !== false && state.isTrailingEma && curEma && curVwap && !isOption) {
-              const isEmaBreached = isLong ? (lastCandle.close < curEma) : (lastCandle.close > curEma);
-              const isAboveVwap = isLong ? (lastCandle.close > curVwap) : (lastCandle.close < curVwap);
-
-              if (isEmaBreached) {
-                if (!state.emaWarningCandle) {
-                  // Candle 1: Warning Flag (Don't exit immediately on 1 bar noise)
-                  state.emaWarningCandle = {
-                    date: lastCandle.date,
-                    low: lastCandle.low,
-                    high: lastCandle.high,
-                    close: lastCandle.close,
-                  };
-                  this.log(state, `⚠ [EMA TRAIL WARNING] Candle closed beyond ${trailingPeriod}-EMA (₹${lastCandle.close.toFixed(2)} vs EMA ₹${curEma.toFixed(2)}). Waiting for Candle 2 confirmation before exiting to prevent fakeout.`);
-                } else if (new Date(lastCandle.date).getTime() !== new Date(state.emaWarningCandle.date).getTime()) {
-                  // Candle 2: Confirmation evaluation
-                  const isLowBroken = isLong ? (lastCandle.low < state.emaWarningCandle.low) : (lastCandle.high > state.emaWarningCandle.high);
-                  const isSecondCloseBeyond = isLong ? (lastCandle.close < curEma) : (lastCandle.close > curEma);
-
-                  if (isLowBroken || isSecondCloseBeyond || !isAboveVwap) {
-                    this.log(state, `🛑 [CONFIRMED EMA BREAKDOWN] Candle 2 confirmed breakdown below EMA (Low broken or 2nd close below). Exiting trade.`);
-                    await this.exitPosition(state, client, lastCandle.close, 'TARGET');
-                    await this.persistLogs(state);
-                    return;
-                  } else {
-                    this.log(state, `🟢 [EMA FAKEOUT REJECTED] Candle 2 held support and closed back green! Resetting warning, staying in mega-trend.`);
-                    state.emaWarningCandle = null;
-                  }
-                }
-              } else {
-                if (state.emaWarningCandle) {
-                  this.log(state, `🟢 [EMA RE-CLAIMED] Price firmly back above ${trailingPeriod}-EMA! Warning cleared.`);
-                  state.emaWarningCandle = null;
-                }
-              }
-            }
-          }
-        } catch { }
-
-        if (state.isPaperTrade) {
-          await this.monitorPaperTrade(state, kite);
-        } else {
-          await this.monitorRealTrade(state, client);
+      const maxLossesAllowed = config.maxLossesPerDay ?? 1;
+      if (state.dailyLossesCount >= maxLossesAllowed) {
+        if (hhmm % 30 === 0 && state.lastHeartbeatMin !== hhmm) {
+          state.lastHeartbeatMin = hhmm;
+          this.log(state, `🛡 [1-LOSS SHIELD ACTIVE] Daily loss cap reached (${state.dailyLossesCount}/${maxLossesAllowed}). Halting new entries.`);
+          await this.persistLogs(state);
         }
-      } catch (err: any) { this.log(state, `❌ Monitor error: ${err.message}`); }
-      await this.persistLogs(state);
-      return;
-    }
+        return;
+      }
 
-    // ─── 0.0 Trend Continuation Re-Entry (Catch Leg 2 on EMA Re-Claim) ────────
-    if (state.config.enableTrendReEntry !== false && state.reEntryEligible && state.reEntrySwingPrice && !state.entryTriggered && (state.reEntryCountToday || 0) < 1 && hhmm <= (13 * 60 + 30)) {
-      try {
-        const reEntrySym = state.futureSymbol || config.symbol;
-        const reEntryEx = state.futureExchange || config.exchange;
-        const lowerCandles = await this.fetchCandlesForSymbol(client, reEntrySym, '5minute', now, reEntryEx);
-        if (lowerCandles.length >= 2) {
-          const lastCandle = lowerCandles[lowerCandles.length - 1];
-          const vwaps = this.calculateVWAP(lowerCandles);
-          const trailingPeriod = config.trailingEmaPeriod || 15;
-          const emaTrailing = this.calculateEMA(lowerCandles, trailingPeriod);
-          const curVwap = vwaps[vwaps.length - 1];
-          const curEma = emaTrailing[emaTrailing.length - 1];
+      if (hhmm >= 14 * 60 + 45) return;
 
-          // Condition: Price firmly re-claims above 15-EMA & VWAP, and breaks prior swing high
-          const isReClaim = curEma && curVwap && lastCandle.close > curEma && lastCandle.close > curVwap;
-          const isBreakout = lastCandle.close > state.reEntrySwingPrice;
+      // 4. Resolve signal symbol & Opening Range
+      await this.ensureSignalSymbol(state, client);
+      if (stale() || !state.futureSymbol) return;
 
-          if (isReClaim && isBreakout) {
-            this.log(state, `🔥 [TREND RE-ENTRY TRIGGERED] ${reEntrySym} re-claimed ${trailingPeriod}-EMA & VWAP and broke swing high (₹${state.reEntrySwingPrice.toFixed(2)}) @ ₹${lastCandle.close.toFixed(2)}! Entering Trend Continuation Leg 2.`);
-            state.reEntryEligible = false;
-            state.reEntryCountToday = (state.reEntryCountToday || 0) + 1;
-            const account = await this.prisma.brokerAccount.findUnique({ where: { id: state.brokerAccountId } });
-            await this.placeBreakoutTrade(strategyId, state, client, account, 'BUY', lastCandle.close, now, Math.min(lastCandle.low, curEma), state.reEntrySwingPrice, lastCandle);
+      if (!state.refCandleSet) {
+        if (hhmm < 9 * 60 + 30) {
+          if (hhmm % 5 === 0 && state.lastHeartbeatMin !== hhmm) {
+            state.lastHeartbeatMin = hhmm;
+            this.log(state, `⏳ Waiting for 09:30 IST 15-min Opening Range on ${state.futureSymbol}...`);
             await this.persistLogs(state);
-            return;
           }
-        }
-      } catch (err: any) {
-        this.logger.debug?.(`Re-entry evaluation notice: ${err.message}`);
-      }
-    }
-
-    // ─── Breakout Scanning (only when no active trade) ────────────────────────
-    if (state.tradesPlacedToday >= config.maxTradesPerDay) {
-      this.log(state, `⛔ Max daily trade cap (${config.maxTradesPerDay}) reached.`);
-      await this.persistLogs(state);
-      await this.stopWithStatus(strategyId, 'COMPLETED', `⛔ Auto-Stopped: Max daily trade cap reached`);
-      return;
-    }
-
-    // ─── 0.1 Capital Shield: 1-Loss & Done ─────────────────────────────────────
-    const maxLossesAllowed = config.maxLossesPerDay ?? 1;
-    if ((state.dailyLossesCount || 0) >= maxLossesAllowed) {
-      if (hhmm % 30 === 0 && !state.logs.some(l => l.includes(`1-Loss Shield active`))) {
-        this.log(state, `🛡 [1-LOSS SHIELD ACTIVE] Daily max loss limit reached (${state.dailyLossesCount}/${maxLossesAllowed}). Halting all new entries today to protect capital from choppy markets.`);
-      }
-      await this.persistLogs(state);
-      return;
-    }
-
-    // ─── 0.2 Midday Dead-Zone Filter (11:45 AM - 13:00 PM IST European Transition) ─
-    if (config.enableMiddayChopFilter !== false) {
-      const [deadStartH, deadStartM] = (config.middayDeadZoneStart || '11:45').split(':').map(Number);
-      const [deadEndH, deadEndM] = (config.middayDeadZoneEnd || '13:00').split(':').map(Number);
-      const deadStartMin = (deadStartH || 11) * 60 + (deadStartM || 45);
-      const deadEndMin = (deadEndH || 13) * 60 + (deadEndM || 0);
-
-      if (hhmm >= deadStartMin && hhmm <= deadEndMin) {
-        if (hhmm % 15 === 0 && !state.logs.some(l => l.includes(`European transition dead-zone`))) {
-          this.log(state, `⏳ [MIDDAY CHOP GATE] Current time (${this.formatTime(now)}) is inside European transition dead-zone (11:45-13:00). Skipping new breakout entries to prevent fakeouts.`);
-        }
-        await this.persistLogs(state);
-        return;
-      }
-    }
-
-    // ─── 0. Safety Filters: Opening Range Exhaustion & Prime Momentum Window ─
-    if (state.refCandleSet && state.refHigh !== null && state.refLow !== null) {
-      const rangePts = state.refHigh - state.refLow;
-      const upperSym = (config.symbol || '').toUpperCase().trim();
-      const defaultMaxRange = upperSym.includes('BANKNIFTY') ? 300 : (upperSym.includes('NIFTY') ? 120 : (state.refHigh * 0.012));
-      const maxRangeAllowed = config.maxOpeningRangePts ?? defaultMaxRange;
-
-      if (rangePts > maxRangeAllowed) {
-        if (hhmm % 15 === 0 && !state.logs.some(l => l.includes(`Opening 15-min range exceeds max allowable`))) {
-          this.log(state, `⛔ Opening 15-min range (₹${rangePts.toFixed(1)} pts) exceeds max allowable threshold (₹${maxRangeAllowed} pts). Daily volatility exhausted; day skipped to eliminate SL traps.`);
-        }
-        await this.persistLogs(state);
-        return;
-      }
-    }
-
-    const primeEndStr = config.primeWindowEndTime || '15:00';
-    if (primeEndStr && primeEndStr !== 'ALL_DAY') {
-      const [primeH, primeM] = primeEndStr.split(':').map(Number);
-      const primeMinutes = (primeH || 15) * 60 + (primeM || 0);
-      if (hhmm > primeMinutes) {
-        if (hhmm % 30 === 0 && !state.logs.some(l => l.includes(`Past entry cutoff window`))) {
-          this.log(state, `⏳ Past entry cutoff window (${primeEndStr}). Skipping new entries for the rest of session.`);
-        }
-        await this.persistLogs(state);
-        return;
-      }
-    }
-
-    try {
-      const futureKey = `${state.futureExchange}:${state.futureSymbol}`;
-      const ltpData = await kite.getLTP([futureKey]);
-      const currentPrice = ltpData[futureKey]?.last_price;
-      if (!currentPrice) { await this.persistLogs(state); return; }
-
-      const entryTf = config.entryTimeframe || '3min';
-      const tfInterval = entryTf === '1min' ? 'minute' : (entryTf === '3min' ? '3minute' : '5minute');
-      const tfDurationMs = (entryTf === '1min' ? 1 : (entryTf === '3min' ? 3 : 5)) * 60 * 1000;
-      const candlesLower = await this.fetchCandlesForSymbol(client, state.futureSymbol, tfInterval, now, state.futureExchange);
-      const todayLowerCandles = candlesLower.filter(c => this.getIstDateStr(c.date) === todayStr);
-      const breakoutCandidates = todayLowerCandles.filter(c => this.getIstHhmm(new Date(c.date)) >= 9 * 60 + 30);
-      if (breakoutCandidates.length === 0) { await this.persistLogs(state); return; }
-
-      const lastCandle = breakoutCandidates[breakoutCandidates.length - 1];
-      const isClosed = (now.getTime() - new Date(lastCandle.date).getTime()) >= tfDurationMs;
-      const target = isClosed ? lastCandle : (breakoutCandidates.length > 1 ? breakoutCandidates[breakoutCandidates.length - 2] : null);
-      if (!target) { await this.persistLogs(state); return; }
-
-      // ─── Dynamic Indicator Computations (ATR, VWAP, EMA, RSI) ──────────────
-      const atrs = this.calculateATR(candlesLower, config.atrPeriod ?? 14);
-      const currentAtr = atrs[atrs.length - 1] || Math.max(1, (state.refHigh! - state.refLow!) * 0.5);
-      state.dynamicAtr = currentAtr;
-
-      const buffer = (config.enableDynamicAtr !== false) ? Math.max(0.05, currentAtr * (config.atrBufferMultiplier ?? 0.15)) : 0;
-      const vwaps = this.calculateVWAP(candlesLower);
-      const currentVwap = vwaps[vwaps.length - 1];
-      const trailingPeriod = config.trailingEmaPeriod || 9;
-      const emaTrailing = this.calculateEMA(candlesLower, trailingPeriod);
-      const curTrailingEma = emaTrailing[emaTrailing.length - 1];
-      const ema9 = this.calculateEMA(candlesLower, 9);
-      const ema21 = this.calculateEMA(candlesLower, 21);
-      const curEma9 = ema9[ema9.length - 1];
-      const curEma21 = ema21[ema21.length - 1];
-      const rsis = this.calculateRSI(candlesLower, 14);
-      const currentRsi = rsis[rsis.length - 1];
-
-      state.lastEma = curTrailingEma;
-      state.lastVwap = currentVwap;
-
-      // Periodic scanning heartbeat
-      if (hhmm % 5 === 0 && !state.logs.some(l => l.includes(`Scanning for breakout`) && l.includes(`LTP: ₹${currentPrice}`))) {
-        const activeSym = state.futureSymbol || config.symbol;
-        this.log(state, `[${activeSym}] 👀 Scanning on ${entryTf} (LTP: ₹${currentPrice}) — Range: ₹${state.refLow} to ₹${state.refHigh} | ATR: ₹${currentAtr.toFixed(2)} | RSI: ${currentRsi?.toFixed(1) ?? 'N/A'} | ${trailingPeriod}-EMA: ₹${curTrailingEma?.toFixed(1) ?? 'N/A'} | VWAP: ₹${currentVwap?.toFixed(1) ?? 'N/A'}`);
-      }
-
-      // ─── Track Liquidity Sweeps Beyond 15-min Range ────────────────────
-      const sym = config.symbol || state.futureSymbol || '';
-      const isSensex = sym.includes('SENSEX') || sym.includes('BSESN');
-      const maxSweepPts = isSensex ? 90 : 65;
-
-      if (target.high > state.refHigh!) {
-        if ((target.high - state.refHigh!) <= maxSweepPts) {
-          state.sweptHigh = true;
-          state.sweptHighPrice = Math.max(state.sweptHighPrice || 0, target.high);
-        } else {
-          state.sweptHigh = false;
-        }
-      }
-      if (target.low < state.refLow!) {
-        if ((state.refLow! - target.low) <= maxSweepPts) {
-          state.sweptLow = true;
-          state.sweptLowPrice = state.sweptLowPrice ? Math.min(state.sweptLowPrice, target.low) : target.low;
-        } else {
-          state.sweptLow = false;
-        }
-      }
-
-      // ─── 1. DUAL-EDGE: LIQUIDITY SWEEP TRAP REVERSALS (TURTLE SOUP / 2B) ──
-      if (config.enableTrapReversal !== false && !state.entryTriggered) {
-        const isVwapBear = !currentVwap || target.close < currentVwap;
-        const isEmaBear = !curTrailingEma || target.close <= curTrailingEma;
-        const isVwapBull = !currentVwap || target.close > currentVwap;
-        const isEmaBull = !curTrailingEma || target.close >= curTrailingEma;
-        const isRsiBear = currentRsi === null || currentRsi <= 55;
-        const isRsiBull = currentRsi === null || currentRsi >= 40;
-        const isStrongBear = curEma9 && curEma21 ? curEma9 < curEma21 : true;
-        const isStrongBull = curEma9 && curEma21 ? curEma9 > curEma21 : true;
-        const canTakeBearishTrap = !state.cprData || !state.cprData.isNarrow || isStrongBear;
-        const canTakeBullishTrap = !state.cprData || !state.cprData.isNarrow || isStrongBull;
-
-        // Bull Trap (Price swept above 15m high, but fails and closes back inside below VWAP/EMA)
-        if (state.sweptHigh && target.close < state.refHigh! && (isVwapBear || isEmaBear) && target.close < target.open && isRsiBear && canTakeBearishTrap) {
-          this.log(state, `⚡ BULL TRAP (LIQUIDITY SWEEP) TRIGGERED on ${entryTf}! Price swept above 15m high (₹${state.refHigh}, peak ₹${state.sweptHighPrice?.toFixed(1)}), failed and closed back inside range @ ₹${target.close} (VWAP: ₹${currentVwap?.toFixed(1)}, ${trailingPeriod}-EMA: ₹${curTrailingEma?.toFixed(1)}). Entering SHORT to ride reversal to range bottom!`);
-          state.sweptHigh = false;
-          state.isTrapTrade = true;
-          await this.placeBreakoutTrade(strategyId, state, client, account, 'SELL', currentPrice, undefined, state.refLow, state.refHigh, target);
-          await this.persistLogs(state);
           return;
         }
-        // Bear Trap (Price swept below 15m low, but fails and reclaims range above VWAP/EMA)
-        else if (state.sweptLow && target.close > state.refLow! && (isVwapBull || isEmaBull) && target.close > target.open && isRsiBull && canTakeBullishTrap) {
-          this.log(state, `⚡ BEAR TRAP (LIQUIDITY SWEEP) TRIGGERED on ${entryTf}! Price swept below 15m low (₹${state.refLow}, trough ₹${state.sweptLowPrice?.toFixed(1)}), failed and reclaimed range @ ₹${target.close} (VWAP: ₹${currentVwap?.toFixed(1)}, ${trailingPeriod}-EMA: ₹${curTrailingEma?.toFixed(1)}). Entering LONG to ride reversal to range top!`);
-          state.sweptLow = false;
-          state.isTrapTrade = true;
-          await this.placeBreakoutTrade(strategyId, state, client, account, 'BUY', currentPrice, undefined, state.refLow, state.refHigh, target);
+        const candles15 = await this.fetchCandlesForSymbol(client, state.futureSymbol, '15minute', now, state.futureExchange);
+        if (stale()) return;
+        const or = computeOpeningRange(candles15, todayStr, 15);
+        if (!or) return;
+        state.refHigh = or.high;
+        state.refLow = or.low;
+        state.refCandleSet = true;
+        state.dailyAtr = computeDailyAtrFromBars(candles15, todayStr);
+        const prevOhlc = await this.fetchPreviousDayOHLC(client, state.futureSymbol, state.futureExchange, now);
+        state.cprData = computeCprLevels(prevOhlc, config.cprNarrowThresholdPct ?? 0.18);
+        const orAtrInfo = state.dailyAtr ? ` (${((or.range / state.dailyAtr) * 100).toFixed(0)}% of 14D ATR)` : '';
+        this.log(state, `📊 15-Min Opening Range Set — H: ₹${or.high} | L: ₹${or.low} | Range: ₹${or.range.toFixed(1)}${orAtrInfo}`);
+        if (state.cprData) {
+          this.log(
+            state,
+            `🎯 CPR: Pivot ₹${state.cprData.pivot.toFixed(1)} | Width ${state.cprData.widthPct.toFixed(3)}% (${state.cprData.isNarrow ? 'NARROW' : state.cprData.isWide ? 'WIDE' : 'NORMAL'})`,
+          );
+        }
+      }
+
+      // 5. Evaluate latest completed candle
+      const { interval, minutes } = this.resolveEntryTimeframe(config.entryTimeframe);
+      const rawCandles = await this.fetchCandlesForSymbol(client, state.futureSymbol, interval, now, state.futureExchange, true);
+      if (stale()) return;
+      const closedCandles = filterClosedCandles(rawCandles, now, minutes);
+      if (closedCandles.length < 20) return;
+
+      const latest = closedCandles[closedCandles.length - 1];
+      const latestMs = latest.date.getTime();
+      if (latestMs <= state.lastEvalBarMs) return;
+      state.lastEvalBarMs = latestMs;
+
+      const deadStart = config.enableMiddayChopFilter !== false ? parseHhmmMinutes(config.middayDeadZoneStart, 12 * 60) : null;
+      const deadEnd = config.enableMiddayChopFilter !== false ? parseHhmmMinutes(config.middayDeadZoneEnd, 13 * 60) : null;
+      const primeCutoff =
+        config.primeWindowEndTime && config.primeWindowEndTime !== 'ALL_DAY'
+          ? parseHhmmMinutes(config.primeWindowEndTime, 15 * 60)
+          : 15 * 60;
+      const isIdx = this.isIndexConfig(config);
+
+      const or: OpeningRange = {
+        high: state.refHigh!,
+        low: state.refLow!,
+        mid: (state.refHigh! + state.refLow!) / 2,
+        range: state.refHigh! - state.refLow!,
+      };
+
+      const signal = detectBreakout15MinSignal({
+        candles: closedCandles,
+        todayIst: todayStr,
+        openingRange: or,
+        dailyAtr: state.dailyAtr,
+        cpr: state.cprData,
+        isIndex: isIdx,
+        trailingEmaPeriod: config.trailingEmaPeriod ?? 15,
+        enableOrb: true,
+        enableTrapReversal: config.enableTrapReversal !== false,
+        enableRetestConfirmation: config.enableRetestConfirmation !== false,
+        enableVwapFilter: config.enableVwapFilter !== false,
+        enableRsiFilter: config.enableRsiFilter !== false,
+        enableCprFilter: config.enableCprFilter !== false,
+        enableCprSupportResistance: config.enableCprSupportResistance !== false,
+        enableVolumeFilter: config.enableVolumeFilter === true,
+        minRvol: config.minRvol ?? 1.1,
+        adxMinTrend: config.adxThreshold ?? 22,
+        adxMaxTrap: config.adxMaxTrap ?? 25,
+        maxOrAtrRatio: config.maxOrAtrRatio ?? 0.55,
+        maxOpeningRangePts: config.maxOpeningRangePts,
+        trapSlBufferPts: config.trapSlBufferPts,
+        orbCutoffHhmm: Math.min(primeCutoff, 12 * 60),
+        trapCutoffHhmm: Math.min(primeCutoff, 13 * 60 + 30),
+        deadZoneStartHhmm: deadStart,
+        deadZoneEndHhmm: deadEnd,
+      });
+
+      if (hhmm % 5 === 0 && state.lastHeartbeatMin !== hhmm) {
+        state.lastHeartbeatMin = hhmm;
+        this.log(state, `[${state.futureSymbol}] 👀 Scanning ${interval} close ₹${latest.close.toFixed(1)} | OR: ₹${or.low.toFixed(1)}–₹${or.high.toFixed(1)}`);
+      }
+
+      if (!signal) {
+        await this.persistLogs(state);
+        return;
+      }
+
+      if (config.enableMarketTrendFilter !== false && !isIdx) {
+        const trendCheck = await this.checkMarketTrendAlignment(client, signal.side);
+        if (!trendCheck.isAligned) {
+          this.log(state, `⏳ Market Filter: ${trendCheck.reason}. Skipping ${signal.setup}.`);
           await this.persistLogs(state);
           return;
         }
       }
 
-      // ─── 2. VOLUME & CANDLE STRENGTH VALIDATION ────────────────────────────
-      let isVolumeConfirmed = true;
-      if (config.enableVolumeFilter !== false && breakoutCandidates.length > 1) {
-        const totalVol = breakoutCandidates.reduce((acc, c) => acc + c.volume, 0);
-        const avgVol = totalVol / breakoutCandidates.length;
-        isVolumeConfirmed = target.volume >= (avgVol * (config.minRvol ?? 1.2));
-      }
+      state.dynamicAtr = signal.atr14;
+      state.lastEma = signal.emaTrailing;
+      state.lastVwap = signal.vwap;
+      this.log(state, `🚀 [${signal.setup}] ${signal.reason}`);
+      logSignal('SETUP', state.strategyId, { accepted: true, setup: signal.setup, side: signal.side, price: signal.entryPrice });
 
-      const candleRange = Math.max(0.01, target.high - target.low);
-      const candleBody = Math.abs(target.close - target.open);
-      const bodyRatio = candleBody / candleRange;
-      const isStrongBull = (target.close - target.low) / candleRange >= 0.55;
-      const isStrongBear = (target.high - target.close) / candleRange >= 0.55;
-      const isRetestOk = config.enableRetestConfirmation === false || bodyRatio >= 0.40;
-      const isCprOk = config.enableCprFilter === false || !state.cprData || state.cprData.isNarrow;
-      const isCprWide = config.enableCprSupportResistance !== false && state.cprData && state.cprData.isWide;
-      const nearCprResistance = config.enableCprSupportResistance !== false && state.cprData && (
-        (state.cprData.pivot > target.close && (state.cprData.pivot - target.close) < 25) ||
-        (state.cprData.topCpr > target.close && (state.cprData.topCpr - target.close) < 25)
-      );
-      const nearCprSupport = config.enableCprSupportResistance !== false && state.cprData && (
-        (target.close > state.cprData.pivot && (target.close - state.cprData.pivot) < 25) ||
-        (target.close > state.cprData.bottomCpr && (target.close - state.cprData.bottomCpr) < 25)
-      );
-
-      // ─── 3. DYNAMIC LONG BREAKOUT ──────────────────────────────────────────
-      if (target.close > (state.refHigh! + buffer)) {
-        const isVwapOk = config.enableVwapFilter === false || !currentVwap || target.close >= currentVwap;
-        const isEmaOk = !curEma9 || !curEma21 || curEma9 >= curEma21;
-        const isRsiOk = config.enableRsiFilter === false || currentRsi === null || currentRsi >= 55;
-
-        if (isCprWide) {
-          this.log(state, `⏳ CPR Regime Gate: Wide CPR (${state.cprData?.widthPct.toFixed(2)}%). Pure breakout chasing blocked to avoid retail chop traps. Prioritizing Liquidity Sweep Trap Reversals!`);
-        } else if (!isCprOk) {
-          this.log(state, `⏳ CPR Filter: Wide CPR (${state.cprData?.widthPct.toFixed(2)}%). Skipping breakout to prevent chop; waiting for trap reversals.`);
-        } else if (nearCprResistance) {
-          this.log(state, `⏳ CPR S/R Hurdle: Long breakout @ ₹${target.close} is directly beneath CPR resistance overhead (Pivot ₹${state.cprData?.pivot.toFixed(1)}, Top CPR ₹${state.cprData?.topCpr.toFixed(1)}). Waiting for clean breakout.`);
-        } else if (!isVolumeConfirmed) {
-          this.log(state, `⏳ Breakout above ₹${state.refHigh} detected, but volume (${target.volume}) is below required ${(config.minRvol ?? 1.2)}x threshold. Skipping weak breakout.`);
-        } else if (!isRetestOk || !isStrongBull) {
-          this.log(state, `⏳ Breakout candle closed with weak conviction (${(bodyRatio * 100).toFixed(0)}% body). Waiting for confirmed retest bounce.`);
-        } else if (!isVwapOk || !isEmaOk) {
-          this.log(state, `⏳ Breakout above ₹${state.refHigh} conflicts with VWAP/EMA trend. Skipping counter-trend trade.`);
-        } else if (!isRsiOk) {
-          this.log(state, `⏳ Breakout above ₹${state.refHigh} detected, but RSI (${currentRsi?.toFixed(1)}) is below 55 (weak momentum). Skipping false breakout trap.`);
-        } else {
-          if (config.enableMarketTrendFilter !== false && !isIndex) {
-            const trendCheck = await this.checkMarketTrendAlignment(client, 'BUY');
-            if (!trendCheck.isAligned) {
-              this.log(state, `⏳ Market Filter: ${trendCheck.reason}. Skipping long breakout trade to prevent counter-trend trap.`);
-              await this.persistLogs(state);
-              return;
-            }
-          }
-          this.log(state, `🚀 DYNAMIC BREAKOUT! 5-min (${this.formatTime(new Date(target.date))}) closed at ₹${target.close} > ₹${(state.refHigh! + buffer).toFixed(2)} (ATR: ₹${currentAtr.toFixed(2)}, RSI: ${currentRsi?.toFixed(1) ?? 'N/A'}, Vol: ${target.volume})`);
-          await this.placeBreakoutTrade(strategyId, state, client, account, 'BUY', currentPrice, undefined, state.refLow, state.refHigh, target);
-        }
-      }
-      // ─── 4. DYNAMIC SHORT BREAKDOWN ────────────────────────────────────────
-      else if (target.close < (state.refLow! - buffer)) {
-        const isVwapOk = config.enableVwapFilter === false || !currentVwap || target.close <= currentVwap;
-        const isEmaOk = !curEma9 || !curEma21 || curEma9 <= curEma21;
-        const isRsiOk = config.enableRsiFilter === false || currentRsi === null || currentRsi <= 45;
-
-        if (isCprWide) {
-          this.log(state, `⏳ CPR Regime Gate: Wide CPR (${state.cprData?.widthPct.toFixed(2)}%). Breakdown chasing blocked to avoid retail chop traps. Prioritizing Liquidity Sweep Trap Reversals!`);
-        } else if (!isCprOk) {
-          this.log(state, `⏳ CPR Filter: Wide CPR (${state.cprData?.widthPct.toFixed(2)}%). Skipping breakdown to prevent chop; waiting for trap reversals.`);
-        } else if (nearCprSupport) {
-          this.log(state, `⏳ CPR S/R Hurdle: Short breakdown @ ₹${target.close} is directly above CPR support underneath (Pivot ₹${state.cprData?.pivot.toFixed(1)}, Bottom CPR ₹${state.cprData?.bottomCpr.toFixed(1)}). Waiting for clean breakdown.`);
-        } else if (!isVolumeConfirmed) {
-          this.log(state, `⏳ Breakdown below ₹${state.refLow} detected, but volume (${target.volume}) is below required ${(config.minRvol ?? 1.2)}x threshold. Skipping weak breakdown.`);
-        } else if (!isRetestOk || !isStrongBear) {
-          this.log(state, `⏳ Breakdown candle closed with weak conviction (${(bodyRatio * 100).toFixed(0)}% body). Waiting for confirmed retest bounce.`);
-        } else if (!isVwapOk || !isEmaOk) {
-          this.log(state, `⏳ Breakdown below ₹${state.refLow} conflicts with VWAP/EMA trend. Skipping counter-trend trade.`);
-        } else if (!isRsiOk) {
-          this.log(state, `⏳ Breakdown below ₹${state.refLow} detected, but RSI (${currentRsi?.toFixed(1)}) is above 45 (weak momentum). Skipping false breakdown trap.`);
-        } else {
-          if (config.enableMarketTrendFilter !== false && !isIndex) {
-            const trendCheck = await this.checkMarketTrendAlignment(client, 'SELL');
-            if (!trendCheck.isAligned) {
-              this.log(state, `⏳ Market Filter: ${trendCheck.reason}. Skipping short breakdown trade to prevent counter-trend trap.`);
-              await this.persistLogs(state);
-              return;
-            }
-          }
-          this.log(state, `🚀 DYNAMIC BREAKDOWN! 5-min (${this.formatTime(new Date(target.date))}) closed at ₹${target.close} < ₹${(state.refLow! - buffer).toFixed(2)} (ATR: ₹${currentAtr.toFixed(2)}, RSI: ${currentRsi?.toFixed(1) ?? 'N/A'}, Vol: ${target.volume})`);
-          await this.placeBreakoutTrade(strategyId, state, client, account, 'SELL', currentPrice, undefined, state.refLow, state.refHigh, target);
-        }
-      }
-    } catch (err: any) { this.log(state, `❌ Tick error: ${err.message}`); }
-
-    await this.persistLogs(state);
+      await this.placeBreakoutTrade(strategyId, state, client, account, signal);
+      await this.persistLogs(state, true);
+    } catch (err: any) {
+      this.log(state, `❌ Tick error: ${err?.message || err}`);
+      await this.persistLogs(state);
     } finally {
-      state.isProcessingTick = false;
+      if (state.tickGeneration === myGen) {
+        state.isProcessingTick = false;
+      }
     }
   }
 
-  // ─── Real-Time WebSocket Position Monitoring (Sub-Second Ticks) ────────────
+  private async reconcileOpenPosition(state: StrategyState, client: any, account: any, now: Date) {
+    const kite = client?.['kite'];
+    const sym = state.optionSymbol || state.futureSymbol || state.config.symbol;
+    const exch = this.activeExchange(state, sym);
+
+    if (!state.isPaperTrade && kite?.getPositions) {
+      try {
+        const brokerStatus = await getLiveBrokerPosition(kite, sym, this.logger, this.positionMatch(state));
+        if (!brokerStatus.isOpen && state.entryFilled) {
+          this.log(state, `ℹ [BROKER SYNC] ${sym} is flat on Zerodha. Reconciling exit.`);
+          await safeCancelPendingOrders(kite, client, [state.slOrderId, state.targetOrderId], this.logger);
+          this.stopRealtimeMonitor(state);
+
+          const isOption = !!state.optionSymbol;
+          const exitSide: 'BUY' | 'SELL' = isOption || state.entryTriggered === 'LONG' ? 'SELL' : 'BUY';
+          const exitDetails = await getCompletedBrokerExitDetails(
+            kite,
+            sym,
+            state.slOrderId,
+            state.targetOrderId,
+            exitSide,
+            this.logger,
+            this.positionMatch(state),
+          );
+          const actualExit = exitDetails.exitPrice > 0 ? exitDetails.exitPrice : state.stopLossPrice || state.entryPrice || 0;
+          const qty = exitDetails.filledQty > 0 ? exitDetails.filledQty : state.executedQty || state.config.qty;
+          await this.trackOrder(
+            state,
+            account,
+            state.executionId,
+            {
+              symbol: sym,
+              exchange: exch,
+              side: exitSide,
+              orderType: (exitDetails.orderType as any) || 'SL',
+              product: state.activeProduct,
+              qty,
+              price: actualExit,
+            },
+            exitDetails.orderId,
+            state.strategyId,
+          );
+          const isLong = isOption || state.entryTriggered === 'LONG';
+          const reason = isLong ? (actualExit >= (state.entryPrice || actualExit) ? 'TARGET' : 'SL') : actualExit <= (state.entryPrice || actualExit) ? 'TARGET' : 'SL';
+          await this.finalizeClosedTrade(state, actualExit, qty, reason, 'BROKER_SYNC');
+          return;
+        }
+      } catch (e: any) {
+        this.logger.debug?.(`Broker sync notice: ${e?.message}`);
+      }
+    }
+
+    // Fallback price poll + runner 5m EMA exit check
+    try {
+      const q = await withKiteRetry(() => kite.getLTP([`${exch}:${sym}`]), 2);
+      const ltp = q[`${exch}:${sym}`]?.last_price;
+      if (ltp > 0) {
+        await this.evaluatePositionOnPrice(state, client, ltp, now.getTime());
+      }
+    } catch {}
+
+    // If runner mode is explicitly enabled, check 5m Futures EMA15 candle-close exit
+    if (
+      state.entryTriggered &&
+      state.config.enableUncappedMomentum === true &&
+      state.config.enableEmaVwapTrailing !== false &&
+      !state.config.exitExactAtTarget &&
+      state.futureSymbol
+    ) {
+      try {
+        const bars5m = filterClosedCandles(
+          await this.fetchCandlesForSymbol(client, state.futureSymbol, '5minute', now, state.futureExchange),
+          now,
+          5,
+        );
+        if (bars5m.length >= 20) {
+          const last = bars5m[bars5m.length - 1];
+          const isOption = !!state.optionSymbol;
+          const isLong = isOption || state.entryTriggered === 'LONG';
+          const ltp = state.currentLtp || state.entryPrice || 0;
+          const risk = state.initialRiskPoints || 1;
+          const rNow = state.entryPrice ? (isLong ? ltp - state.entryPrice : state.entryPrice - ltp) / risk : 0;
+          const emaArr = this.calculateEMA(bars5m, state.config.trailingEmaPeriod || 15);
+          const curEma = emaArr[bars5m.length - 1];
+          state.lastEma = curEma;
+          const futIsLong = state.signalSide
+            ? state.signalSide === 'CE'
+            : state.optionSymbol
+              ? !state.optionSymbol.endsWith('PE')
+              : state.entryTriggered === 'LONG';
+          if (curEma !== null && rNow >= 0.5 && (futIsLong ? last.close < curEma : last.close > curEma)) {
+            this.log(state, `📉 [RUNNER EMA EXIT] Futures 5m close ₹${last.close.toFixed(1)} crossed ${state.config.trailingEmaPeriod || 15}-EMA ₹${curEma.toFixed(1)}. Exiting @ ₹${ltp.toFixed(2)}.`);
+            await this.exitPosition(state, client, ltp, 'TARGET');
+          }
+        }
+      } catch {}
+    }
+
+    await this.persistLogs(state);
+  }
+
   private async startRealtimeMonitor(state: StrategyState, client: any) {
     if (!state.entryTriggered) return;
-
     const symbol = state.optionSymbol || state.futureSymbol || state.config.symbol;
-    const exchange = state.optionSymbol ? (symbol.startsWith('SENSEX') ? 'BFO' : 'NFO') : (state.futureExchange || state.config.exchange);
-    const isOption = !!state.optionSymbol;
-    const isLong = isOption || state.entryTriggered === 'LONG';
-    const symTickSize = isOption ? 0.05 : getInstrumentTickSize(symbol, state.entryPrice || 0);
+    const exchange = this.activeExchange(state, symbol);
 
     try {
-      await this.tickerService.subscribeSymbol(state.brokerAccountId, symbol);
+      await this.tickerService.subscribeFullSymbols(state.brokerAccountId, [`${exchange}:${symbol}`]);
       this.log(state, `📡 Live tracking activated for ${exchange}:${symbol}`);
-    } catch (e: any) {
-      this.log(state, `⚠ WebSocket subscribe notice: ${e.message}. Polling active.`);
+    } catch {
+      await this.tickerService.subscribeSymbol(state.brokerAccountId, symbol).catch(() => {});
     }
 
     state.realtimeActive = true;
-    let isExiting = false;
 
-    const unsubscribe = this.tickerService.registerListener(async (ticks) => {
-      const currentPrice = ticks[symbol] || ticks[`${exchange}:${symbol}`] || ticks[`NFO:${symbol}`] || ticks[`NSE:${symbol}`] || ticks[`BFO:${symbol}`];
-      if (!currentPrice || !state.entryTriggered || isExiting) return;
-
-      const now = Date.now();
-      state.lastTickTime = now;
-      state.currentLtp = currentPrice;
-
-      const currentQty = state.executedQty || state.config.qty;
-      const pnlPoints = isLong ? (currentPrice - state.entryPrice!) : (state.entryPrice! - currentPrice);
-      const pnlRs = pnlPoints * currentQty;
-      const pnlPct = state.entryPrice ? (pnlPoints / state.entryPrice) * 100 : 0;
-
-      state.currentPnlRs = pnlRs;
-      state.currentPnlPct = pnlPct;
-      state.peakPnlRs = Math.max(state.peakPnlRs || 0, pnlRs);
-
-      // ── 0. Partial Entry Fill Sync & Broker Order Status Check ──────────
-      if (!state.isPaperTrade && client) {
-        const kite = client['kite'] || client;
-        if (kite && kite.getOrders) {
-          try {
-            const orders = await kite.getOrders();
-
-            // Check if entry filled more shares
-            if (state.entryOrderId && (state.executedQty || 0) < state.config.qty) {
-              const entryOrder = orders.find((o: any) => o.order_id === state.entryOrderId);
-              if (entryOrder) {
-                const filled = Number(entryOrder.filled_quantity) || 0;
-                if (filled > (state.executedQty || 0)) {
-                  const prevQty = state.executedQty || 0;
-                  state.executedQty = filled;
-                  if (entryOrder.average_price && Number(entryOrder.average_price) > 0) {
-                    state.entryPrice = Number(entryOrder.average_price);
-                  }
-                  this.log(state, `📈 Partial fill sync: executed shares increased from ${prevQty} to ${state.executedQty}/${state.config.qty} @ Avg ₹${state.entryPrice!.toFixed(2)}`);
-
-                  // Sync broker SL order quantity
-                  if (state.slOrderId && state.slOrderId !== 'FAILED') {
-                    try {
-                      if (client.modifyOrder) {
-                        await client.modifyOrder(state.slOrderId, { quantity: state.executedQty });
-                      } else if (kite.modifyOrder) {
-                        await kite.modifyOrder('regular', state.slOrderId, { quantity: state.executedQty });
-                      }
-                      this.log(state, `🔄 Modified broker SL order (${state.slOrderId}) quantity to ${state.executedQty}`);
-                    } catch (slModErr: any) {
-                      this.log(state, `⚠ Failed to modify SL order qty: ${slModErr.message}`);
-                    }
-                  }
-
-                  // Sync broker Target order quantity
-                  if (state.config.exitExactAtTarget && state.targetOrderId && state.targetOrderId !== 'FAILED') {
-                    try {
-                      if (client.modifyOrder) {
-                        await client.modifyOrder(state.targetOrderId, { quantity: state.executedQty });
-                      } else if (kite.modifyOrder) {
-                        await kite.modifyOrder('regular', state.targetOrderId, { quantity: state.executedQty });
-                      }
-                      this.log(state, `🔄 Modified broker Target order (${state.targetOrderId}) quantity to ${state.executedQty}`);
-                    } catch (tgtModErr: any) {
-                      this.log(state, `⚠ Failed to modify Target order qty: ${tgtModErr.message}`);
-                    }
-                  }
-                }
-              }
-            }
-
-            // Check if Server SL or Target Order filled directly at Zerodha
-            const slOrder = state.slOrderId && state.slOrderId !== 'FAILED' ? orders.find((o: any) => o.order_id === state.slOrderId) : null;
-            const targetOrder = state.targetOrderId && state.targetOrderId !== 'FAILED' ? orders.find((o: any) => o.order_id === state.targetOrderId) : null;
-
-            if (slOrder && slOrder.status === 'COMPLETE') {
-              if (isExiting) return;
-              isExiting = true;
-              const avgPrice = Number(slOrder.average_price) || state.stopLossPrice!;
-              const isProfitExit = isLong ? (avgPrice >= state.entryPrice!) : (avgPrice <= state.entryPrice!);
-              this.log(state, `🛑 Zerodha Server SL Order (${state.slOrderId}) filled at ₹${avgPrice.toFixed(2)}`);
-              this.stopRealtimeMonitor(state);
-              await this.exitPosition(state, client, avgPrice, isProfitExit ? 'TARGET' : 'SL');
-              return;
-            } else if (targetOrder && targetOrder.status === 'COMPLETE') {
-              if (isExiting) return;
-              isExiting = true;
-              const avgPrice = Number(targetOrder.average_price) || state.targetPrice!;
-              this.log(state, `🎯 Zerodha Server Target Order (${state.targetOrderId}) filled at ₹${avgPrice.toFixed(2)}`);
-              this.stopRealtimeMonitor(state);
-              await this.exitPosition(state, client, avgPrice, 'TARGET');
-              return;
-            }
-          } catch (e: any) {
-            // Order status is unknown this tick; the monitor polls again, so never assume "no orders".
-            this.logger.debug?.(`[${state.config?.symbol}] broker order sync skipped: ${e.message}`);
-          }
-        }
-      }
-
-      // ── 1. 3:05 PM Mandatory EOD Cutoff ──────────────────────────────────
-      const currentHhmm = this.getIstHhmm(new Date());
-      if (currentHhmm >= 15 * 60 + 5 && state.entryTriggered) {
-        if (isExiting) return;
-        isExiting = true;
-        this.log(state, `⏰ 3:05 PM Intraday EOD Cutoff reached! Auto-squaring off position (Current P&L: ₹${pnlRs.toFixed(2)})...`);
-        await this.exitPosition(state, client, currentPrice, 'EOD');
-        return;
-      }
-
-      // ── 1.1 EXACT TARGET / STOP LOSS EXIT (Guaranteed Fixed Target Exit) ─────
-      const exactTargetRs = state.config.targetRs && state.config.targetRs > 0 ? state.config.targetRs : 500;
-      const exactStopLossRs = state.config.stopLossRs && state.config.stopLossRs > 0 ? state.config.stopLossRs : 500;
-
-      if (state.config.exitExactAtTarget) {
-        if (pnlRs >= exactTargetRs) {
-          if (isExiting) return;
-          isExiting = true;
-          this.log(
-            state,
-            `🎯 [EXACT TARGET EXIT] Position reached exact target profit (+₹${pnlRs.toFixed(2)} >= ₹${exactTargetRs})! Immediately squaring off position.`
-          );
-          if (state.slOrderId) await this.cancelBrokerOrderSafe(client, state.slOrderId);
-          if (state.targetOrderId) await this.cancelBrokerOrderSafe(client, state.targetOrderId);
-          this.stopRealtimeMonitor(state);
-          await this.exitPosition(state, client, currentPrice, 'TARGET');
-          return;
-        }
-
-        if (pnlRs <= -exactStopLossRs) {
-          if (isExiting) return;
-          isExiting = true;
-          this.log(
-            state,
-            `🛑 [EXACT STOP LOSS EXIT] Position reached exact stop loss limit (-₹${Math.abs(pnlRs).toFixed(2)} <= -₹${exactStopLossRs})! Immediately squaring off position.`
-          );
-          if (state.slOrderId) await this.cancelBrokerOrderSafe(client, state.slOrderId);
-          if (state.targetOrderId) await this.cancelBrokerOrderSafe(client, state.targetOrderId);
-          this.stopRealtimeMonitor(state);
-          await this.exitPosition(state, client, currentPrice, 'SL');
-          return;
-        }
-      }
-
-      const risk = state.initialRiskPoints || Math.max(0.50, Math.abs((state.entryPrice || currentPrice) - (state.stopLossPrice || currentPrice)));
-
-      // ── 2. Breakeven Lock (+0.7R profit -> SL to COST) ─────────────────────
-      const breakevenPoints = risk * (state.config.breakevenTriggerR ?? 0.7);
-      if (!state.config.exitExactAtTarget && state.config.enableBreakevenTrail !== false && !state.isBreakevenTrailed && pnlPoints >= breakevenPoints && state.entryPrice) {
-        state.stopLossPrice = this.ratchetSl(state, state.entryPrice, isLong);
-        state.isBreakevenTrailed = true;
-        this.log(state, `🛡 (Dynamic Protection) Position hit +${(state.config.breakevenTriggerR ?? 0.7).toFixed(1)}R profit (+₹${pnlPoints.toFixed(2)} pts)! Trailed SL to COST (₹${state.entryPrice.toFixed(2)}) — Risk-Free Trade!`);
-        await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
-      }
-
-      // ── 3. Profit Lock Milestone (+1.5R profit -> Lock +0.75R) ────────────
-      if (!state.config.exitExactAtTarget && pnlPoints >= (risk * 1.5) && !state.isProfitLockTrailed && state.entryPrice) {
-        state.isProfitLockTrailed = true;
-        const lockPrice = this.roundTick(isLong ? state.entryPrice + (risk * 0.75) : state.entryPrice - (risk * 0.75), symTickSize);
-        if ((isLong && lockPrice > (state.stopLossPrice || 0)) || (!isLong && lockPrice < (state.stopLossPrice || Infinity))) {
-          state.stopLossPrice = lockPrice;
-          this.log(state, `🔒 Profit Lock (+1.5R reached): Trailed SL to ₹${lockPrice.toFixed(2)} (+₹${(risk * 0.75).toFixed(2)} pts locked)`);
-          await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
-        }
-      }
-
-      // ── 3.5 Multi-Lot Partial Profit Booking ("The Banker & The Runner") ──
-      const partialR = state.config.partialBookingR ?? 1.8;
-      const enablePartial = state.config.enablePartialBooking !== false;
-      const cleanUnderlying = (state.config.symbol || state.futureSymbol || '').toUpperCase().trim();
-      const lotSize = this.getLotSizeForUnderlying(cleanUnderlying);
-      const activeQty = state.executedQty || state.config.qty;
-
-      if (enablePartial && !state.isPartialBooked && pnlPoints >= (risk * partialR) && activeQty >= 2 * lotSize && state.entryPrice) {
-        state.isPartialBooked = true;
-        const targetPct = (state.config.partialBookingPct ?? 50) / 100;
-        let bookLots = Math.max(1, Math.floor((activeQty / lotSize) * targetPct));
-        const bookQty = bookLots * lotSize;
-        const remainingQty = activeQty - bookQty;
-
-        if (bookQty > 0 && remainingQty > 0) {
-          state.executedQty = remainingQty;
-          const exitSide = isLong ? 'SELL' : 'BUY';
-
-          if (state.isPaperTrade) {
-            this.log(state, `💰 [THE BANKER & RUNNER] Paper Partial Profit Booked: ${bookLots} lots (${bookQty} qty) @ ₹${currentPrice.toFixed(2)} (+${partialR}R / +₹${(pnlPoints * bookQty).toFixed(2)})!`);
-          } else if (client) {
-            try {
-              const partId = await this.placeOrder(state, {
-                symbol,
-                exchange,
-                side: exitSide,
-                orderType: 'MARKET',
-                product: state.config.product ?? 'MIS',
-                qty: bookQty,
-                intent: 'EXIT'
-              });
-              this.log(state, `💰 [THE BANKER & RUNNER] Live Partial Profit Booked: ${bookLots} lots (${bookQty} qty) @ ₹${currentPrice.toFixed(2)} | Order: ${partId}`);
-            } catch (err: any) {
-              this.log(state, `⚠ Partial profit exit order notice: ${err.message}`);
-            }
-
-            // Sync remaining broker Stop Loss order quantity
-            if (state.slOrderId && state.slOrderId !== 'FAILED') {
-              try {
-                const k = client?.['kite'] || client;
-                if (client.modifyOrder) {
-                  await client.modifyOrder(state.slOrderId, { quantity: remainingQty }).catch(() => { });
-                } else if (k && k.modifyOrder) {
-                  await k.modifyOrder('regular', state.slOrderId, { quantity: remainingQty }).catch(() => { });
-                }
-              } catch { }
-            }
-          }
-
-          // Move Stop Loss of remaining runner to Cost (Risk-Free)
-          state.stopLossPrice = this.ratchetSl(state, state.entryPrice, isLong);
-          state.isBreakevenTrailed = true;
-          this.log(state, `🛡 [THE RUNNER ACTIVATED] Remaining ${remainingQty} qty SL moved to COST (₹${state.entryPrice.toFixed(2)}) — Risk-Free Trade! Trailing on 9/15-EMA & VWAP.`);
-          await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
-        }
-      }
-
-      // ── 4. Target 1 Milestone (+2R) -> Activate Uncapped Momentum Trailing ─
-      const targetR = state.config.riskRewardRatio ?? 2.0;
-      if (!state.config.exitExactAtTarget && pnlPoints >= (risk * targetR) && !state.isDynamicTrailingActive) {
-        state.isDynamicTrailingActive = true;
-        const lockPrice = this.roundTick(isLong ? state.entryPrice + (risk * 1.25) : state.entryPrice - (risk * 1.25), symTickSize);
-        if ((isLong && lockPrice > (state.stopLossPrice || 0)) || (!isLong && lockPrice < (state.stopLossPrice || Infinity))) {
-          state.stopLossPrice = lockPrice;
-        }
-        this.log(state, `🚀 Target 1 Milestone Hit (+${pnlPoints.toFixed(2)} pts / ₹${pnlRs.toFixed(2)})! Activating Uncapped Momentum Trailing to ride full trend runner.`);
-        await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
-      }
-
-      // ── 5. Dynamic Ratchet Trailing (Beyond Target 1 or when trailing) ────
-      if (!state.config.exitExactAtTarget && state.config.enableTrailingSl !== false && (state.isDynamicTrailingActive || state.isBreakevenTrailed)) {
-        if (isLong) {
-          state.highestPriceReached = Math.max(state.highestPriceReached || currentPrice, currentPrice);
-          const trailDist = state.isDynamicTrailingActive ? (risk * 0.60) : (risk * 0.80);
-          const newSl = this.roundTick(state.highestPriceReached - trailDist, symTickSize);
-          if (newSl > (state.stopLossPrice || 0)) {
-            state.stopLossPrice = newSl;
-            this.log(state, `📈 Dynamic Momentum Trail: Peak ₹${state.highestPriceReached.toFixed(2)} -> Trailed SL to ₹${newSl.toFixed(2)}`);
-            await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
-          }
-        } else {
-          state.lowestPriceReached = Math.min(state.lowestPriceReached || currentPrice, currentPrice);
-          const trailDist = state.isDynamicTrailingActive ? (risk * 0.60) : (risk * 0.80);
-          const newSl = this.roundTick(state.lowestPriceReached + trailDist, symTickSize);
-          if (newSl < (state.stopLossPrice || Infinity)) {
-            state.stopLossPrice = newSl;
-            this.log(state, `📈 Dynamic Momentum Trail: Low ₹${state.lowestPriceReached.toFixed(2)} -> Trailed SL to ₹${newSl.toFixed(2)}`);
-            await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
-          }
-        }
-      }
-
-      // ── 5.1 Dynamic 9/15 EMA & VWAP Trailing ─────────────────────────────
-      if (!state.config.exitExactAtTarget && state.config.enableEmaVwapTrailing !== false && (state.isDynamicTrailingActive || state.isBreakevenTrailed || pnlPoints > 0) && state.entryPrice) {
-        const vwapSource = state.config.trailingVwapSource || 'both';
-        let trendSupport: number | null = null;
-        if (vwapSource === 'both') {
-          trendSupport = (state.lastEma && state.lastVwap)
-            ? (isLong ? Math.max(state.lastEma, state.lastVwap) : Math.min(state.lastEma, state.lastVwap))
-            : (state.lastEma || state.lastVwap || null);
-        } else if (vwapSource === 'ema') {
-          trendSupport = state.lastEma || null;
-        } else if (vwapSource === 'vwap') {
-          trendSupport = state.lastVwap || null;
-        }
-
-        if (trendSupport !== null && !isOption) {
-          const isSupportInProfit = isLong ? (trendSupport > state.entryPrice) : (trendSupport < state.entryPrice);
-          if (isSupportInProfit) {
-            const roundedSl = this.roundTick(trendSupport, symTickSize);
-            const isBetterSl = isLong ? (roundedSl > (state.stopLossPrice || 0)) : (roundedSl < (state.stopLossPrice || Infinity));
-            if (isBetterSl) {
-              state.stopLossPrice = roundedSl;
-              state.isTrailingEma = true;
-              this.log(state, `📈 [${state.config.trailingEmaPeriod || 9}-EMA & VWAP TRAIL] Dynamic trend support advanced to ₹${roundedSl.toFixed(2)} (in profit)! Trailing SL to lock gains.`);
-              await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
-            }
-          }
-        }
-      }
-
-      // ── 5.2 Parabolic Momentum & VWAP Profit-Lock (TTML Spike Protection) ──
-      const gainPct = state.entryPrice ? (Math.abs(currentPrice - state.entryPrice) / state.entryPrice) * 100 : 0;
-      const isParabolicTrigger = gainPct >= 2.5 || (pnlPoints >= (risk * 2.0));
-      if (!state.config.exitExactAtTarget && state.config.enableParabolicVwapLock !== false && isParabolicTrigger && state.entryPrice && !isOption) {
-        if (!state.isParabolicActive) {
-          state.isParabolicActive = true;
-          this.log(state, `🚀 [PARABOLIC MOMENTUM ACTIVE] Stock surged +${gainPct.toFixed(2)}% (+${(pnlPoints / risk).toFixed(1)}R)! Dynamic floor transferred to Session VWAP (₹${(state.lastVwap || 0).toFixed(2)}) to lock peak gains.`);
-        }
-        if (state.lastVwap) {
-          const roundedVwap = this.roundTick(state.lastVwap, symTickSize);
-          const isBetterVwap = isLong ? (roundedVwap > (state.stopLossPrice || 0)) : (roundedVwap < (state.stopLossPrice || Infinity));
-          if (isBetterVwap) {
-            state.stopLossPrice = roundedVwap;
-            await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
-          }
-        }
-      }
-
-      // ── 6. Stop Loss Hit Trigger ──────────────────────────────────────────
-      const isHitSL = isLong ? (currentPrice <= (state.stopLossPrice || 0)) : (currentPrice >= (state.stopLossPrice || Infinity));
-      if (isHitSL) {
-        if (isExiting) return;
-        isExiting = true;
-        const isProfitExit = isLong ? (currentPrice >= state.entryPrice!) : (currentPrice <= state.entryPrice!);
-        this.log(state, `${isProfitExit ? '🎯 Trailing Stop Hit' : '🛑 Stop Loss Hit'} at ₹${currentPrice.toFixed(2)} (Trigger: ₹${(state.stopLossPrice || 0).toFixed(2)}) | P&L: ₹${pnlRs.toFixed(2)}`);
-        await this.exitPosition(state, client, currentPrice, isProfitExit ? 'TARGET' : 'SL');
-        return;
-      }
-
-      // ── Real-Time WebSocket State Broadcast (500ms throttle) ─────────────
-      if (now - (state.lastEmitTime || 0) >= 500) {
-        state.lastEmitTime = now;
-        emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
-      }
-
-      // ── Throttled Live P&L Logging (every 15 seconds) ─────────────────────
-      if (now - (state.lastPnlLogTime || 0) >= 15000) {
-        state.lastPnlLogTime = now;
-        const sign = pnlRs >= 0 ? '+' : '';
-        const pctSign = pnlPct >= 0 ? '+' : '';
-        this.log(state, `📊 [LIVE P&L] ${symbol}: ₹${currentPrice.toFixed(2)} | Entry: ₹${state.entryPrice!.toFixed(2)} | SL: ₹${state.stopLossPrice!.toFixed(2)} | Tgt: ₹${state.targetPrice!.toFixed(2)} | P&L: ${sign}₹${pnlRs.toFixed(2)} (${pctSign}${pnlPct.toFixed(2)}%) | Peak: +₹${(state.peakPnlRs || 0).toFixed(2)}`);
-        await this.persistLogs(state);
-      }
+    // WebSocket Order Postbacks (no REST getOrders polling on ticks!)
+    state.orderUnsubscribe?.();
+    state.orderUnsubscribe = this.tickerService.registerOrderListener((accountId, update) => {
+      if (accountId !== state.brokerAccountId) return;
+      void this.handleOrderPostback(state, client, update);
     });
 
-    state.tickerUnsubscribe = unsubscribe;
+    state.tickerUnsubscribe?.();
+    state.tickerUnsubscribe = this.tickerService.registerListener((ticks) => {
+      if (!state.entryTriggered || state.isExiting || state.isMonitoringTick) return;
+      const px = ticks[symbol] || ticks[`${exchange}:${symbol}`] || ticks[`NFO:${symbol}`] || ticks[`NSE:${symbol}`] || ticks[`BFO:${symbol}`];
+      if (!px || !(px > 0)) return;
+      state.isMonitoringTick = true;
+      void this.evaluatePositionOnPrice(state, client, px, this.now().getTime()).finally(() => {
+        state.isMonitoringTick = false;
+      });
+    });
   }
 
-  private stopRealtimeMonitor(state: StrategyState) {
-    if (state.tickerUnsubscribe) {
-      state.tickerUnsubscribe();
-      state.tickerUnsubscribe = undefined;
-      state.realtimeActive = false;
-      this.log(state, `📡 Live tracking stopped`);
+  private async handleOrderPostback(state: StrategyState, client: any, update: OrderUpdateEvent) {
+    if (state.isSyncingOrderPush || !state.entryTriggered) return;
+    const oid = update.orderId;
+    if (!oid) return;
+    if (oid !== state.entryOrderId && oid !== state.slOrderId && oid !== state.targetOrderId) return;
+
+    state.isSyncingOrderPush = true;
+    try {
+      const status = String(update.status || '').toUpperCase();
+      if (oid === state.slOrderId && status === 'COMPLETE') {
+        const fillPx = Number(update.averagePrice) || state.stopLossPrice || state.entryPrice || 0;
+        const isLong = !!state.optionSymbol || state.entryTriggered === 'LONG';
+        const isProfit = state.entryPrice ? (isLong ? fillPx >= state.entryPrice : fillPx <= state.entryPrice) : false;
+        this.log(state, `🛑 [WS POSTBACK] Zerodha SL order (${oid}) filled @ ₹${fillPx.toFixed(2)}`);
+        await this.exitPosition(state, client, fillPx, isProfit ? 'TARGET' : 'SL');
+      } else if (oid === state.targetOrderId && status === 'COMPLETE') {
+        const fillPx = Number(update.averagePrice) || state.targetPrice || state.entryPrice || 0;
+        this.log(state, `🎯 [WS POSTBACK] Zerodha Target order (${oid}) filled @ ₹${fillPx.toFixed(2)}`);
+        await this.exitPosition(state, client, fillPx, 'TARGET');
+      } else if (oid === state.slOrderId && (status === 'REJECTED' || status === 'CANCELLED') && state.entryFilled && !state.isExiting) {
+        this.log(state, `🚨 [WS POSTBACK] Protective SL order ${oid} was ${status}: ${update.statusMessage || 'N/A'}. Flattening for safety!`);
+        await this.exitPosition(state, client, state.currentLtp || state.entryPrice || 0, 'FORCE_CLOSE');
+      }
+    } finally {
+      state.isSyncingOrderPush = false;
     }
   }
 
-  /** Returns the tighter of the current stop and a candidate (never loosens). */
+  private async evaluatePositionOnPrice(state: StrategyState, client: any, currentPrice: number, nowMs: number) {
+    if (!state.entryTriggered || !state.entryPrice || state.isExiting) return;
+
+    const symbol = state.optionSymbol || state.futureSymbol || state.config.symbol;
+    const isOption = !!state.optionSymbol;
+    const isLong = isOption || state.entryTriggered === 'LONG';
+    const symTickSize = isOption ? state.optionTickSize : getInstrumentTickSize(symbol, state.entryPrice);
+
+    state.lastTickTime = nowMs;
+    state.currentLtp = currentPrice;
+
+    const currentQty = Math.abs(state.executedQty || state.config.qty);
+    const pnlPoints = isLong ? currentPrice - state.entryPrice : state.entryPrice - currentPrice;
+    const pnlRs = pnlPoints * currentQty;
+    const pnlPct = (pnlPoints / state.entryPrice) * 100;
+    state.currentPnlRs = pnlRs;
+    state.currentPnlPct = pnlPct;
+    state.peakPnlRs = Math.max(state.peakPnlRs || 0, pnlRs);
+
+    if (isLong) state.highestPriceReached = Math.max(state.highestPriceReached || currentPrice, currentPrice);
+    else state.lowestPriceReached = Math.min(state.lowestPriceReached || currentPrice, currentPrice);
+
+    // 1. EOD cutoff
+    if (getIstHhmm(new Date(nowMs)) >= 15 * 60 + 5) {
+      await this.exitPosition(state, client, currentPrice, 'EOD');
+      return;
+    }
+
+    // 2. Exact Target/SL rupee mode
+    if (state.config.exitExactAtTarget) {
+      const exactTgt = state.config.targetRs > 0 ? state.config.targetRs : 500;
+      const exactSl = state.config.stopLossRs > 0 ? state.config.stopLossRs : 500;
+      if (pnlRs >= exactTgt) {
+        this.log(state, `🎯 [EXACT TARGET] +₹${pnlRs.toFixed(2)} >= ₹${exactTgt}. Exiting.`);
+        await this.exitPosition(state, client, currentPrice, 'TARGET');
+        return;
+      }
+      if (pnlRs <= -exactSl) {
+        this.log(state, `🛑 [EXACT SL] -₹${Math.abs(pnlRs).toFixed(2)} <= -₹${exactSl}. Exiting.`);
+        await this.exitPosition(state, client, currentPrice, 'SL');
+        return;
+      }
+    }
+
+    const risk = state.initialRiskPoints || Math.max(0.5, Math.abs(state.entryPrice - (state.stopLossPrice || state.entryPrice)));
+    const peakFavPts = isLong
+      ? (state.highestPriceReached || currentPrice) - state.entryPrice
+      : state.entryPrice - (state.lowestPriceReached || currentPrice);
+
+    // 3. Breakeven Lock (+1.2R default -> lock +0.2R)
+    const beTriggerR = state.config.breakevenTriggerR ?? 1.2;
+    if (!state.config.exitExactAtTarget && state.config.enableBreakevenTrail !== false && !state.isBreakevenTrailed && peakFavPts >= risk * beTriggerR) {
+      const lockPts = risk * 0.2;
+      const bePx = roundToInstrumentTick(isLong ? state.entryPrice + lockPts : state.entryPrice - lockPts, symTickSize);
+      state.stopLossPrice = this.ratchetSl(state, bePx, isLong);
+      state.isBreakevenTrailed = true;
+      this.log(state, `🛡 Breakeven Lock (+${beTriggerR.toFixed(1)}R reached): SL moved to ₹${state.stopLossPrice!.toFixed(2)} (+0.2R locked)`);
+      await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
+    }
+
+    // 4. Profit Lock (+1.5R -> lock +0.5R)
+    if (!state.config.exitExactAtTarget && !state.isProfitLockTrailed && peakFavPts >= risk * 1.5) {
+      state.isProfitLockTrailed = true;
+      const lockPx = roundToInstrumentTick(isLong ? state.entryPrice + risk * 0.5 : state.entryPrice - risk * 0.5, symTickSize);
+      state.stopLossPrice = this.ratchetSl(state, lockPx, isLong);
+      this.log(state, `🔒 Profit Lock (+1.5R reached): SL moved to ₹${state.stopLossPrice!.toFixed(2)} (+0.5R locked)`);
+      await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
+    }
+
+    // 5. Multi-Lot Partial Booking ("Banker & Runner")
+    const lotSize = state.optionLotSize || this.getLotSizeForUnderlying(state.config.symbol || '');
+    const partialR = state.config.partialBookingR ?? 1.8;
+    if (
+      state.config.enablePartialBooking !== false &&
+      !state.config.exitExactAtTarget &&
+      !state.isPartialBooked &&
+      peakFavPts >= risk * partialR &&
+      currentQty >= 2 * lotSize
+    ) {
+      const pct = (state.config.partialBookingPct ?? 50) / 100;
+      const bookLots = Math.max(1, Math.floor((currentQty / lotSize) * pct));
+      const bookQty = bookLots * lotSize;
+      const remQty = currentQty - bookQty;
+      if (bookQty > 0 && remQty > 0) {
+        state.isPartialBooked = true;
+        state.executedQty = remQty;
+        const exitSide = isLong ? 'SELL' : 'BUY';
+        if (state.isPaperTrade) {
+          const partialId = `PAPER_PARTIAL_${Date.now().toString(36).toUpperCase()}`;
+          const account = await this.prisma.brokerAccount.findUnique({ where: { id: state.brokerAccountId } }).catch(() => null);
+          if (account) {
+            await this.trackOrder(
+              state,
+              account,
+              state.executionId,
+              { symbol, exchange: this.activeExchange(state, symbol), side: exitSide, orderType: 'MARKET', product: state.activeProduct, qty: bookQty, price: currentPrice },
+              partialId,
+              state.strategyId,
+            );
+          }
+          await this.prisma.order
+            .updateMany({ where: { executionId: state.executionId, isPaperTrade: true, status: 'OPEN' }, data: { qty: remQty } })
+            .catch(() => {});
+        } else if (client) {
+          await this.placeOrder(state, {
+            symbol,
+            exchange: this.activeExchange(state, symbol),
+            side: exitSide,
+            orderType: 'MARKET',
+            product: state.activeProduct,
+            qty: bookQty,
+            intent: 'EXIT',
+          }).catch((e: any) => this.log(state, `⚠ Partial exit error: ${e?.message}`));
+          if (state.slOrderId && state.slOrderId !== 'FAILED') {
+            await client.modifyOrder?.(state.slOrderId, { quantity: remQty }).catch(() => {});
+          }
+        }
+        const bePx = roundToInstrumentTick(isLong ? state.entryPrice + risk * 0.2 : state.entryPrice - risk * 0.2, symTickSize);
+        state.stopLossPrice = this.ratchetSl(state, bePx, isLong);
+        this.log(state, `💰 [PARTIAL BOOK] Booked ${bookQty} qty @ ₹${currentPrice.toFixed(2)} (+${partialR}R). Remaining ${remQty} qty SL at ₹${state.stopLossPrice!.toFixed(2)}.`);
+        await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
+      }
+    }
+
+    // 6. Target Check (clean 2.0R target by default; uncapped runner only if explicitly enabled)
+    if (!state.config.exitExactAtTarget && state.targetPrice) {
+      const hitTarget = isLong ? currentPrice >= state.targetPrice : currentPrice <= state.targetPrice;
+      if (hitTarget) {
+        if (state.config.enableUncappedMomentum === true) {
+          if (!state.isDynamicTrailingActive) {
+            state.isDynamicTrailingActive = true;
+            const lockPx = roundToInstrumentTick(isLong ? state.entryPrice + risk * 1.25 : state.entryPrice - risk * 1.25, symTickSize);
+            state.stopLossPrice = this.ratchetSl(state, lockPx, isLong);
+            this.log(state, `🚀 Target 1 Hit @ ₹${currentPrice.toFixed(2)}! Runner trailing activated (SL ₹${state.stopLossPrice!.toFixed(2)}).`);
+            await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
+          }
+        } else {
+          this.log(state, `🎯 Target Hit @ ₹${currentPrice.toFixed(2)} (Target ₹${state.targetPrice.toFixed(2)}) | P&L: +₹${pnlRs.toFixed(2)}`);
+          await this.exitPosition(state, client, currentPrice, 'TARGET');
+          return;
+        }
+      }
+    }
+
+    // 7. Dynamic Peak Trail (only when uncapped runner is active)
+    if (!state.config.exitExactAtTarget && state.isDynamicTrailingActive && state.config.enableTrailingSl !== false) {
+      const trailDist = risk * 0.6;
+      const cand = roundToInstrumentTick(
+        isLong ? (state.highestPriceReached || currentPrice) - trailDist : (state.lowestPriceReached || currentPrice) + trailDist,
+        symTickSize,
+      );
+      const nextSl = this.ratchetSl(state, cand, isLong);
+      if (nextSl !== null && nextSl !== state.stopLossPrice) {
+        state.stopLossPrice = nextSl;
+        await this.updateBrokerSlSafe(client, client?.['kite'], state, symbol);
+      }
+    }
+
+    // 7.5 Option Stagnation Time-Stop (cuts dead theta-bleeding trades after N min, default 45m)
+    const stagMin = state.config.stagnationMinutes ?? (isOption ? 45 : 0);
+    if (
+      isOption &&
+      !state.config.exitExactAtTarget &&
+      stagMin > 0 &&
+      !state.isPartialBooked &&
+      !state.isDynamicTrailingActive &&
+      state.setupTimestamp &&
+      nowMs - state.setupTimestamp >= stagMin * 60_000
+    ) {
+      const rNow = pnlPoints / risk;
+      if (rNow >= -0.35 && rNow <= 0.35) {
+        this.log(state, `⏱ [STAGNATION ${stagMin}M] ${symbol} stuck near entry (${rNow.toFixed(2)}R). Exiting @ ₹${currentPrice.toFixed(2)} to avoid theta bleed.`);
+        await this.exitPosition(state, client, currentPrice, 'TARGET');
+        return;
+      }
+    }
+
+    // 8. Stop Loss Check (with 3s grace in live mode so exchange SL-L can fill first)
+    const isHitSl = state.stopLossPrice !== null && (isLong ? currentPrice <= state.stopLossPrice : currentPrice >= state.stopLossPrice);
+    if (isHitSl) {
+      if (!state.isPaperTrade && state.slOrderId && state.slOrderId !== 'FAILED') {
+        if (!state.slBreachAt) {
+          state.slBreachAt = nowMs;
+          return;
+        }
+        if (nowMs - state.slBreachAt < SL_BREACH_GRACE_MS) return;
+      }
+      const isProfit = isLong ? currentPrice >= state.entryPrice : currentPrice <= state.entryPrice;
+      this.log(state, `${isProfit ? '🎯 Trailing Stop Hit' : '🛑 Stop Loss Hit'} @ ₹${currentPrice.toFixed(2)} (SL ₹${state.stopLossPrice!.toFixed(2)}) | P&L: ₹${pnlRs.toFixed(2)}`);
+      await this.exitPosition(state, client, currentPrice, isProfit ? 'TARGET' : 'SL');
+      return;
+    } else {
+      state.slBreachAt = null;
+    }
+
+    if (nowMs - (state.lastEmitTime || 0) >= 500) {
+      state.lastEmitTime = nowMs;
+      emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
+    }
+    if (nowMs - (state.lastPnlLogTime || 0) >= 30_000) {
+      state.lastPnlLogTime = nowMs;
+      this.log(
+        state,
+        `📊 [LIVE P&L] ${symbol}: ₹${currentPrice.toFixed(2)} | Entry: ₹${state.entryPrice.toFixed(2)} | SL: ₹${state.stopLossPrice?.toFixed(2)} | Tgt: ₹${state.targetPrice?.toFixed(2)} | P&L: ${pnlRs >= 0 ? '+' : ''}₹${pnlRs.toFixed(2)} (${pnlPct.toFixed(2)}%)`,
+      );
+      await this.persistLogs(state);
+    }
+  }
+
+  private stopRealtimeMonitor(state: StrategyState) {
+    state.tickerUnsubscribe?.();
+    state.tickerUnsubscribe = undefined;
+    state.orderUnsubscribe?.();
+    state.orderUnsubscribe = undefined;
+    state.realtimeActive = false;
+  }
+
   private ratchetSl(state: StrategyState, candidate: number, isLong: boolean): number | null {
     const cur = state.stopLossPrice;
     if (cur === null || cur === undefined || !cur) return candidate;
@@ -1987,61 +1198,50 @@ export class Breakout15MinEngine {
   private async updateBrokerSlSafe(client: any, kite: any, state: StrategyState, symbol: string) {
     if (state.isPaperTrade || !state.slOrderId || state.slOrderId === 'FAILED' || !state.stopLossPrice) return;
     try {
-      const symTickSize = state.optionSymbol ? 0.05 : getInstrumentTickSize(symbol, state.stopLossPrice);
-      const isOption = Boolean(state.optionSymbol && (state.optionSymbol.endsWith('CE') || state.optionSymbol.endsWith('PE')));
-      const isLong = state.entryTriggered === 'LONG' || isOption;
-      const triggerPrice = this.roundTick(state.stopLossPrice, symTickSize);
-      const limitPrice = this.roundTick(isLong ? triggerPrice - symTickSize * 3 : triggerPrice + symTickSize * 3, symTickSize);
+      const symTick = state.optionSymbol ? state.optionTickSize : getInstrumentTickSize(symbol, state.stopLossPrice);
+      const isLong = !!state.optionSymbol || state.entryTriggered === 'LONG';
+      const triggerPrice = roundToInstrumentTick(state.stopLossPrice, symTick);
+      const limitPrice = roundToInstrumentTick(isLong ? triggerPrice - symTick * 4 : triggerPrice + symTick * 4, symTick);
 
-      if (state.lastBrokerSlTrigger !== undefined && Math.abs(triggerPrice - state.lastBrokerSlTrigger) < symTickSize) {
-        return;
-      }
-
-      // Never loosen the exchange stop: only tighten (raise for longs / lower for shorts).
-      if (state.lastBrokerSlTrigger !== undefined && (isLong ? triggerPrice < state.lastBrokerSlTrigger : triggerPrice > state.lastBrokerSlTrigger)) {
-        return;
-      }
-
+      if (state.lastBrokerSlTrigger !== undefined && Math.abs(triggerPrice - state.lastBrokerSlTrigger) < symTick) return;
+      if (state.lastBrokerSlTrigger !== undefined && (isLong ? triggerPrice < state.lastBrokerSlTrigger : triggerPrice > state.lastBrokerSlTrigger)) return;
       const now = Date.now();
-      if (state.lastBrokerSlModifyTime && (now - state.lastBrokerSlModifyTime) < 2000) {
-        return;
-      }
+      if (state.lastBrokerSlModifyTime && now - state.lastBrokerSlModifyTime < 2_000) return;
 
       const k = kite || client?.['kite'] || client;
-      let modifyError: any = null;
-      if (client && client.modifyOrder) {
-        await client.modifyOrder(state.slOrderId, { triggerPrice, price: limitPrice }).catch((e: any) => { modifyError = e; });
-      } else if (k && k.modifyOrder) {
-        await k.modifyOrder('regular', state.slOrderId, { trigger_price: triggerPrice, price: limitPrice }).catch((e: any) => { modifyError = e; });
-      } else {
-        return;
-      }
+      let modErr: any = null;
+      if (client?.modifyOrder) await client.modifyOrder(state.slOrderId, { triggerPrice, price: limitPrice }).catch((e: any) => { modErr = e; });
+      else if (k?.modifyOrder) await k.modifyOrder('regular', state.slOrderId, { trigger_price: triggerPrice, price: limitPrice }).catch((e: any) => { modErr = e; });
+      else return;
+
       state.lastBrokerSlModifyTime = now;
-      if (modifyError) {
-        // Do NOT record as synced — next tick retries. Broker keeps the previous (safe, looser) stop meanwhile.
-        this.logger.warn(`Broker SL modify failed (will retry): ${modifyError.message}`);
+      if (modErr) {
+        this.logger.warn(`Broker SL modify failed (will retry): ${modErr.message}`);
         return;
       }
       state.lastBrokerSlTrigger = triggerPrice;
-      this.log(state, `🛡 Synced Trailing SL to Zerodha Exchange (${state.slOrderId}) -> Trigger: ₹${triggerPrice.toFixed(2)}, Limit: ₹${limitPrice.toFixed(2)}`);
+      this.log(state, `🛡 Synced Broker SL (${state.slOrderId}) -> Trigger ₹${triggerPrice.toFixed(2)}`);
     } catch (e: any) {
-      this.logger.warn(`Failed to update broker SL order: ${e.message}`);
+      this.logger.warn(`Failed to update broker SL: ${e?.message}`);
     }
   }
 
-  private async exitPosition(state: StrategyState, client: any, exitPrice: number, reason: 'SL' | 'TARGET' | 'FORCE_CLOSE' | 'EOD') {
-    if (state.isExiting) {
-      this.log(state, `ℹ Exit already in progress for ${state.optionSymbol || state.config.symbol}. Ignoring concurrent exit call (${reason}).`);
-      return;
-    }
+  private async exitPosition(
+    state: StrategyState,
+    client: any,
+    exitPrice: number,
+    reason: 'SL' | 'TARGET' | 'FORCE_CLOSE' | 'EOD',
+    skipStopCheck = false,
+  ) {
+    if (state.isExiting || !state.entryTriggered) return;
     state.isExiting = true;
 
     const { config } = state;
     const symbol = state.optionSymbol || state.futureSymbol || config.symbol;
-    const exchange = state.optionSymbol ? (symbol.startsWith('SENSEX') ? 'BFO' : 'NFO') : (state.futureExchange || config.exchange);
+    const exchange = this.activeExchange(state, symbol);
     const isOption = !!state.optionSymbol;
     const isLong = isOption || state.entryTriggered === 'LONG';
-    const exitSide = isLong ? 'SELL' : 'BUY';
+    const exitSide: 'BUY' | 'SELL' = isLong ? 'SELL' : 'BUY';
     const qty = state.executedQty || config.qty;
 
     this.stopRealtimeMonitor(state);
@@ -2051,197 +1251,172 @@ export class Breakout15MinEngine {
     let exitOrderType: 'MARKET' | 'LIMIT' | 'SL' = 'MARKET';
 
     try {
-
-    if (state.isPaperTrade) {
-      exitOrderId = `PAPER_EXIT_${Math.random().toString(36).substring(7).toUpperCase()}`;
-      await this.prisma.order.updateMany({
-        where: { executionId: state.executionId, isPaperTrade: true, status: 'OPEN' },
-        data: { status: 'COMPLETE', price: actualExitPrice }
-      });
-      this.log(state, `🏁 Paper trade closed (${reason}) at ₹${actualExitPrice.toFixed(2)}`);
-    } else {
-      const kite = client?.['kite'] || client;
-      let isAlreadyFilledAtBroker = false;
-      let brokerFilledQty = 0;
-
-      // 1. Check if server SL or Target order completed at broker
-      if (kite && (state.slOrderId || state.targetOrderId)) {
-        try {
-          const orders = await withKiteRetry<any[]>(() => kite.getOrders());
-          const slOrder = state.slOrderId && state.slOrderId !== 'FAILED' ? orders.find((o: any) => o.order_id === state.slOrderId) : null;
-          const targetOrder = state.targetOrderId && state.targetOrderId !== 'FAILED' ? orders.find((o: any) => o.order_id === state.targetOrderId) : null;
-
-          if (reason === 'SL' && (slOrder?.status === 'COMPLETE' || Number(slOrder?.filled_quantity) > 0)) {
-            const slFilled = Number(slOrder.filled_quantity) || 0;
-            if (slOrder.average_price && Number(slOrder.average_price) > 0) {
-              actualExitPrice = Number(slOrder.average_price);
-            }
-            exitOrderId = state.slOrderId!;
-            exitOrderType = 'SL';
-            await this.cancelBrokerOrderSafe(client, state.targetOrderId);
-
-            if (slFilled >= qty) {
-              isAlreadyFilledAtBroker = true;
-              this.log(state, `🛑 Confirmed Broker SL Order executed: ${exitOrderId} @ ₹${actualExitPrice.toFixed(2)}`);
-            } else {
-              brokerFilledQty = slFilled;
-              this.log(state, `⚠ Broker SL Order (${exitOrderId}) only filled ${slFilled}/${qty} shares @ Avg ₹${actualExitPrice.toFixed(2)}. Remaining ${qty - slFilled} shares will be squared off at market!`);
-            }
-          } else if (reason === 'TARGET' && (targetOrder?.status === 'COMPLETE' || Number(targetOrder?.filled_quantity) > 0)) {
-            const tgtFilled = Number(targetOrder.filled_quantity) || 0;
-            if (targetOrder.average_price && Number(targetOrder.average_price) > 0) {
-              actualExitPrice = Number(targetOrder.average_price);
-            }
-            exitOrderId = state.targetOrderId!;
-            exitOrderType = 'LIMIT';
-            await this.cancelBrokerOrderSafe(client, state.slOrderId);
-
-            if (tgtFilled >= qty) {
-              isAlreadyFilledAtBroker = true;
-              this.log(state, `🎯 Confirmed Broker Target Order executed: ${exitOrderId} @ ₹${actualExitPrice.toFixed(2)}`);
-            } else {
-              brokerFilledQty = tgtFilled;
-              this.log(state, `⚠ Broker Target Order (${exitOrderId}) only filled ${tgtFilled}/${qty} shares @ Avg ₹${actualExitPrice.toFixed(2)}. Remaining ${qty - tgtFilled} shares will be squared off at market!`);
-            }
-          }
-        } catch (e: any) {
-          // Unknown whether the broker SL/target already filled: isSafeToExit below guards against a double exit.
-          this.log(state, `⚠ Could not verify broker SL/Target status before exit (${e.message}); relying on live position check.`);
+      if (state.isPaperTrade) {
+        exitOrderId = `PAPER_EXIT_${Date.now().toString(36).toUpperCase()}`;
+        await this.prisma.order
+          .updateMany({
+            where: { executionId: state.executionId, isPaperTrade: true, status: 'OPEN' },
+            data: { status: 'CANCELLED' },
+          })
+          .catch(() => {});
+        const account = await this.prisma.brokerAccount.findUnique({ where: { id: state.brokerAccountId } });
+        if (account) {
+          await this.trackOrder(
+            state,
+            account,
+            state.executionId,
+            { symbol, exchange, side: exitSide, orderType: 'MARKET', product: state.activeProduct, qty, price: actualExitPrice },
+            exitOrderId,
+            state.strategyId,
+          );
         }
-      }
+      } else {
+        const kite = client?.['kite'] || client;
+        let alreadyFilled = false;
+        let brokerFilledQty = 0;
 
-      if (!isAlreadyFilledAtBroker) {
-        // Cancel pending broker SL and Target orders before placing market exit
-        await this.cancelBrokerOrderSafe(client, state.slOrderId);
-        await this.cancelBrokerOrderSafe(client, state.targetOrderId);
-
-        const remainingQtyToExit = Math.max(1, qty - brokerFilledQty);
-
-        // Capital Wipeout Guard: Check if position is already closed or if exit order would reverse position
-        let isManuallyClosed = false;
-        let marketExitQty = remainingQtyToExit;
-        try {
-          const exitSafety = await isSafeToExit(kite, symbol, exitSide, this.logger);
-          if (!exitSafety.safe) {
-            isManuallyClosed = true;
-            this.log(state, `ℹ [AUTO-SYNC] ${symbol} was already squared off on Zerodha (Broker Qty: ${exitSafety.brokerQty}). Skipping duplicate exit order to prevent unintended naked position.`);
-          } else if (exitSafety.brokerQty && Math.abs(exitSafety.brokerQty) > 0) {
-            marketExitQty = Math.min(remainingQtyToExit, Math.abs(exitSafety.brokerQty));
-          }
-        } catch (posErr: any) {
-          this.log(state, `⚠ Position sync check notice: ${posErr.message}`);
-        }
-
-        if (!isManuallyClosed && client && marketExitQty > 0) {
+        if (kite && (state.slOrderId || state.targetOrderId)) {
           try {
-            exitOrderId = await this.placeOrder(state, {
-              symbol,
-              exchange,
-              product: config.product ?? 'MIS',
-              qty: marketExitQty,
-              side: exitSide,
-              orderType: 'MARKET',
-              intent: 'EXIT'
-            });
-            exitOrderType = 'MARKET';
-            this.log(state, `✅ Live Market Exit Order placed (${reason}) for ${marketExitQty} shares: ${exitOrderId}`);
-          } catch (err: any) {
-            this.log(state, `❌ Live Market Exit Order failed (${reason}): ${err.message}`);
+            const orders = await withKiteRetry<any[]>(() => kite.getOrders(), 2);
+            const slOrd = state.slOrderId && state.slOrderId !== 'FAILED' ? orders.find((o: any) => o.order_id === state.slOrderId) : null;
+            const tgtOrd = state.targetOrderId && state.targetOrderId !== 'FAILED' ? orders.find((o: any) => o.order_id === state.targetOrderId) : null;
+            if (slOrd && (slOrd.status === 'COMPLETE' || Number(slOrd.filled_quantity) > 0)) {
+              const filled = Number(slOrd.filled_quantity) || 0;
+              if (Number(slOrd.average_price) > 0) actualExitPrice = Number(slOrd.average_price);
+              exitOrderId = state.slOrderId!;
+              exitOrderType = 'SL';
+              await this.cancelBrokerOrderSafe(client, state.targetOrderId);
+              if (filled >= qty) alreadyFilled = true;
+              else brokerFilledQty = filled;
+            } else if (tgtOrd && (tgtOrd.status === 'COMPLETE' || Number(tgtOrd.filled_quantity) > 0)) {
+              const filled = Number(tgtOrd.filled_quantity) || 0;
+              if (Number(tgtOrd.average_price) > 0) actualExitPrice = Number(tgtOrd.average_price);
+              exitOrderId = state.targetOrderId!;
+              exitOrderType = 'LIMIT';
+              await this.cancelBrokerOrderSafe(client, state.slOrderId);
+              if (filled >= qty) alreadyFilled = true;
+              else brokerFilledQty = filled;
+            }
+          } catch (e: any) {
+            this.log(state, `⚠ Order book read notice during exit: ${e?.message}`);
           }
         }
-      }
 
-      // ── Fail-Safe Broker Position Flattener ──────────────────────
-      // Ensure absolutely no leftover orphan shares remain open at Zerodha
-      if (kite && kite.getPositions && !state.isPaperTrade) {
-        try {
-          await new Promise(r => setTimeout(r, 600)); // Allow exchange match to settle
-          const finalPos = await getLiveBrokerPosition(kite, symbol, this.logger);
+        if (!alreadyFilled) {
+          await safeCancelPendingOrders(kite, client, [state.slOrderId, state.targetOrderId], this.logger);
+          const remQty = Math.max(1, qty - brokerFilledQty);
+          const safety = await isSafeToExit(kite, symbol, exitSide, this.logger, this.positionMatch(state));
+          if (!safety.safe) {
+            if (safety.unknown) {
+              this.log(state, `⚠ Position state unknown; check Kite manually for ${symbol}.`);
+            } else {
+              this.log(state, `ℹ [AUTO-SYNC] ${symbol} already flat on Zerodha (qty ${safety.brokerQty}). Skipping duplicate exit.`);
+            }
+          } else if (client) {
+            const exitQty = safety.brokerQty ? Math.min(remQty, Math.abs(safety.brokerQty)) : remQty;
+            if (exitQty > 0) {
+              exitOrderId = await this.placeOrder(state, {
+                symbol,
+                exchange,
+                product: state.activeProduct,
+                qty: exitQty,
+                side: exitSide,
+                orderType: 'MARKET',
+                intent: 'EXIT',
+              }).catch((e: any) => {
+                this.log(state, `❌ Market Exit failed: ${e?.message}`);
+                return '';
+              });
+              if (exitOrderId) {
+                const filled = await this.waitForOrderFill(client, exitOrderId, 3_000);
+                if (filled.avgPrice > 0) actualExitPrice = filled.avgPrice;
+              }
+            }
+          }
+        }
+
+        if (kite?.getPositions) {
+          await new Promise((r) => setTimeout(r, 500));
+          const finalPos = await getLiveBrokerPosition(kite, symbol, this.logger, this.positionMatch(state));
           if (finalPos.isOpen && finalPos.netQty !== 0) {
-            const orphanSide = finalPos.netQty > 0 ? 'SELL' : 'BUY';
+            const orphanSide: 'BUY' | 'SELL' = finalPos.netQty > 0 ? 'SELL' : 'BUY';
             const orphanQty = Math.abs(finalPos.netQty);
-            this.log(state, `🚨 [FAIL-SAFE SAFETY NET] Detected ${orphanQty} orphaned shares still open at Zerodha! Executing emergency market square-off order to flatten position completely...`);
-            const emergencyOrderId = await this.placeOrder(state, {
+            this.log(state, `🚨 [FAIL-SAFE] ${orphanQty} orphan units remain on ${symbol} — placing emergency flatten.`);
+            await this.placeOrder(state, {
               symbol,
               exchange,
-              product: config.product ?? 'MIS',
+              product: state.activeProduct,
               qty: orphanQty,
               side: orphanSide,
               orderType: 'MARKET',
-              intent: 'EXIT'
-            }).catch((e: any) => {
-              this.log(state, `❌ Emergency square-off failed: ${e.message}`);
-              return null;
-            });
-            if (emergencyOrderId) {
-              this.log(state, `🛡 Emergency square-off executed successfully (${orphanSide} ${orphanQty} shares): ${emergencyOrderId}`);
-            }
+              intent: 'EXIT',
+            }).catch((e: any) => this.log(state, `❌ Emergency flatten failed: ${e?.message}`));
           }
-        } catch (guardErr: any) {
-          this.logger.warn(`Fail-safe position zeroing check notice: ${guardErr.message}`);
         }
-      }
 
-      // Track exit order in DB
-      try {
         const account = await this.prisma.brokerAccount.findUnique({ where: { id: state.brokerAccountId } });
-        if (account) {
-          await this.trackOrder(state, account, state.executionId, {
-            symbol,
-            exchange,
-            side: exitSide,
-            orderType: exitOrderType,
-            product: config.product ?? 'MIS',
-            qty,
-            price: actualExitPrice
-          }, exitOrderId || `EXIT_${Date.now()}`, state.strategyId);
+        if (account && exitOrderId) {
+          await this.trackOrder(
+            state,
+            account,
+            state.executionId,
+            { symbol, exchange, side: exitSide, orderType: exitOrderType, product: state.activeProduct, qty, price: actualExitPrice },
+            exitOrderId,
+            state.strategyId,
+          );
         }
-      } catch { }
-    }
-
-    const tradePnlPoints = isLong ? (actualExitPrice - (state.entryPrice || actualExitPrice)) : ((state.entryPrice || actualExitPrice) - actualExitPrice);
-    const tradePnlRs = tradePnlPoints * qty;
-    state.dailyRealizedPnlRs = (state.dailyRealizedPnlRs || 0) + tradePnlRs;
-    const slippage = actualExitPrice - exitPrice;
-    this.log(state, `🏁 Trade cycle complete (${reason}) @ ₹${actualExitPrice.toFixed(2)} | Realized P&L: ${tradePnlRs >= 0 ? '+' : ''}₹${tradePnlRs.toFixed(2)} (${tradePnlPoints >= 0 ? '+' : ''}${tradePnlPoints.toFixed(2)} pts)${slippage !== 0 ? ` [Slippage: ${slippage > 0 ? '+' : ''}₹${slippage.toFixed(2)}]` : ''}`);
-
-    if (state.config.enableTrendReEntry !== false && (state.reEntryCountToday || 0) < 1 && (reason === 'TARGET' || state.isTrailingEma)) {
-      state.reEntryEligible = true;
-      state.reEntrySwingPrice = state.highestPriceReached || state.entryPrice;
-      this.log(state, `🔁 [RE-ENTRY ARMED] ${symbol} exited trend trail. If price reclaims ${config.trailingEmaPeriod || 15}-EMA and breaks swing high (₹${(state.reEntrySwingPrice || 0).toFixed(2)}) with VWAP support, Leg 2 Re-Entry will execute!`);
-    }
-
-    if (reason === 'SL') {
-      state.dailyLossesCount = (state.dailyLossesCount || 0) + 1;
-      const maxLossesAllowed = config.maxLossesPerDay ?? 1;
-      this.log(state, `🛑 Daily SL Hit #${state.dailyLossesCount} recorded.`);
-      if (state.dailyLossesCount >= maxLossesAllowed) {
-        this.log(state, `🛡 [1-LOSS CAPITAL SHIELD ACTIVATED] Daily max allowable loss limit reached (${state.dailyLossesCount}/${maxLossesAllowed}). Halting all new entries today to preserve capital and eliminate chop drawdowns.`);
       }
-      state.lastBreakoutAttempt = {
-        side: state.entryTriggered!,
-        timestamp: Date.now(),
-        failed: true,
-        breakoutPrice: state.entryPrice || 0
-      };
-      this.log(state, `⚠ Flagged ${state.entryTriggered} breakout as FAILED. Monitoring for Liquidity Trap Reversal.`);
-    } else {
-      state.lastBreakoutAttempt = null;
-    }
 
-    // Reset position state
+      await this.finalizeClosedTrade(state, actualExitPrice, qty, reason, reason, skipStopCheck);
+    } catch (e: any) {
+      this.log(state, `❌ Exit execution error: ${e?.message || e}`);
+    } finally {
+      state.isExiting = false;
+    }
+  }
+
+  private async finalizeClosedTrade(
+    state: StrategyState,
+    actualExitPrice: number,
+    qty: number,
+    reason: string,
+    tag: string,
+    skipStopCheck = false,
+  ) {
+    const symbol = state.optionSymbol || state.futureSymbol || state.config.symbol;
+    const exchange = this.activeExchange(state, symbol);
+    const isLong = !!state.optionSymbol || state.entryTriggered === 'LONG';
+    const entry = state.entryPrice || actualExitPrice;
+    const grossPts = isLong ? actualExitPrice - entry : entry - actualExitPrice;
+    const grossRs = grossPts * qty;
+
+    const today = getIstDateStr(this.now());
+    const seg = segmentOf(exchange, symbol, state.activeProduct);
+    const buyPx = isLong ? entry : actualExitPrice;
+    const sellPx = isLong ? actualExitPrice : entry;
+    const buyChg = legCharges(seg, 'BUY', qty, buyPx, orderBrokerage(seg, qty * buyPx), today, exchange);
+    const sellChg = legCharges(seg, 'SELL', qty, sellPx, orderBrokerage(seg, qty * sellPx), today, exchange);
+    const netRs = grossRs - buyChg - sellChg;
+
+    state.dailyRealizedPnlRs = (state.dailyRealizedPnlRs || 0) + netRs;
+    if (netRs < 0 || reason === 'SL') state.dailyLossesCount = (state.dailyLossesCount || 0) + 1;
+
+    this.log(
+      state,
+      `🏁 ${tag} — ${symbol} exit @ ₹${actualExitPrice.toFixed(2)} (entry ₹${entry.toFixed(2)}) | Gross: ${grossRs >= 0 ? '+' : ''}₹${grossRs.toFixed(2)} | Net: ${netRs >= 0 ? '+' : ''}₹${netRs.toFixed(2)} | Today: ₹${state.dailyRealizedPnlRs.toFixed(2)}`,
+    );
+    logSignal('EXIT', state.strategyId, { reason, symbol, entryPrice: entry, exitPrice: actualExitPrice, qty, grossRs, netRs });
+
     state.entryTriggered = null;
     state.entryFilled = false;
     state.entryPrice = null;
     state.stopLossPrice = null;
     state.targetPrice = null;
-    } catch (e: any) {
-      this.log(state, `❌ Exit execution failed: ${e.message}`);
-    } finally {
-      state.isExiting = false;
-    }
     state.slOrderId = null;
     state.targetOrderId = null;
+    state.entryOrderId = null;
+    state.optionSymbol = null;
+    state.signalSide = null;
     state.isBreakevenTrailed = false;
     state.isProfitLockTrailed = false;
     state.isDynamicTrailingActive = false;
@@ -2249,212 +1424,588 @@ export class Breakout15MinEngine {
     state.executedQty = undefined;
     state.currentPnlRs = 0;
     state.currentPnlPct = 0;
+    state.slBreachAt = null;
 
-    this.stopRealtimeMonitor(state);
     emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
 
-    // Check Daily P&L Target or Max Loss Lock (One-and-Done)
-    const targetRs = config.targetRs && config.targetRs > 0 ? config.targetRs : 1500;
-    const maxLossRs = config.stopLossRs && config.stopLossRs > 0 ? config.stopLossRs : 1000;
+    if (skipStopCheck) return;
+
+    const { config } = state;
+    const targetRs = config.targetRs > 0 ? config.targetRs : 1500;
+    const maxLossRs = config.stopLossRs > 0 ? config.stopLossRs : 1000;
     if (config.enableDailyPnLLock !== false) {
       if (state.dailyRealizedPnlRs >= targetRs) {
-        this.log(state, `🏆 Daily Profit Target Reached (+₹${state.dailyRealizedPnlRs.toFixed(2)} >= ₹${targetRs})! One-and-Done rule locking strategy for the day.`);
-        await this.stopWithStatus(state.strategyId, 'COMPLETED', `Daily Profit Target achieved (+₹${state.dailyRealizedPnlRs.toFixed(2)})`);
+        await this.stopWithStatus(state.strategyId, 'COMPLETED', `🏆 Daily target achieved (+₹${state.dailyRealizedPnlRs.toFixed(2)} >= ₹${targetRs})`);
         return;
-      } else if (state.dailyRealizedPnlRs <= -maxLossRs) {
-        this.log(state, `🛑 Daily Max Loss Threshold Hit (-₹${Math.abs(state.dailyRealizedPnlRs).toFixed(2)} >= ₹${maxLossRs})! Halting strategy for capital preservation.`);
-        await this.stopWithStatus(state.strategyId, 'STOPPED', `Daily Max Loss limit reached (-₹${Math.abs(state.dailyRealizedPnlRs).toFixed(2)})`);
+      }
+      if (state.dailyRealizedPnlRs <= -maxLossRs) {
+        await this.stopWithStatus(state.strategyId, 'COMPLETED', `🛑 Daily loss limit reached (-₹${Math.abs(state.dailyRealizedPnlRs).toFixed(2)} >= ₹${maxLossRs})`);
         return;
       }
     }
-
-    await this.persistLogs(state);
+    if (state.dailyLossesCount >= (config.maxLossesPerDay ?? 1)) {
+      await this.stopWithStatus(state.strategyId, 'COMPLETED', `🛡 1-Loss Shield: daily loss limit (${state.dailyLossesCount}/${config.maxLossesPerDay ?? 1}) reached`);
+      return;
+    }
+    if (state.tradesPlacedToday >= config.maxTradesPerDay) {
+      await this.stopWithStatus(state.strategyId, 'COMPLETED', `⛔ Max daily trades (${config.maxTradesPerDay}) completed`);
+      return;
+    }
+    await this.persistLogs(state, true);
   }
 
-  private async monitorPaperTrade(state: StrategyState, kite: any) {
-    if (!state.entryTriggered) return;
+  private async placeBreakoutTrade(
+    strategyId: string,
+    state: StrategyState,
+    client: any,
+    account: any,
+    signal: { side: 'BUY' | 'SELL'; setup: string; entryPrice: number; slPrice: number; riskPts: number },
+  ) {
+    if (!this.running.has(strategyId) || state.entryTriggered || state.isPlacingTrade) return;
+    if (!state.isPaperTrade && getIstHhmm(this.now()) >= 14 * 60 + 45) return;
 
+    state.isPlacingTrade = true;
     try {
-      const orders = await this.prisma.order.findMany({
-        where: { executionId: state.executionId, isPaperTrade: true, status: 'OPEN' }
+      // Strict pre-entry trade cap re-check from DB/broker order book
+      const confirmedTrades = await countTodaysTradesForEntry({
+        prisma: this.prisma,
+        factory: this.factory,
+        strategyId: state.strategyId,
+        brokerAccountId: state.brokerAccountId,
+        isPaper: state.isPaperTrade,
       });
-      if (orders.length === 0) return;
-
-      const symbol = orders[0].symbol;
-      const exchange = orders[0].exchange;
-      const quotes = await kite.getLTP([`${exchange}:${symbol}`]);
-      const ltp = quotes[`${exchange}:${symbol}`]?.last_price;
-      if (!ltp) return;
-
-      state.currentLtp = ltp;
-      const isOption = Boolean(state.optionSymbol && (state.optionSymbol.endsWith('CE') || state.optionSymbol.endsWith('PE')));
-      const isLong = state.entryTriggered === 'LONG' || isOption;
-      const currentQty = Math.abs(state.executedQty || state.config.qty);
-      const currentPnlPoints = isLong ? (ltp - state.entryPrice!) : (state.entryPrice! - ltp);
-      const pnlRs = currentPnlPoints * currentQty;
-      const pnlPct = state.entryPrice ? (currentPnlPoints / state.entryPrice) * 100 : 0;
-      state.currentPnlRs = pnlRs;
-      state.currentPnlPct = pnlPct;
-      state.peakPnlRs = Math.max(state.peakPnlRs || 0, pnlRs);
-
-      const risk = state.initialRiskPoints || Math.max(0.50, Math.abs((state.entryPrice || ltp) - (state.stopLossPrice || ltp)));
-      const breakevenPoints = risk * (state.config.breakevenTriggerR ?? 0.7);
-
-      // Breakeven Trail
-      if (state.config.enableBreakevenTrail !== false && !state.isBreakevenTrailed && currentPnlPoints >= breakevenPoints && state.entryPrice) {
-        state.stopLossPrice = state.entryPrice;
-        state.isBreakevenTrailed = true;
-        this.log(state, `🛡 (Paper Protection) Position hit +${(state.config.breakevenTriggerR ?? 0.7).toFixed(1)}R profit! Trailed SL to COST (₹${state.entryPrice.toFixed(2)}) — Risk-Free!`);
+      if (confirmedTrades === null || confirmedTrades >= state.config.maxTradesPerDay) {
+        this.log(state, `⛔ Pre-entry trade-cap check blocked entry (confirmed: ${confirmedTrades ?? 'UNKNOWN'}/${state.config.maxTradesPerDay}).`);
+        return;
       }
+      state.tradesPlacedToday = confirmedTrades;
 
-      // Dynamic Trailing
-      if (state.config.enableTrailingSl !== false && state.isBreakevenTrailed) {
-        if (isLong) {
-          state.highestPriceReached = Math.max(state.highestPriceReached || ltp, ltp);
-          const trailDist = risk * 0.8;
-          const newSl = this.roundTick(state.highestPriceReached - trailDist);
-          if (newSl > (state.stopLossPrice || 0)) {
-            state.stopLossPrice = newSl;
-            this.log(state, `📈 (Paper Trailing) High ₹${state.highestPriceReached.toFixed(2)}. Trailed SL to ₹${newSl.toFixed(2)}`);
+      const { config } = state;
+      const isIndex = this.isIndexConfig(config);
+      let capital = Number((config as any).maxCapital || 0);
+      if (capital <= 0 && client && !state.isPaperTrade) {
+        try {
+          const m = await (client['kite']?.getMargins ? client['kite'].getMargins() : client.getMargins?.());
+          const cash = m?.equity?.available?.live_balance ?? m?.equity?.available?.cash ?? m?.equity?.net;
+          if (cash && Number(cash) > 0) capital = Number(cash);
+        } catch {}
+      }
+      if (capital <= 0) capital = 25_000;
+
+      const rr = config.riskRewardRatio ?? 2.0;
+
+      if (isIndex) {
+        const idxRoot = this.resolveIndexRoot(config.symbol);
+        if (!state.isPaperTrade) {
+          const holder = symbolHeldByOther(state.strategyId, state.brokerAccountId, idxRoot);
+          if (holder) {
+            this.log(state, `⏭ Skipped ${signal.setup}: ${idxRoot} already held by ${holder}`);
+            return;
           }
         }
-      }
-
-      const isHitSL = isLong ? (ltp <= (state.stopLossPrice || 0)) : (ltp >= (state.stopLossPrice || Infinity));
-      const isHitTarget = isLong ? (state.targetPrice && ltp >= state.targetPrice) : (state.targetPrice && ltp <= state.targetPrice);
-
-      if (isHitSL) {
-        this.log(state, `🔴 PAPER SL HIT! ${symbol} at ₹${ltp} | Final P&L: ₹${pnlRs.toFixed(2)}`);
-        await this.exitPosition(state, null, ltp, 'SL');
-      } else if (isHitTarget) {
-        this.log(state, `🟢 PAPER TARGET HIT! ${symbol} at ₹${ltp} | Final P&L: ₹${pnlRs.toFixed(2)}`);
-        await this.exitPosition(state, null, ltp, 'TARGET');
-      }
-    } catch (err: any) {
-      this.logger.error(`Paper monitor error: ${err.message}`);
-    }
-  }
-
-  private async monitorRealTrade(state: StrategyState, client: any) {
-    if (!state.entryTriggered) return;
-
-    try {
-      // 1. If entry order has not yet filled, check entry order status
-      if (!state.entryFilled && state.entryOrderId) {
-        const entryOrder = await client.getOrder(state.entryOrderId);
-        if (entryOrder.status === 'COMPLETE') {
-          state.entryFilled = true;
-          const fillPrice = Number(entryOrder.average_price) || Number(entryOrder.price) || state.entryPrice!;
-          state.entryPrice = fillPrice;
-          this.log(state, `🛒 Entry Order FILLED at ₹${fillPrice.toFixed(2)}. Arming Server Stop Loss order at Zerodha...`);
-          await this.prisma.order.updateMany({
-            where: { executionId: state.executionId, brokerOrderId: state.entryOrderId },
-            data: { status: 'COMPLETE', price: fillPrice }
-          });
-
-          // Arm server-side Stop Loss on Zerodha
-          const { config, executionId } = state;
-          const account = await this.prisma.brokerAccount.findUnique({ where: { id: state.brokerAccountId } });
-          const symbol = state.optionSymbol || state.futureSymbol || state.config.symbol;
-          const exchange = state.optionSymbol ? (symbol.startsWith('SENSEX') ? 'BFO' : 'NFO') : (state.futureExchange || state.config.exchange);
-          const isOption = !!state.optionSymbol;
-          const isLong = isOption || state.entryTriggered === 'LONG';
-          const exitSide = isLong ? 'SELL' : 'BUY';
-          const symTickSize = isOption ? 0.05 : getInstrumentTickSize(symbol, fillPrice);
-          const sl = state.stopLossPrice!;
-          const triggerPrice = this.roundTick(sl, symTickSize);
-          const limitPrice = this.roundTick(isLong ? triggerPrice - symTickSize * 3 : triggerPrice + symTickSize * 3, symTickSize);
-          const qty = state.executedQty || config.qty;
-
-          const slId = await this.placeOrder(state, {
-            symbol,
-            exchange,
-            side: exitSide,
-            orderType: 'SL',
-            product: config.product ?? 'MIS',
-            qty,
-            price: limitPrice,
-            triggerPrice,
-            intent: 'PROTECTIVE'
-          }).catch((e: any) => {
-            this.log(state, `❌ SL Order Failed: ${e.message}`);
-            return 'FAILED';
-          });
-          state.slOrderId = slId;
-          state.lastBrokerSlTrigger = triggerPrice;
-          state.lastBrokerSlModifyTime = Date.now();
-
-          await this.trackOrder(state, account, executionId, {
-            symbol,
-            exchange,
-            side: exitSide,
-            orderType: 'SL',
-            product: config.product,
-            qty,
-            price: limitPrice,
-            triggerPrice
-          }, slId, state.executionId);
-
-          this.log(state, `🛡 Server Stop Loss Armed at Zerodha (${qty} qty): Trigger ₹${triggerPrice.toFixed(2)}, Limit ₹${limitPrice.toFixed(2)} | OrderId: ${slId}. Target 1 (₹${state.targetPrice?.toFixed(2)}) will activate Uncapped Momentum Trailing.`);
+        const optType = signal.side === 'BUY' ? 'CE' : 'PE';
+        const opt = await this.findOptionSymbol(client, state, signal.entryPrice, optType);
+        if (!opt) {
+          this.log(state, `⏭ Skipped ${signal.setup} (${optType}): no eligible option contract found.`);
           return;
-        } else if (entryOrder.status === 'REJECTED' || entryOrder.status === 'CANCELLED') {
-          this.log(state, `❌ Entry order was ${entryOrder.status}. Reason: ${entryOrder.status_message || 'N/A'}`);
-          await this.prisma.order.updateMany({
-            where: { executionId: state.executionId, brokerOrderId: state.entryOrderId },
-            data: { status: entryOrder.status }
-          });
-          state.entryTriggered = null;
-          state.entryOrderId = null;
-          this.stopRealtimeMonitor(state);
+        }
+        const quoteKey = `${opt.exchange}:${opt.symbol}`;
+        const bidAsk = await this.fetchBidAsk(state, client, quoteKey);
+        const ltp = bidAsk?.ask ?? bidAsk?.ltp ?? 0;
+        if (!(ltp > 0)) {
+          this.log(state, `⏭ Skipped ${opt.symbol}: option quote unavailable.`);
+          return;
+        }
+
+        const sizing = computeOptionRiskAndSizing({
+          optionEntry: ltp,
+          underlyingRiskPts: signal.riskPts,
+          moneyness: config.moneyness === 'ATM' ? 'ATM' : 'ITM',
+          lotSize: opt.lotSize,
+          tickSize: opt.tickSize,
+          requestedLots: config.lots ?? 1,
+          stopLossRs: config.stopLossRs,
+          riskRewardRatio: rr,
+          capital,
+        });
+        if (!sizing.passed) {
+          this.log(state, `⏭ Skipped ${opt.symbol}: ${sizing.reason}`);
+          return;
+        }
+
+        // 5-level depth & spread gate when full-mode quotes are streaming
+        const fq = this.tickerService.getFullQuote(state.brokerAccountId, quoteKey);
+        if (fq && fq.bestBid != null && fq.bestAsk != null) {
+          const depthCheck = evaluateOptionExecutionGate(
+            {
+              symbol: opt.symbol,
+              strike: 0,
+              optionType: optType,
+              ltp: fq.ltp,
+              oi: fq.oi,
+              baselineOi: fq.oi,
+              volume: fq.volume,
+              bestBid: fq.bestBid,
+              bestAsk: fq.bestAsk,
+              spread: fq.spread,
+              askDepth3Qty: fq.askDepth3Qty,
+              bidDepth3Qty: fq.bidDepth3Qty,
+              imb5: fq.imb5,
+              receivedAt: fq.receivedAt,
+            },
+            {
+              orderQty: sizing.qty,
+              maxSpreadPts: opt.exchange === 'BFO' ? 1.75 : 0.5,
+              minPremium: config.minPremium,
+              maxPremium: config.maxPremium,
+              nowMs: this.now().getTime(),
+            },
+          );
+          if (!depthCheck.passed) {
+            this.log(state, `⏭ Skipped ${opt.symbol} — ${depthCheck.reason}`);
+            return;
+          }
+        }
+
+        state.optionLotSize = opt.lotSize;
+        state.optionTickSize = opt.tickSize;
+        state.config.qty = sizing.qty;
+        state.config.lots = sizing.lots;
+        state.initialRiskPoints = sizing.slPts;
+        state.setupName = signal.setup;
+        this.log(state, `⚖ ${sizing.reason} (Capital: ₹${capital.toLocaleString('en-IN')})`);
+
+        await this.executeOrders(strategyId, state, client, account, opt.symbol, opt.exchange, 'BUY', ltp, sizing.slPrice, sizing.targetPrice, bidAsk);
+        return;
+      }
+
+      // Equity mode
+      const eqSym = state.futureSymbol || config.symbol;
+      const eqExch = state.futureExchange || config.exchange;
+      if (!state.isPaperTrade) {
+        const holder = symbolHeldByOther(state.strategyId, state.brokerAccountId, eqSym);
+        if (holder) {
+          this.log(state, `⏭ Skipped ${eqSym}: held by ${holder}`);
           return;
         }
       }
-    } catch (err: any) {
-      this.logger.error(`Real trade monitor error: ${err.message}`);
+      const bidAsk = await this.fetchBidAsk(state, client, `${eqExch}:${eqSym}`);
+      const entryPx = bidAsk ? (signal.side === 'BUY' ? bidAsk.ask : bidAsk.bid) : signal.entryPrice;
+      const tick = getInstrumentTickSize(eqSym, entryPx);
+      const { minRisk, maxRisk } = underlyingRiskBounds(entryPx, false);
+      const clampedRisk = Math.max(minRisk, Math.min(maxRisk, signal.riskPts));
+      const sl = roundToInstrumentTick(signal.side === 'BUY' ? entryPx - clampedRisk : entryPx + clampedRisk, tick);
+      const tgt = roundToInstrumentTick(signal.side === 'BUY' ? entryPx + clampedRisk * rr : entryPx - clampedRisk * rr, tick);
+      const maxLoss = config.stopLossRs > 0 ? config.stopLossRs : 500;
+      const qty = Math.max(1, Math.min(Math.floor(maxLoss / clampedRisk), Math.floor((capital * 0.5 * 5) / entryPx)));
+      state.config.qty = qty;
+      state.optionTickSize = tick;
+      state.initialRiskPoints = clampedRisk;
+      state.setupName = signal.setup;
+
+      await this.executeOrders(strategyId, state, client, account, eqSym, eqExch, signal.side, entryPx, sl, tgt, bidAsk);
+    } finally {
+      state.isPlacingTrade = false;
     }
   }
 
-  private async closePaperTrade(state: StrategyState, reason: string, price: number) {
-    await this.exitPosition(state, null, price, reason === 'TARGET_HIT' ? 'TARGET' : 'SL');
+  private async executeOrders(
+    strategyId: string,
+    state: StrategyState,
+    client: any,
+    account: any,
+    symbol: string,
+    exchange: string,
+    side: 'BUY' | 'SELL',
+    entry: number,
+    sl: number,
+    tgt: number,
+    bidAsk: { bid: number; ask: number; ltp: number } | null,
+  ) {
+    const { config, executionId } = state;
+    const isOption = exchange === 'NFO' || exchange === 'BFO' || symbol.endsWith('CE') || symbol.endsWith('PE');
+    const tick = isOption ? state.optionTickSize : getInstrumentTickSize(symbol, entry);
+    const product: 'MIS' | 'NRML' = config.product === 'NRML' ? 'NRML' : 'MIS';
+    state.activeProduct = product;
+
+    // Spread guard + marketable LIMIT collar
+    let limitPrice = roundToInstrumentTick(side === 'BUY' ? entry * 1.0025 : entry * 0.9975, tick);
+    if (bidAsk && bidAsk.bid > 0 && bidAsk.ask > 0) {
+      const check = computeBreakoutLimitEntry(bidAsk, side, tick, isOption ? 1.5 : 0.15, isOption ? 0.25 : 0.08);
+      if (check?.tooWide) {
+        this.log(state, `⏭ Skipped ${symbol}: wide bid-ask spread (${check.spreadPct.toFixed(2)}%)`);
+        return;
+      }
+      if (check) limitPrice = check.limitPrice;
+    }
+
+    if (state.isPaperTrade) {
+      const entryId = `PAPER_ENTRY_${Date.now().toString(36).toUpperCase()}`;
+      const slId = `PAPER_SL_${Date.now().toString(36).toUpperCase()}`;
+      const exitSide: 'BUY' | 'SELL' = side === 'BUY' ? 'SELL' : 'BUY';
+
+      this.armPositionState(state, symbol, isOption, side, entry, sl, tgt, config.qty, entryId, slId, null, true);
+      await this.trackOrder(state, account, executionId, { symbol, exchange, side, orderType: 'LIMIT', product, qty: config.qty, price: entry }, entryId, strategyId);
+      await this.trackOrder(state, account, executionId, { symbol, exchange, side: exitSide, orderType: 'SL', product, qty: config.qty, price: sl, triggerPrice: sl }, slId, strategyId);
+      this.log(state, `✅ [PAPER] Entered ${symbol} ${side} ${config.qty} qty @ ₹${entry.toFixed(2)} | SL: ₹${sl.toFixed(2)} | Tgt: ₹${tgt.toFixed(2)}`);
+      logSignal('ENTRY', state.strategyId, { symbol, side, qty: config.qty, entryPrice: entry, slPrice: sl, targetPrice: tgt, setup: state.setupName });
+      await this.startRealtimeMonitor(state, client);
+      return;
+    }
+
+    // LIVE ORDER EXECUTION
+    if (!this.running.has(strategyId)) return;
+    const entryId = await this.placeOrder(state, {
+      symbol,
+      exchange,
+      side,
+      orderType: 'LIMIT',
+      product,
+      qty: config.qty,
+      price: limitPrice,
+      intent: 'ENTRY',
+    });
+    await this.trackOrder(state, account, executionId, { symbol, exchange, side, orderType: 'LIMIT', product, qty: config.qty, price: limitPrice }, entryId, strategyId);
+    this.log(state, `📋 Live Entry Order placed (LIMIT @ ₹${limitPrice.toFixed(2)}): ${entryId}`);
+
+    const fill = await this.waitForOrderFill(client, entryId, ENTRY_FILL_WAIT_MS);
+    if (!fill.filled && fill.filledQty <= 0) {
+      await safeCancelPendingOrders(client?.['kite'], client, [entryId], this.logger);
+      await new Promise((r) => setTimeout(r, 400));
+      const postCancel = await this.readOrderOnce(client, entryId);
+      if (!postCancel || postCancel.filledQty <= 0) {
+        this.log(state, `⚠️ Entry LIMIT ${entryId} did not fill (${fill.status}). Cancelled cleanly — no chase.`);
+        return;
+      }
+      fill.filledQty = postCancel.filledQty;
+      fill.avgPrice = postCancel.avgPrice || limitPrice;
+    }
+
+    const executedQty = fill.filledQty > 0 ? fill.filledQty : config.qty;
+    const actualEntry = fill.avgPrice > 0 ? fill.avgPrice : entry;
+    const isLong = side === 'BUY';
+    const exitSide: 'BUY' | 'SELL' = isLong ? 'SELL' : 'BUY';
+
+    let finalSl = sl;
+    let finalTgt = tgt;
+    if (config.exitExactAtTarget && executedQty > 0) {
+      const tgtPts = (config.targetRs || 500) / executedQty;
+      const slPts = (config.stopLossRs || 500) / executedQty;
+      finalSl = roundToInstrumentTick(isLong ? actualEntry - slPts : actualEntry + slPts, tick);
+      finalTgt = roundToInstrumentTick(isLong ? actualEntry + tgtPts : actualEntry - tgtPts, tick);
+    } else {
+      const risk = Math.max(tick * 4, Math.abs(actualEntry - sl));
+      state.initialRiskPoints = risk;
+      finalSl = roundToInstrumentTick(isLong ? actualEntry - risk : actualEntry + risk, tick);
+      finalTgt = roundToInstrumentTick(isLong ? actualEntry + risk * (config.riskRewardRatio ?? 2.0) : actualEntry - risk * (config.riskRewardRatio ?? 2.0), tick);
+    }
+
+    const trig = roundToInstrumentTick(finalSl, tick);
+    const slLim = roundToInstrumentTick(isLong ? trig - tick * 4 : trig + tick * 4, tick);
+    const placeSl = () =>
+      this.placeOrder(state, {
+        symbol,
+        exchange,
+        side: exitSide,
+        orderType: 'SL',
+        product,
+        qty: executedQty,
+        triggerPrice: trig,
+        price: slLim,
+        intent: 'PROTECTIVE',
+      });
+
+    let slId = '';
+    try {
+      slId = await placeSl();
+    } catch {
+      await new Promise((r) => setTimeout(r, 400));
+      slId = await placeSl().catch(() => '');
+    }
+
+    this.armPositionState(state, symbol, isOption, side, actualEntry, trig, finalTgt, executedQty, entryId, slId || null, null, true);
+
+    if (!slId) {
+      this.log(state, `🚨 Protective SL placement failed — flattening ${symbol} immediately for capital safety.`);
+      await this.exitPosition(state, client, actualEntry, 'FORCE_CLOSE');
+      return;
+    }
+
+    state.lastBrokerSlTrigger = trig;
+    state.lastBrokerSlModifyTime = Date.now();
+    await this.trackOrder(state, account, executionId, { symbol, exchange, side: exitSide, orderType: 'SL', product, qty: executedQty, price: slLim, triggerPrice: trig }, slId, strategyId);
+
+    if (config.exitExactAtTarget) {
+      const tgtId = await this.placeOrder(state, {
+        symbol,
+        exchange,
+        side: exitSide,
+        orderType: 'LIMIT',
+        product,
+        qty: executedQty,
+        price: finalTgt,
+        intent: 'EXIT',
+      }).catch(() => '');
+      if (tgtId) {
+        state.targetOrderId = tgtId;
+        await this.trackOrder(state, account, executionId, { symbol, exchange, side: exitSide, orderType: 'LIMIT', product, qty: executedQty, price: finalTgt }, tgtId, strategyId);
+      }
+    }
+
+    this.log(state, `✅ [LIVE] Filled ${symbol} ${side} ${executedQty} qty @ ₹${actualEntry.toFixed(2)} | Server SL ₹${trig.toFixed(2)} [${slId}] | Tgt ₹${finalTgt.toFixed(2)}`);
+    logSignal('ENTRY', state.strategyId, { symbol, side, qty: executedQty, entryPrice: actualEntry, slPrice: trig, targetPrice: finalTgt, setup: state.setupName });
+    await this.startRealtimeMonitor(state, client);
   }
 
-  private async closePaperTradeHistorical(state: StrategyState, reason: string, price: number, timestamp: Date) {
-    await this.prisma.order.updateMany({
-      where: { executionId: state.executionId, isPaperTrade: true, status: 'OPEN' },
-      data: { status: 'COMPLETE', price }
-    });
-    this.log(state, `🏁 (Catch-up) Paper trade closed (${reason}) at ₹${price.toFixed(2)}`);
-    state.entryTriggered = null;
-    state.entryPrice = null;
-    state.setupTimestamp = null;
+  private armPositionState(
+    state: StrategyState,
+    symbol: string,
+    isOption: boolean,
+    side: 'BUY' | 'SELL',
+    entry: number,
+    sl: number,
+    tgt: number,
+    qty: number,
+    entryOrderId: string | null,
+    slOrderId: string | null,
+    targetOrderId: string | null,
+    entryFilled: boolean,
+  ) {
+    state.entryTriggered = side === 'BUY' ? 'LONG' : 'SHORT';
+    state.optionSymbol = isOption ? symbol : null;
+    state.signalSide = isOption ? (symbol.endsWith('PE') ? 'PE' : 'CE') : null;
+    state.entryPrice = entry;
+    state.stopLossPrice = sl;
+    state.initialSlPrice = sl;
+    state.targetPrice = tgt;
+    state.executedQty = qty;
+    state.entryOrderId = entryOrderId;
+    state.slOrderId = slOrderId;
+    state.targetOrderId = targetOrderId;
+    state.entryFilled = entryFilled;
+    state.currentLtp = entry;
+    state.currentPnlRs = 0;
+    state.currentPnlPct = 0;
+    state.peakPnlRs = 0;
+    state.highestPriceReached = entry;
+    state.lowestPriceReached = entry;
+    state.tradesPlacedToday += 1;
+    state.setupTimestamp = this.now().getTime();
     state.isBreakevenTrailed = false;
-    this.stopRealtimeMonitor(state);
+    state.isProfitLockTrailed = false;
+    state.isDynamicTrailingActive = false;
+    state.isPartialBooked = false;
+    state.slBreachAt = null;
+  }
+
+  private async waitForOrderFill(
+    client: any,
+    orderId: string,
+    timeoutMs: number,
+  ): Promise<{ filled: boolean; status: string; filledQty: number; avgPrice: number }> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const ord = await this.readOrderOnce(client, orderId);
+      if (ord) {
+        if (ord.status === 'COMPLETE') return { filled: true, ...ord };
+        if (ord.status === 'REJECTED' || ord.status === 'CANCELLED') return { filled: false, ...ord };
+      }
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    const last = await this.readOrderOnce(client, orderId);
+    return last ? { filled: last.status === 'COMPLETE', ...last } : { filled: false, status: 'TIMEOUT', filledQty: 0, avgPrice: 0 };
+  }
+
+  private async readOrderOnce(client: any, orderId: string): Promise<{ status: string; filledQty: number; avgPrice: number } | null> {
+    try {
+      const ord = await client.getOrder(orderId);
+      const status = String(ord?.status || '').toUpperCase();
+      return {
+        status,
+        filledQty: Number(ord?.filledQty ?? ord?.filled_quantity ?? 0) || 0,
+        avgPrice: Number(ord?.avgPrice ?? ord?.average_price ?? ord?.price ?? 0) || 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchBidAsk(
+    state: StrategyState,
+    client: any,
+    key: string,
+  ): Promise<{ bid: number; ask: number; ltp: number } | null> {
+    const fq = this.tickerService.getFullQuote(state.brokerAccountId, key);
+    if (fq && fq.ltp > 0 && this.now().getTime() - fq.receivedAt <= 5_000 && fq.bestBid && fq.bestAsk) {
+      return { bid: fq.bestBid, ask: fq.bestAsk, ltp: fq.ltp };
+    }
+    try {
+      const kite = client?.['kite'] || client;
+      const qPromise = kite.getQuote ? kite.getQuote([key]) : kite.getLTP([key]);
+      const res: any = await Promise.race([
+        qPromise,
+        new Promise((_, rej) => setTimeout(() => rej(new Error('quote timeout')), ENTRY_QUOTE_TIMEOUT_MS)),
+      ]);
+      const row = res?.[key];
+      const ltp = Number(row?.last_price || 0);
+      const bid = Number(row?.depth?.buy?.[0]?.price || ltp);
+      const ask = Number(row?.depth?.sell?.[0]?.price || ltp);
+      if (ltp > 0) return { bid: bid > 0 ? bid : ltp, ask: ask > 0 ? ask : ltp, ltp };
+    } catch {}
+    return null;
+  }
+
+  private async findOptionSymbol(
+    client: any,
+    state: StrategyState,
+    spotPrice: number,
+    type: 'CE' | 'PE',
+  ): Promise<{ symbol: string; exchange: string; lotSize: number; tickSize: number } | null> {
+    const { config } = state;
+    const clean = config.symbol.toUpperCase().replace(/:NSE|:BSE|:NFO|:BFO/g, '').trim();
+    const underlying = clean.includes('BANKNIFTY')
+      ? 'BANKNIFTY'
+      : clean.includes('SENSEX')
+        ? 'SENSEX'
+        : clean.includes('FINNIFTY')
+          ? 'FINNIFTY'
+          : clean.includes('MIDCPNIFTY')
+            ? 'MIDCPNIFTY'
+            : 'NIFTY';
+
+    const exchange = underlying === 'SENSEX' ? 'BFO' : 'NFO';
+    const segment = underlying === 'SENSEX' ? 'BFO-OPT' : 'NFO-OPT';
+    const instruments = await withKiteRetry<any[]>(() => client.getInstruments(exchange), 2);
+    const options = instruments.filter((i: any) => i.name === underlying && i.instrument_type === type && i.segment === segment);
+    if (options.length === 0) return null;
+
+    const todayStr = getIstDateStr(this.now());
+    const expiries = Array.from(new Set(options.map((i: any) => this.getExpiryStr(i.expiry))))
+      .filter((e) => e !== '' && e >= todayStr)
+      .sort();
+    if (expiries.length === 0) return null;
+
+    let chosenExpiry = expiries[0];
+    if (!config.allowExpiryDay && chosenExpiry === todayStr && expiries.length > 1) {
+      chosenExpiry = expiries[1];
+      this.log(state, `📅 Skipping 0-DTE expiry ${todayStr}; selecting next expiry ${chosenExpiry}.`);
+    }
+
+    const chain = options.filter((i: any) => this.getExpiryStr(i.expiry) === chosenExpiry);
+    const step = ['NIFTY', 'FINNIFTY'].includes(underlying) ? 50 : underlying === 'MIDCPNIFTY' ? 25 : 100;
+    const atmStrike = Math.round(spotPrice / step) * step;
+    const moneyness = config.moneyness === 'ATM' ? 'ATM' : 'ITM';
+    const preferredStrike = moneyness === 'ITM' ? (type === 'CE' ? atmStrike - step : atmStrike + step) : atmStrike;
+
+    const wrap = (opt: any) => ({
+      symbol: opt.tradingsymbol,
+      exchange,
+      lotSize: Math.max(1, Number(opt.lot_size || this.getLotSizeForUnderlying(underlying))),
+      tickSize: Number(opt.tick_size || 0.05),
+    });
+
+    const preferred = chain.find((i: any) => Number(i.strike) === preferredStrike) || chain.find((i: any) => Number(i.strike) === atmStrike);
+
+    if (config.minPremium && config.maxPremium) {
+      // Order candidates around preferred ITM/ATM strike rather than jumping OTM first
+      const candidateStrikes = [
+        preferredStrike,
+        atmStrike,
+        type === 'CE' ? atmStrike - 2 * step : atmStrike + 2 * step,
+        type === 'CE' ? atmStrike + step : atmStrike - step,
+        type === 'CE' ? atmStrike - 3 * step : atmStrike + 3 * step,
+      ];
+      const candidates = candidateStrikes
+        .map((s) => chain.find((i: any) => Number(i.strike) === s))
+        .filter(Boolean);
+      if (candidates.length > 0) {
+        const quotes = await withKiteRetry<Record<string, any>>(
+          () => client['kite'].getLTP(candidates.map((c: any) => `${exchange}:${c.tradingsymbol}`)),
+          2,
+        ).catch(() => ({} as Record<string, any>));
+        for (const opt of candidates) {
+          const ltp = quotes[`${exchange}:${opt.tradingsymbol}`]?.last_price;
+          if (ltp && ltp >= config.minPremium && ltp <= config.maxPremium) return wrap(opt);
+        }
+      }
+    }
+
+    if (preferred) return wrap(preferred);
+    return chain[0] ? wrap(chain[0]) : null;
+  }
+
+  private async ensureSignalSymbol(state: StrategyState, client: any) {
+    if (state.futureSymbol) return;
+    const { config } = state;
+    if (this.isIndexConfig(config)) {
+      const res = await this.findFutureSymbol(client, config.symbol);
+      state.futureSymbol = res.symbol;
+      state.futureExchange = res.exchange;
+      this.log(state, `🔎 Resolved Signal Future: ${state.futureExchange}:${state.futureSymbol}`);
+    } else if (config.symbol === 'AUTO') {
+      const pick = await autoSelectStock(client['kite'], config.targetRs, config.stopLossRs, this.logger);
+      state.futureSymbol = pick.symbol;
+      state.futureExchange = pick.exchange;
+      state.config.qty = pick.qty;
+      this.log(state, `🎯 Auto-Selected Stock: ${state.futureExchange}:${state.futureSymbol} (Qty: ${state.config.qty})`);
+    } else {
+      state.futureSymbol = config.symbol;
+      state.futureExchange = config.exchange;
+    }
+  }
+
+  private isIndexConfig(config: Breakout15MinConfig): boolean {
+    const clean = (config.symbol || '').toUpperCase().replace(/:NSE|:BSE|:NFO|:BFO/g, '').trim();
+    return (
+      (config.instrumentType as string) === 'INDEX' ||
+      (config.instrumentType as string) === 'OPTION' ||
+      clean.includes('NIFTY') ||
+      clean.includes('SENSEX')
+    );
+  }
+
+  private resolveIndexRoot(symbol: string): string {
+    const clean = (symbol || '').toUpperCase().replace(/:NSE|:BSE|:NFO|:BFO/g, '').trim();
+    if (clean.includes('BANKNIFTY')) return 'BANKNIFTY';
+    if (clean.includes('SENSEX')) return 'SENSEX';
+    if (clean.includes('FINNIFTY')) return 'FINNIFTY';
+    if (clean.includes('MIDCPNIFTY')) return 'MIDCPNIFTY';
+    return 'NIFTY';
+  }
+
+  private resolveEntryTimeframe(tf?: '1min' | '3min' | '5min'): { interval: string; minutes: number } {
+    if (tf === '1min') return { interval: 'minute', minutes: 1 };
+    if (tf === '3min') return { interval: '3minute', minutes: 3 };
+    return { interval: '5minute', minutes: 5 };
+  }
+
+  private activeExchange(state: StrategyState, symbol: string): string {
+    if (state.optionSymbol) return symbol.startsWith('SENSEX') ? 'BFO' : 'NFO';
+    return state.futureExchange || state.config.exchange;
+  }
+
+  private positionMatch(state: StrategyState) {
+    return {
+      exchange: this.activeExchange(state, state.optionSymbol || state.futureSymbol || state.config.symbol),
+      product: state.activeProduct,
+    };
+  }
+
+  private async cancelBrokerOrderSafe(client: any, orderId: string | null) {
+    if (!orderId || orderId.startsWith('PAPER_') || orderId === 'FAILED') return;
+    await client?.cancelOrder?.(orderId).catch(() => {});
   }
 
   private async checkMarketTrendAlignment(client: any, trend: 'BUY' | 'SELL'): Promise<{ isAligned: boolean; reason?: string }> {
     try {
       const kite = client?.['kite'] || client;
-      if (!kite || !kite.getQuote) return { isAligned: true };
+      if (!kite?.getQuote) return { isAligned: true };
       const quotes = await kite.getQuote(['NSE:NIFTY 50']).catch(() => null);
       const nifty = quotes?.['NSE:NIFTY 50'];
       if (!nifty?.last_price || !nifty?.ohlc?.open) return { isAligned: true };
-
-      const ltp = nifty.last_price;
-      const open = nifty.ohlc.open;
-      const changePct = ((ltp - open) / open) * 100;
-
-      if (trend === 'BUY' && changePct < -0.30) {
-        return {
-          isAligned: false,
-          reason: `NIFTY 50 is in sharp decline (${changePct.toFixed(2)}% from Open: ₹${open.toFixed(1)} -> ₹${ltp.toFixed(1)})`
-        };
-      }
-      if (trend === 'SELL' && changePct > 0.30) {
-        return {
-          isAligned: false,
-          reason: `NIFTY 50 is in strong bull rally (${changePct.toFixed(2)}% from Open: ₹${open.toFixed(1)} -> ₹${ltp.toFixed(1)})`
-        };
-      }
+      const pct = ((nifty.last_price - nifty.ohlc.open) / nifty.ohlc.open) * 100;
+      if (trend === 'BUY' && pct < -0.35) return { isAligned: false, reason: `NIFTY 50 down ${pct.toFixed(2)}%` };
+      if (trend === 'SELL' && pct > 0.35) return { isAligned: false, reason: `NIFTY 50 up +${pct.toFixed(2)}%` };
       return { isAligned: true };
     } catch {
       return { isAligned: true };
@@ -2462,738 +2013,152 @@ export class Breakout15MinEngine {
   }
 
   private getLotSizeForUnderlying(underlying: string): number {
-    const upper = (underlying || '').toUpperCase().trim();
-    if (upper.includes('BANKNIFTY')) return 30;
-    if (upper.includes('FINNIFTY')) return 65;
-    if (upper.includes('MIDCPNIFTY')) return 120;
-    if (upper.includes('SENSEX')) return 20;
-    return 65; // Nifty default
+    const u = (underlying || '').toUpperCase().trim();
+    if (u.includes('BANKNIFTY')) return 30;
+    if (u.includes('FINNIFTY')) return 65;
+    if (u.includes('MIDCPNIFTY')) return 120;
+    if (u.includes('SENSEX')) return 20;
+    return 65;
   }
 
   private async findFutureSymbol(client: any, baseSymbol: string): Promise<{ symbol: string; exchange: string }> {
-    const upperSymbol = baseSymbol.toUpperCase().trim();
-    const cleanSymbol = upperSymbol.replace(/:NSE|:BSE|:NFO|:BFO/g, '').trim();
-    const isSensex = cleanSymbol.includes('SENSEX');
+    const clean = baseSymbol.toUpperCase().replace(/:NSE|:BSE|:NFO|:BFO/g, '').trim();
+    const isSensex = clean.includes('SENSEX');
     const exchange = isSensex ? 'BFO' : 'NFO';
     const segment = isSensex ? 'BFO-FUT' : 'NFO-FUT';
-    let underlying = isSensex ? 'SENSEX' : cleanSymbol.includes('BANK') ? 'BANKNIFTY' : (cleanSymbol.includes('NIFTY 50') || cleanSymbol.includes('NIFTY') || cleanSymbol === 'NIFTY') ? 'NIFTY' : cleanSymbol.includes('FIN') ? 'FINNIFTY' : cleanSymbol.includes('MID') ? 'MIDCPNIFTY' : cleanSymbol;
+    const underlying = isSensex
+      ? 'SENSEX'
+      : clean.includes('BANK')
+        ? 'BANKNIFTY'
+        : clean.includes('FIN')
+          ? 'FINNIFTY'
+          : clean.includes('MID')
+            ? 'MIDCPNIFTY'
+            : clean.includes('NIFTY')
+              ? 'NIFTY'
+              : clean;
 
-    const instruments = await client.getInstruments(exchange);
+    const instruments = await withKiteRetry<any[]>(() => client.getInstruments(exchange), 2);
     const futures = instruments.filter((i: any) => i.name === underlying && i.instrument_type === 'FUT' && i.segment === segment);
     if (futures.length === 0) throw new Error(`No ${exchange} future for ${baseSymbol}`);
-
-    const todayStr = this.getIstDateStr(new Date());
-    const validFutures = futures.filter((i: any) => {
+    const todayStr = getIstDateStr(this.now());
+    const valid = futures.filter((i: any) => {
       const exp = this.getExpiryStr(i.expiry);
       return exp !== '' && exp >= todayStr;
     });
-    const targetFutures = validFutures.length > 0 ? validFutures : futures;
-    const sorted = targetFutures.sort((a: any, b: any) => new Date(a.expiry).getTime() - new Date(b.expiry).getTime());
-    return { symbol: sorted[0].tradingsymbol, exchange };
+    const list = (valid.length > 0 ? valid : futures).sort((a: any, b: any) => new Date(a.expiry).getTime() - new Date(b.expiry).getTime());
+    return { symbol: list[0].tradingsymbol, exchange };
   }
 
-  private async fetchCandlesForSymbol(client: any, symbol: string, interval: string, now: Date, exchange = 'NFO'): Promise<Candle[]> {
-    const istDateStr = this.getIstDateStr(now);
+  private async fetchCandlesForSymbol(
+    client: any,
+    symbol: string,
+    interval: string,
+    now: Date,
+    exchange = 'NFO',
+    closedOnly = false,
+  ): Promise<Candle[]> {
+    const nowMs = now.getTime();
+    const cacheKey = `${exchange}:${symbol}:${interval}`;
+    const cached = this.candleCache.get(cacheKey);
+    if (cached && nowMs < (closedOnly ? Math.max(cached.expiresAt, cached.closedUntil) : cached.expiresAt)) {
+      return cached.candles;
+    }
+
+    const istDateStr = getIstDateStr(now);
     const from = new Date(`${istDateStr}T09:15:00.000+05:30`);
-    from.setDate(from.getDate() - 5);
-    const data = await client.getHistoricalData(symbol, exchange, interval, from, now);
-    return (data || []).slice(-250).map((c: any) => ({ date: new Date(c.date), open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }));
-  }
-
-  private getIstHhmm(date: Date): number {
-    const utcMs = date.getTime() + (date.getTimezoneOffset() * 60000);
-    const istDate = new Date(utcMs + (330 * 60000));
-    return istDate.getHours() * 60 + istDate.getMinutes();
-  }
-
-  private getIstDateStr(date: Date): string {
-    return IST_DATE_FMT.format(date);
-  }
-
-  private getExpiryStr(expiry: any): string {
-    if (!expiry) return '';
-    if (typeof expiry === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(expiry)) {
-      return expiry;
-    }
-    const d = new Date(expiry);
-    if (isNaN(d.getTime())) return '';
-    return this.getIstDateStr(d);
-  }
-
-  private async placeBreakoutTrade(strategyId: string, state: StrategyState, client: any, account: any, side: 'BUY' | 'SELL', triggerPrice: number, triggerTime?: Date, refLow?: number, refHigh?: number, breakoutCandle?: Candle) {
-    if (!this.running.has(strategyId)) {
-      this.logger.warn(`[ABORT] Strategy ${strategyId} has been stopped. Aborting trade placement.`);
-      return;
-    }
-    if (state.entryTriggered || state.isPlacingTrade) {
-      this.log(state, `⛔ Strategy already has an active open position (${state.entryTriggered}) or order in-flight. Skipping duplicate trade.`);
-      return;
-    }
-    // Live safety: no fresh entries at/after 14:45 IST (not enough room before the 15:05 square-off).
-    if (!state.isPaperTrade && this.getIstHhmm(new Date()) >= 14 * 60 + 45) {
-      this.log(state, `⏱ Late-session guard: no new entries after 14:45 IST. Skipping ${side} signal.`);
-      return;
-    }
-    state.isPlacingTrade = true;
-
+    from.setDate(from.getDate() - 20);
     try {
-      const { config } = state;
-      const kite = client['kite'] || client;
-      let symbol = config.symbol, exchange = config.exchange, finalSide: 'BUY' | 'SELL' = side;
+      const data = await withKiteRetry<any[]>(() => client.getHistoricalData(symbol, exchange, interval, from, now), 2);
+      const candles = (data || []).map((c: any) => ({
+        date: new Date(c.date),
+        open: Number(c.open),
+        high: Number(c.high),
+        low: Number(c.low),
+        close: Number(c.close),
+        volume: Number(c.volume || 0),
+      }));
 
-    const stopLow = refLow ?? state.refLow;
-    const stopHigh = refHigh ?? state.refHigh;
-
-    const upper = config.symbol.toUpperCase().trim();
-    const clean = upper.replace(/:NSE|:BSE|:NFO|:BFO/g, '').trim();
-    const isIndex = (config.instrumentType as string) === 'INDEX' || (config.instrumentType as string) === 'OPTION' || clean.includes('NIFTY') || clean.includes('SENSEX') || clean.includes('BANKNIFTY') || clean.includes('FINNIFTY') || clean.includes('MIDCPNIFTY');
-    const dynamicAtr = state.dynamicAtr || (Math.abs((stopHigh || 0) - (stopLow || 0)) * 0.5) || 20;
-    const rr = config.riskRewardRatio ?? 2.0;
-
-    // ─── Query Live Zerodha Available Capital & Dynamic Margin Sizing ───────
-    let capital = (config as any).maxCapital;
-    if (!capital || capital <= 0) {
-      if (client && !state.isPaperTrade && !triggerTime) {
-        try {
-          const liveMargins = await (kite.getMargins ? kite.getMargins() : client.getMargins?.()).catch(() => null);
-          const liveCash = liveMargins?.equity?.available?.live_balance
-            ?? liveMargins?.equity?.available?.cash
-            ?? liveMargins?.equity?.net
-            ?? liveMargins?.available?.live_balance
-            ?? liveMargins?.available?.cash
-            ?? liveMargins?.net;
-          if (liveCash && liveCash > 0) {
-            capital = Number(liveCash);
-            this.log(state, `💰 Live Zerodha Equity Margin detected: ₹${capital.toLocaleString('en-IN')}`);
-          }
-        } catch { }
-      }
-    }
-    if (!capital || capital <= 0) capital = 15000;
-
-    if (isIndex) {
-      try {
-        const optionType = side === 'BUY' ? 'CE' : 'PE';
-        const optSym = await this.findOptionSymbol(client, state, triggerPrice, optionType, triggerTime);
-        if (optSym) {
-          symbol = optSym;
-          exchange = optSym.startsWith('SENSEX') ? 'BFO' : 'NFO';
-          finalSide = 'BUY';
-          let ltp: number | null = null;
-          if (triggerTime) {
-            ltp = await this.getHistoricalOptionPrice(client, symbol, exchange, triggerTime);
-            if (ltp !== null) {
-              this.log(state, `💡 Selected Option Historical Price: ₹${ltp.toFixed(2)} (Underlying: ₹${triggerPrice.toFixed(2)}) at ${this.formatTime(triggerTime)}`);
-            } else {
-              this.log(state, `⚠ Could not fetch historical option price for ${symbol} at ${this.formatTime(triggerTime)}. Using current LTP.`);
-              const quotes = await kite.getLTP([`${exchange}:${symbol}`]);
-              ltp = quotes[`${exchange}:${symbol}`]?.last_price;
-            }
-          } else {
-            const quotes = await kite.getLTP([`${exchange}:${symbol}`]);
-            ltp = quotes[`${exchange}:${symbol}`]?.last_price;
-            if (ltp) {
-              this.log(state, `💡 Selected Option LTP: ₹${ltp.toFixed(2)} (Underlying: ₹${triggerPrice.toFixed(2)})`);
-            }
-          }
-
-          if (ltp) {
-            const entry = this.roundTick(ltp);
-            // Option Dynamic Risk (Default to 12% of premium or stopLossRs)
-            let optionRisk = config.enableDynamicAtr !== false
-              ? this.roundTick(Math.max(2.0, entry * 0.12))
-              : this.roundTick(Math.max(2.0, config.stopLossRs ? (config.stopLossRs / config.qty) : (entry * 0.15)));
-
-            // Structural Candle / Sweep SL for Option Buying (Tied to underlying sweep extreme + Delta)
-            if (config.useStructuralCandleSl !== false && (breakoutCandle || state.isTrapTrade)) {
-              const sweepExtreme = side === 'BUY'
-                ? (state.isTrapTrade && state.sweptLowPrice ? state.sweptLowPrice : breakoutCandle?.low || triggerPrice)
-                : (state.isTrapTrade && state.sweptHighPrice ? state.sweptHighPrice : breakoutCandle?.high || triggerPrice);
-              const underlyingRisk = side === 'BUY'
-                ? Math.max(10, triggerPrice - sweepExtreme)
-                : Math.max(10, sweepExtreme - triggerPrice);
-              const deltaRisk = this.roundTick(Math.max(6.0, Math.min(entry * 0.15, underlyingRisk * 0.52)));
-              optionRisk = deltaRisk;
-              this.log(state, `🛡 ${state.isTrapTrade ? '⚡ Liquidity Sweep Trap SL' : 'Structural Candle SL'} for Option: Underlying risk ${underlyingRisk.toFixed(1)} pts (Sweep Extreme: ₹${sweepExtreme.toFixed(2)}) -> Option SL Risk: ${optionRisk.toFixed(1)} pts.`);
-            }
-
-            const sl = this.roundTick(Math.max(1.0, entry - optionRisk));
-            const risk = Math.max(0.50, entry - sl);
-            const tgt = this.roundTick(entry + (risk * rr));
-            state.initialRiskPoints = risk;
-
-            // Dynamic Option Lot Sizing
-            const lotSize = this.getLotSizeForUnderlying(clean);
-            const capitalBuffer = Math.max(1000, capital * 0.15);
-            const tradeableCapital = Math.max(2000, capital - capitalBuffer);
-            const perLotCost = entry * lotSize;
-            let dynamicLots = Math.max(1, Math.floor(tradeableCapital / Math.max(1, perLotCost)));
-            if (config.lots && config.lots > 1) {
-              dynamicLots = Math.max(config.lots, dynamicLots);
-            }
-            const tradeQty = dynamicLots * lotSize;
-            state.config.qty = tradeQty;
-            state.config.lots = dynamicLots;
-            this.log(state, `⚖ Dynamic Option Sizing: ${dynamicLots} lots (${tradeQty} qty, ₹${(tradeQty * entry).toLocaleString('en-IN')} deployed / ₹${capital.toLocaleString('en-IN')} capital [Buffer: ₹${capitalBuffer.toFixed(0)}])`);
-
-            await this.executeOrders(strategyId, state, client, account, symbol, exchange, finalSide, entry, sl, tgt, triggerTime);
-            return;
-          }
-        }
-      } catch (err: any) { this.log(state, `❌ Option error: ${err.message}`); }
-    }
-
-    // Fallback or Equity trade
-    const entry = this.roundTick(triggerPrice);
-    let sl: number;
-    let tgt: number;
-
-    const dynamicRisk = config.enableDynamicAtr !== false
-      ? Math.max(0.50, dynamicAtr * (config.atrSlMultiplier ?? 1.0))
-      : (config.stopLossRs / config.qty);
-
-    // Adaptive structural SL & Candle Range
-    const candleRangePct = (stopHigh && stopLow && entry > 0) ? ((stopHigh - stopLow) / entry) * 100 : 0;
-    const isWideCandle = candleRangePct > 0.80;
-
-    const isBankNifty = clean.includes('BANKNIFTY');
-    const isNifty = clean.includes('NIFTY');
-    const minRisk = isBankNifty ? 40 : (isNifty ? 18 : Math.max(0.5, entry * 0.003));
-    const maxRisk = isBankNifty ? 85 : (isNifty ? 35 : Math.max(2.0, entry * 0.015));
-
-    if (side === 'BUY') {
-      if (state.isTrapTrade && state.sweptLowPrice) {
-        const buffer = config.trapSlBufferPts ?? Math.max(5, dynamicAtr * 0.1);
-        sl = this.roundTick(state.sweptLowPrice - buffer);
-        this.log(state, `🛡 Institutional Liquidity Sweep SL (Bear Trap): Sweep Low ₹${state.sweptLowPrice.toFixed(2)} - ₹${buffer} buffer -> SL: ₹${sl.toFixed(2)} (${(entry - sl).toFixed(1)} pts risk vs ₹${stopLow ? (entry - stopLow).toFixed(1) : 'N/A'} pts range risk).`);
-      } else if (config.useStructuralCandleSl !== false && breakoutCandle) {
-        const buffer = Math.max(0.05, dynamicAtr * 0.05);
-        const candleLow = breakoutCandle.low - buffer;
-        const rawRisk = entry - candleLow;
-        const clampedRisk = Math.max(minRisk, Math.min(maxRisk, rawRisk));
-        sl = this.roundTick(entry - clampedRisk);
-        this.log(state, `🛡 Structural Candle SL: Breakout candle low ₹${breakoutCandle.low.toFixed(2)} -> SL: ₹${sl.toFixed(2)} (${clampedRisk.toFixed(1)} pts tight risk vs ₹${stopLow ? (entry - stopLow).toFixed(1) : 'N/A'} pts range risk).`);
-      } else if (isWideCandle && stopHigh && stopLow) {
-        const midpoint = (stopHigh + stopLow) / 2;
-        sl = this.roundTick(midpoint);
-        this.log(state, `📏 Wide Reference Candle (${candleRangePct.toFixed(2)}% range). Using adaptive 50% midpoint SL at ₹${sl.toFixed(2)} instead of extreme low (₹${stopLow.toFixed(2)}).`);
-      } else if (config.enableDynamicAtr !== false) {
-        sl = this.roundTick(entry - dynamicRisk);
-      } else {
-        sl = stopLow ? this.roundTick(stopLow) : this.roundTick(entry - config.stopLossRs / config.qty);
-      }
-      const risk = Math.max(0.50, Math.abs(entry - sl));
-      tgt = this.roundTick(entry + (risk * rr));
-      state.initialRiskPoints = risk;
-    } else {
-      if (state.isTrapTrade && state.sweptHighPrice) {
-        const buffer = config.trapSlBufferPts ?? Math.max(5, dynamicAtr * 0.1);
-        sl = this.roundTick(state.sweptHighPrice + buffer);
-        this.log(state, `🛡 Institutional Liquidity Sweep SL (Bull Trap): Sweep High ₹${state.sweptHighPrice.toFixed(2)} + ₹${buffer} buffer -> SL: ₹${sl.toFixed(2)} (${(sl - entry).toFixed(1)} pts risk vs ₹${stopHigh ? (stopHigh - entry).toFixed(1) : 'N/A'} pts range risk).`);
-      } else if (config.useStructuralCandleSl !== false && breakoutCandle) {
-        const buffer = Math.max(0.05, dynamicAtr * 0.05);
-        const candleHigh = breakoutCandle.high + buffer;
-        const rawRisk = candleHigh - entry;
-        const clampedRisk = Math.max(minRisk, Math.min(maxRisk, rawRisk));
-        sl = this.roundTick(entry + clampedRisk);
-        this.log(state, `🛡 Structural Candle SL: Breakout candle high ₹${breakoutCandle.high.toFixed(2)} -> SL: ₹${sl.toFixed(2)} (${clampedRisk.toFixed(1)} pts tight risk vs ₹${stopHigh ? (stopHigh - entry).toFixed(1) : 'N/A'} pts range risk).`);
-      } else if (isWideCandle && stopHigh && stopLow) {
-        const midpoint = (stopHigh + stopLow) / 2;
-        sl = this.roundTick(midpoint);
-        this.log(state, `📏 Wide Reference Candle (${candleRangePct.toFixed(2)}% range). Using adaptive 50% midpoint SL at ₹${sl.toFixed(2)} instead of extreme high (₹${stopHigh.toFixed(2)}).`);
-      } else if (config.enableDynamicAtr !== false) {
-        sl = this.roundTick(entry + dynamicRisk);
-      } else {
-        sl = stopHigh ? this.roundTick(stopHigh) : this.roundTick(entry - config.stopLossRs / config.qty);
-      }
-      const risk = Math.max(0.50, Math.abs(sl - entry));
-      tgt = this.roundTick(entry - (risk * rr));
-      state.initialRiskPoints = risk;
-    }
-
-    // Strict Risk-Based Position Sizing (Capped at user config.stopLossRs and max 25% capital allocation)
-    const effectiveRiskPerShare = state.initialRiskPoints && state.initialRiskPoints > 0 ? state.initialRiskPoints : Math.max(0.50, Math.abs(sl - entry));
-    const maxAllowedRisk = (config.stopLossRs && config.stopLossRs > 0) ? config.stopLossRs : 500;
-    const maxRiskQty = Math.max(1, Math.floor(maxAllowedRisk / effectiveRiskPerShare));
-    // Conservative capital allocation: max 25% of capital deployed per trade
-    const capitalAllowedQty = Math.max(1, Math.floor((capital * 0.25 * 5) / entry));
-    const maxAffordableQty = Math.max(1, Math.floor((capital * 0.90 * 5) / entry));
-    const finalQty = Math.max(1, Math.min(maxRiskQty, capitalAllowedQty, maxAffordableQty));
-    state.config.qty = finalQty;
-    this.log(state, `⚖ Strict Risk-Based Position Sizing: ${finalQty} shares (Risk/Share: ₹${effectiveRiskPerShare.toFixed(2)} -> Total Risk: ₹${(finalQty * effectiveRiskPerShare).toFixed(2)} <= Max: ₹${maxAllowedRisk} | Margin: ₹${((finalQty * entry) / 5).toFixed(0)} [<= 25% of ₹${capital.toLocaleString('en-IN')}])`);
-
-    if (isIndex) {
-      this.log(state, `⚠ Falling back to ${symbol} (Spot/Future) as no suitable option was found.`);
-    }
-    await this.executeOrders(strategyId, state, client, account, symbol, exchange, side, entry, sl, tgt, triggerTime);
-    } finally {
-      state.isPlacingTrade = false;
+      const barMs = interval === 'minute' ? 60_000 : interval === '3minute' ? 180_000 : interval === '5minute' ? 300_000 : interval === '15minute' ? 900_000 : 0;
+      const lastBoundaryMs = barMs > 0 ? Math.floor(nowMs / barMs) * barMs : 0;
+      const nextBoundaryMs = barMs > 0 ? lastBoundaryMs + barMs : nowMs + 60_000;
+      const closedUntil = barMs > 0 && nowMs - lastBoundaryMs >= CLOSED_CANDLE_SETTLE_MS ? nextBoundaryMs : 0;
+      this.candleCache.set(cacheKey, { candles, expiresAt: Math.min(nowMs + 30_000, nextBoundaryMs), closedUntil });
+      return candles;
+    } catch (err) {
+      if (cached?.candles?.length) return cached.candles;
+      throw err;
     }
   }
 
-  private async executeOrders(strategyId: string, state: StrategyState, client: any, account: any, symbol: string, exchange: string, side: 'BUY' | 'SELL', entry: number, sl: number, tgt: number, triggerTime?: Date) {
-    const { config, executionId } = state;
-    this.log(state, `📋 Placing ${state.isReversalTrade ? '⚡ REVERSAL' : '🚀 BREAKOUT'}: ${symbol} — Entry: ₹${entry.toFixed(2)} | Dynamic SL: ₹${sl.toFixed(2)} | Target (1:${(config.riskRewardRatio ?? 2.0).toFixed(1)} RR + Uncapped Trail): ₹${tgt.toFixed(2)}`);
-
-    state.stopLossPrice = sl;
-    state.initialSlPrice = sl;
-    state.targetPrice = tgt;
-    state.entryPrice = entry;
-    state.currentLtp = entry;
-    state.currentPnlRs = 0;
-    state.currentPnlPct = 0;
-    state.peakPnlRs = 0;
-    state.entryTriggered = side === 'BUY' ? 'LONG' : 'SHORT';
-    const isOption = exchange === 'NFO' || exchange === 'BFO' || symbol.endsWith('CE') || symbol.endsWith('PE');
-    state.optionSymbol = isOption ? symbol : null;
-    if (!triggerTime) state.tradesPlacedToday += 1;
-    state.setupTimestamp = triggerTime ? triggerTime.getTime() : Date.now();
-    state.isBreakevenTrailed = false;
-    state.isProfitLockTrailed = false;
-    state.isDynamicTrailingActive = false;
-    state.highestPriceReached = entry;
-    state.lowestPriceReached = entry;
-    const symTickSize = isOption ? 0.05 : getInstrumentTickSize(symbol, entry);
-
-    if (state.isPaperTrade || triggerTime) {
-      const entryId = `PAPER_ENTRY_${Math.random().toString(36).substring(7).toUpperCase()}`;
-      state.entryOrderId = entryId;
-      state.entryFilled = true;
-      state.executedQty = config.qty;
-      const exitSide = side === 'BUY' ? 'SELL' : 'BUY';
-      const slId = `PAPER_SL_${Math.random().toString(36).substring(7).toUpperCase()}`;
-      state.slOrderId = slId;
-
-      this.log(state, `✅ Paper Entry Order (Simulated @ ₹${entry.toFixed(2)}): ${entryId} (${config.qty} qty)`);
-      await this.trackOrder(state, account, executionId, { symbol, exchange, side, orderType: 'LIMIT', product: config.product, qty: config.qty, price: entry, triggerPrice: entry }, entryId, strategyId, triggerTime);
-      await this.trackOrder(state, account, executionId, { symbol, exchange, side: exitSide, orderType: 'SL', product: config.product, qty: config.qty, price: sl, triggerPrice: sl }, slId, strategyId, triggerTime);
-
-      // Start real-time tracking if placed live
-      if (!triggerTime) {
-        await this.startRealtimeMonitor(state, client);
-      }
-      return;
-    }
-
-    // LIVE ORDER EXECUTION:
-    if (!this.running.has(strategyId)) {
-      this.log(state, `🛑 Engine stopped prior to order dispatch. Aborting entry order for ${symbol}.`);
-      return;
-    }
-    const limitPrice = side === 'BUY' ? this.roundTick(entry + symTickSize * 3, symTickSize) : this.roundTick(entry - symTickSize * 3, symTickSize);
-    const entryId = await this.placeOrder(state, { symbol, exchange, side, orderType: 'LIMIT', product: config.product ?? 'MIS', qty: config.qty, price: limitPrice, intent: 'ENTRY' });
-    state.entryOrderId = entryId;
-    this.log(state, `✅ Live Entry Order placed (LIMIT @ ₹${limitPrice.toFixed(2)}): ${entryId}`);
-    await this.trackOrder(state, account, executionId, { symbol, exchange, side, orderType: 'LIMIT', product: config.product, qty: config.qty, price: limitPrice }, entryId, strategyId, triggerTime);
-
-    let executedQty = config.qty;
-    let actualEntryPrice = entry;
-    const kite = client?.['kite'] || client;
-
-    if (kite) {
-      await new Promise(r => setTimeout(r, 600));
-      try {
-        const orders = await kite.getOrders();
-        const entryOrder = orders.find((o: any) => o.order_id === entryId);
-        if (entryOrder) {
-          const filled = Number(entryOrder.filled_quantity) || 0;
-          const status = entryOrder.status;
-          if (filled > 0) {
-            executedQty = filled;
-            if (entryOrder.average_price && Number(entryOrder.average_price) > 0) {
-              actualEntryPrice = Number(entryOrder.average_price);
-            }
-            state.entryFilled = true;
-            this.log(state, `📊 Broker Entry Status: ${status} | Executed: ${executedQty}/${config.qty} @ Avg ₹${actualEntryPrice.toFixed(2)}`);
-          } else if (status === 'REJECTED' || status === 'CANCELLED') {
-            this.log(state, `❌ Entry order ${entryId} was ${status}: ${entryOrder.status_message || 'Order rejected by broker'}`);
-            state.entryTriggered = null;
-            state.entryOrderId = null;
-            state.tradesPlacedToday = Math.max(0, state.tradesPlacedToday - 1);
-            return;
-          } else {
-            this.log(state, `⏳ Entry order ${entryId} is ${status} (0 filled so far). Monitoring for fill confirmation...`);
-            state.entryFilled = false;
-            executedQty = 0;
-          }
-        }
-      } catch (e: any) {
-        this.log(state, `⚠ Order status check notice: ${e.message}`);
-      }
-    }
-
-    state.executedQty = executedQty;
-    state.entryPrice = actualEntryPrice;
-
-    // Recalculate SL and Target based on actualEntryPrice
-    const isLong = side === 'BUY';
-    const exitSide = isLong ? 'SELL' : 'BUY';
-    const risk = Math.max(0.50, Math.abs(actualEntryPrice - sl));
-    state.initialRiskPoints = risk;
-    let tgtPrice = isLong ? this.roundTick(actualEntryPrice + risk * (config.riskRewardRatio ?? 2.0), symTickSize) : this.roundTick(actualEntryPrice - risk * (config.riskRewardRatio ?? 2.0), symTickSize);
-
-    if (config.exitExactAtTarget && executedQty > 0) {
-      const targetPts = (config.targetRs || 500) / executedQty;
-      const slPts = (config.stopLossRs || 500) / executedQty;
-      tgtPrice = this.roundTick(isLong ? actualEntryPrice + targetPts : actualEntryPrice - targetPts, symTickSize);
-      state.stopLossPrice = this.roundTick(isLong ? actualEntryPrice - slPts : actualEntryPrice + slPts, symTickSize);
-      this.log(state, `🎯 [EXACT TARGET MODE] Recalibrated Target: ₹${tgtPrice.toFixed(2)} (+₹${config.targetRs || 500}) | SL: ₹${state.stopLossPrice.toFixed(2)} (-₹${config.stopLossRs || 500})`);
-    }
-    state.targetPrice = tgtPrice;
-
-    // Arm Server-side SL-L order at Zerodha if shares filled
-    if (state.entryFilled && executedQty > 0) {
-      const triggerPrice = this.roundTick(state.stopLossPrice || sl, symTickSize);
-      const slLimitPrice = this.roundTick(isLong ? triggerPrice - symTickSize * 3 : triggerPrice + symTickSize * 3, symTickSize);
-
-      const placeProtectiveSl = () => this.placeOrder(state, {
-        symbol,
-        exchange,
-        side: exitSide,
-        orderType: 'SL',
-        product: config.product ?? 'MIS',
-        qty: executedQty,
-        price: slLimitPrice,
-        triggerPrice,
-        intent: 'PROTECTIVE'
-      });
-      let slId: string = 'FAILED';
-      try {
-        slId = await placeProtectiveSl();
-      } catch (e: any) {
-        this.log(state, `❌ Server SL Order Failed: ${e.message}. Retrying once...`);
-        try {
-          await new Promise(r => setTimeout(r, 500));
-          slId = await placeProtectiveSl();
-        } catch (e2: any) {
-          this.log(state, `❌ Server SL Order retry Failed: ${e2.message}`);
-        }
-      }
-
-      if (slId === 'FAILED') {
-        this.log(state, `🚨 Protective SL could not be placed. Flattening the unprotected position immediately.`);
-        state.slOrderId = null;
-        await this.exitPosition(state, client, actualEntryPrice, 'FORCE_CLOSE');
-        return;
-      }
-
-      state.slOrderId = slId;
-      state.lastBrokerSlTrigger = triggerPrice;
-      state.lastBrokerSlModifyTime = Date.now();
-
-      await this.trackOrder(state, account, executionId, {
-        symbol,
-        exchange,
-        side: exitSide,
-        orderType: 'SL',
-        product: config.product,
-        qty: executedQty,
-        price: slLimitPrice,
-        triggerPrice
-      }, slId, strategyId, triggerTime);
-
-      if (config.exitExactAtTarget) {
-        const targetId = await this.placeOrder(state, {
-          symbol,
-          exchange,
-          side: exitSide,
-          orderType: 'LIMIT',
-          product: config.product ?? 'MIS',
-          qty: executedQty,
-          price: tgtPrice,
-          intent: 'EXIT'
-        }).catch((e: any) => {
-          this.log(state, `❌ Server Target Order Failed: ${e.message}`);
-          return 'FAILED';
-        });
-        state.targetOrderId = targetId;
-        if (targetId && targetId !== 'FAILED') {
-          this.log(state, `🎯 Broker LIMIT Target Armed (${executedQty} qty @ ₹${tgtPrice.toFixed(2)}) | OrderId: ${targetId}`);
-        }
-      }
-
-      this.log(state, `🛡 Server Stop Loss Armed at Zerodha (${executedQty} qty): Trigger ₹${triggerPrice.toFixed(2)}, Limit ₹${slLimitPrice.toFixed(2)} | OrderId: ${slId}. Target 1 (₹${tgtPrice.toFixed(2)}) will activate Uncapped Momentum Trailing.`);
-    }
-
-    await this.startRealtimeMonitor(state, client);
-  }
-
-  private async getHistoricalOptionPrice(client: any, symbol: string, exchange: string, timestamp: Date): Promise<number | null> {
+  private async fetchPreviousDayOHLC(
+    client: any,
+    symbol: string,
+    exchange: string,
+    now: Date,
+  ): Promise<{ high: number; low: number; close: number } | null> {
+    const todayStr = getIstDateStr(now);
     try {
-      const from = new Date(timestamp.getTime() - 15 * 60 * 1000);
-      const to = new Date(timestamp.getTime() + 15 * 60 * 1000);
-      const data = await client.getHistoricalData(symbol, exchange, '5minute', from, to);
-      if (!data || data.length === 0) return null;
-
-      const targetTimeMs = timestamp.getTime();
-      const match = data.find((c: any) => new Date(c.date).getTime() === targetTimeMs);
-      if (match) return match.close;
-
-      let closest = data[0];
-      let minDiff = Math.abs(new Date(closest.date).getTime() - targetTimeMs);
-      for (const c of data) {
-        const diff = Math.abs(new Date(c.date).getTime() - targetTimeMs);
-        if (diff < minDiff) {
-          minDiff = diff;
-          closest = c;
-        }
+      const daily = await this.fetchCandlesForSymbol(client, symbol, 'day', now, exchange);
+      const past = daily.filter((c) => getIstDateStr(c.date) !== todayStr);
+      if (past.length > 0) {
+        const last = past[past.length - 1];
+        return { high: last.high, low: last.low, close: last.close };
       }
-      return closest ? closest.close : null;
-    } catch (e: any) {
-      this.logger.error(`Error getting historical option price for ${symbol} at ${timestamp.toISOString()}: ${e.message}`);
-      return null;
-    }
-  }
-
-  private async findOptionSymbol(client: any, state: StrategyState, spotPrice: number, type: 'CE' | 'PE', triggerTime?: Date): Promise<string | null> {
-    const { config } = state;
-    const upper = config.symbol.toUpperCase().trim();
-    const clean = upper.replace(/:NSE|:BSE|:NFO|:BFO/g, '').trim();
-
-    // ─── Resolve the canonical underlying name for NFO instruments ───────────
-    let underlying: string;
-    if (clean.includes('BANKNIFTY') || clean === 'BANKNIFTY') underlying = 'BANKNIFTY';
-    else if (clean.includes('NIFTY 50') || clean.includes('NIFTY') || clean === 'NIFTY') underlying = 'NIFTY';
-    else if (clean.includes('FINNIFTY')) underlying = 'FINNIFTY';
-    else if (clean.includes('MIDCPNIFTY')) underlying = 'MIDCPNIFTY';
-    else if (clean.includes('SENSEX')) underlying = 'SENSEX';
-    else underlying = clean;
-
-    const exchange = underlying === 'SENSEX' ? 'BFO' : 'NFO';
-    const segment = underlying === 'SENSEX' ? 'BFO-OPT' : 'NFO-OPT';
-
-    const instruments = await client.getInstruments(exchange);
-    const options = instruments.filter((i: any) => i.name === underlying && i.instrument_type === type && i.segment === segment);
-
-    if (options.length === 0) {
-      this.log(state, `⚠ No ${type} options found for ${underlying} on ${exchange}.`);
-      return null;
-    }
-
-    const todayStr = this.getIstDateStr(new Date());
-
-    const uniqueExpiries = Array.from(new Set(options.map((i: any) => this.getExpiryStr(i.expiry))))
-      .filter(exp => exp !== '' && exp >= todayStr)
-      .sort();
-
-    if (uniqueExpiries.length === 0) {
-      this.log(state, `❌ No future expiries found for ${underlying}.`);
-      return null;
-    }
-
-    const nearestExpiry = uniqueExpiries[0];
-    const filteredOptions = options.filter((i: any) => this.getExpiryStr(i.expiry) === nearestExpiry);
-    this.log(state, `📋 Found ${filteredOptions.length} ${type} options for ${underlying} (expiry: ${nearestExpiry})`);
-
-    const step = ['NIFTY', 'FINNIFTY'].includes(underlying) ? 50 : underlying === 'MIDCPNIFTY' ? 25 : 100;
-    const atmStrike = Math.round(spotPrice / step) * step;
-    const moneyness = config.moneyness ?? 'ITM';
-
-    // ─── Option 1: Premium Range Selection ──────────────────────────────────
-    if (config.minPremium && config.maxPremium) {
-      this.log(state, `🔍 Searching for ${type} option in premium range ₹${config.minPremium} - ₹${config.maxPremium}...`);
-      const candidateStrikes = [
-        atmStrike,
-        atmStrike + step, atmStrike - step,
-        atmStrike + 2 * step, atmStrike - 2 * step,
-        atmStrike + 3 * step, atmStrike - 3 * step,
-        atmStrike + 4 * step, atmStrike - 4 * step,
-        atmStrike + 5 * step, atmStrike - 5 * step,
-        atmStrike + 6 * step, atmStrike - 6 * step,
-      ];
-
-      if (triggerTime) {
-        for (const strike of candidateStrikes) {
-          const opt = filteredOptions.find((i: any) => Number(i.strike) === strike);
-          if (!opt) continue;
-
-          const price = await this.getHistoricalOptionPrice(client, opt.tradingsymbol, exchange, triggerTime);
-          if (price !== null && price >= config.minPremium && price <= config.maxPremium) {
-            this.log(state, `🎯 Found ${opt.tradingsymbol} within premium range (historical check: ₹${price.toFixed(2)}).`);
-            return opt.tradingsymbol;
-          }
-        }
-        this.log(state, `⚠ No strike found within ₹${config.minPremium}-₹${config.maxPremium} via historical check. Falling back to ${moneyness} strike.`);
-      } else {
-        const allSymbols = filteredOptions.map((i: any) => `${exchange}:${i.tradingsymbol}`);
-        const CHUNK = 200;
-        const quotes: Record<string, any> = {};
-        for (let i = 0; i < allSymbols.length; i += CHUNK) {
-          const chunk = allSymbols.slice(i, i + CHUNK);
-          try {
-            const res = await client.getLTP(chunk);
-            Object.assign(quotes, res);
-          } catch (e: any) {
-            this.log(state, `⚠ LTP batch failed: ${e.message}`);
-          }
-        }
-
-        for (const strike of candidateStrikes) {
-          const opt = filteredOptions.find((i: any) => Number(i.strike) === strike);
-          if (!opt) continue;
-
-          const key = `${exchange}:${opt.tradingsymbol}`;
-          const ltp = quotes[key]?.last_price;
-          if (ltp && ltp >= config.minPremium && ltp <= config.maxPremium) {
-            this.log(state, `🎯 Found ${opt.tradingsymbol} within premium range (LTP: ₹${ltp.toFixed(2)}).`);
-            return opt.tradingsymbol;
-          }
-        }
-        this.log(state, `⚠ No strike found within ₹${config.minPremium}-₹${config.maxPremium}. Falling back to ${moneyness} strike.`);
-      }
-    }
-
-    // ─── Option 2: Default ATM / ITM Strike Selection ───────────────────────
-    let desiredStrike = atmStrike;
-    if (moneyness === 'ITM') {
-      desiredStrike = type === 'CE' ? atmStrike - step : atmStrike + step;
-    } else if ((moneyness as string) === 'OTM') {
-      desiredStrike = type === 'CE' ? atmStrike + step : atmStrike - step;
-    } else {
-      desiredStrike = atmStrike;
-    }
-
-    const match = filteredOptions.find((i: any) => Number(i.strike) === desiredStrike)
-      || filteredOptions.find((i: any) => Number(i.strike) === atmStrike);
-
-    if (match) {
-      this.log(state, `🎯 Selected ${moneyness} Strike: ${match.tradingsymbol} (Strike: ${match.strike})`);
-      return match.tradingsymbol;
-    }
-
-    // ─── Option 3: Closest available strike fallback ────────────────────────
-    let closestOpt: any = null;
-    let closestDiff = Infinity;
-    for (const opt of filteredOptions) {
-      const diff = Math.abs(Number(opt.strike) - spotPrice);
-      if (diff < closestDiff) { closestDiff = diff; closestOpt = opt; }
-    }
-    if (closestOpt) {
-      this.log(state, `🎯 Using closest strike: ${closestOpt.tradingsymbol} (Strike: ${closestOpt.strike})`);
-      return closestOpt.tradingsymbol;
-    }
-
+    } catch {}
     return null;
-  }
-
-  // ─── TECHNICAL INDICATORS (ATR, VWAP, EMA) ──────────────────────────────────
-  private calculateATR(candles: Candle[], period = 14): number[] {
-    const atrs: number[] = new Array(candles.length).fill(0);
-    if (candles.length === 0) return atrs;
-    const trs: number[] = [];
-    for (let i = 0; i < candles.length; i++) {
-      if (i === 0) {
-        trs.push(candles[i].high - candles[i].low);
-      } else {
-        const prevClose = candles[i - 1].close;
-        const tr = Math.max(
-          candles[i].high - candles[i].low,
-          Math.abs(candles[i].high - prevClose),
-          Math.abs(candles[i].low - prevClose)
-        );
-        trs.push(tr);
-      }
-    }
-
-    let sum = 0;
-    for (let i = 0; i < Math.min(period, trs.length); i++) {
-      sum += trs[i];
-      atrs[i] = sum / (i + 1);
-    }
-    for (let i = period; i < trs.length; i++) {
-      atrs[i] = (atrs[i - 1] * (period - 1) + trs[i]) / period;
-    }
-    return atrs;
-  }
-
-  private calculateVWAP(candles: Candle[], vwapSource: 'close' | 'hlc3' = 'close'): (number | null)[] {
-    const vwaps: (number | null)[] = new Array(candles.length).fill(null);
-    let cpv = 0, cv = 0;
-    let lastDateStr = '';
-    for (let i = 0; i < candles.length; i++) {
-      const dateStr = this.getIstDateStr(candles[i].date);
-      if (dateStr !== lastDateStr) {
-        cpv = 0;
-        cv = 0;
-        lastDateStr = dateStr;
-      }
-      const price = vwapSource === 'close' ? candles[i].close : (candles[i].high + candles[i].low + candles[i].close) / 3;
-      cpv += price * candles[i].volume;
-      cv += candles[i].volume;
-      vwaps[i] = cv === 0 ? candles[i].close : cpv / cv;
-    }
-    return vwaps;
   }
 
   private calculateEMA(candles: Candle[], period: number): (number | null)[] {
     const emas: (number | null)[] = new Array(candles.length).fill(null);
     if (candles.length < period) return emas;
-    const mult = 2 / (period + 1);
     let sum = 0;
     for (let i = 0; i < period; i++) sum += candles[i].close;
     let prev = sum / period;
     emas[period - 1] = prev;
+    const mult = 2 / (period + 1);
     for (let i = period; i < candles.length; i++) {
-      const ema = (candles[i].close - prev) * mult + prev;
-      emas[i] = ema;
-      prev = ema;
+      prev = (candles[i].close - prev) * mult + prev;
+      emas[i] = prev;
     }
     return emas;
   }
 
-  private calculateRSI(candles: Candle[], period = 14): (number | null)[] {
-    const rsi: (number | null)[] = new Array(candles.length).fill(null);
-    if (candles.length <= period) return rsi;
-
-    let gains = 0;
-    let losses = 0;
-
-    for (let i = 1; i <= period; i++) {
-      const diff = candles[i].close - candles[i - 1].close;
-      if (diff >= 0) gains += diff;
-      else losses += Math.abs(diff);
-    }
-
-    let avgGain = gains / period;
-    let avgLoss = losses / period;
-
-    rsi[period] = avgLoss === 0 ? 100 : 100 - (100 / (1 + (avgGain / avgLoss)));
-
-    for (let i = period + 1; i < candles.length; i++) {
-      const diff = candles[i].close - candles[i - 1].close;
-      const gain = diff >= 0 ? diff : 0;
-      const loss = diff < 0 ? Math.abs(diff) : 0;
-
-      avgGain = (avgGain * (period - 1) + gain) / period;
-      avgLoss = (avgLoss * (period - 1) + loss) / period;
-
-      if (avgLoss === 0) {
-        rsi[i] = 100;
-      } else {
-        const rs = avgGain / avgLoss;
-        rsi[i] = 100 - (100 / (1 + rs));
-      }
-    }
-    return rsi;
+  private getExpiryStr(expiry: any): string {
+    if (!expiry) return '';
+    if (typeof expiry === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(expiry)) return expiry;
+    const d = new Date(expiry);
+    return isNaN(d.getTime()) ? '' : getIstDateStr(d);
   }
 
-  private roundTick(price: number, tick = 0.05) { return Math.round(price / tick) * tick; }
-  private formatTime(d: Date) { return d.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }); }
   private log(state: StrategyState, msg: string) {
     const ts = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
     pushEngineLog(state.logs, `[${ts}] ${msg}`);
     this.logger.log(`[${state.executionId}] ${msg}`);
   }
+
   private async persistLogs(state: StrategyState, force = false) {
     try {
+      if (!force && state.logs.length === state.lastPersistedLogCount) return;
+      state.lastPersistedLogCount = state.logs.length;
       await persistExecutionLogs(this.prisma, state.executionId, state.logs, force);
       emitStrategyUpdate(state.strategyId, state.logs, () => this.getState(state.strategyId));
-    } catch { }
+    } catch {}
   }
 
-  private async trackOrder(state: StrategyState, account: any, executionId: string, params: any, brokerOrderId: string, strategyId: string, createdAt?: Date) {
+  private async trackOrder(
+    state: StrategyState,
+    account: any,
+    executionId: string,
+    params: any,
+    brokerOrderId: string,
+    strategyId: string,
+  ) {
     try {
-      const isEntry = !brokerOrderId.includes('SL') && !brokerOrderId.includes('TARGET');
+      const isPaperComplete =
+        brokerOrderId.startsWith('PAPER_ENTRY_') ||
+        brokerOrderId.startsWith('PAPER_EXIT_') ||
+        brokerOrderId.startsWith('PAPER_PARTIAL_');
       await this.orderGateway.recordEngineOrder({
         userId: account.userId,
         accountId: account.id,
@@ -3208,125 +2173,41 @@ export class Breakout15MinEngine {
         price: params.price ?? null,
         triggerPrice: params.triggerPrice ?? null,
         brokerOrderId,
-        status: state.isPaperTrade ? (isEntry ? 'COMPLETE' : 'OPEN') : 'OPEN',
+        status: state.isPaperTrade ? (isPaperComplete ? 'COMPLETE' : 'OPEN') : 'OPEN',
         isPaper: state.isPaperTrade,
-        createdAt,
       });
-    } catch (err: any) { this.log(state, `⚠ DB track failed: ${err.message}`); }
-  }
-
-  private async fetchPreviousDayOHLC(client: any, symbol: string, exchange: string, now: Date): Promise<{ high: number; low: number; close: number } | null> {
-    const todayStr = this.getIstDateStr(now);
-    try {
-      const dailyCandles = await this.fetchCandlesForSymbol(client, symbol, 'day', now, exchange);
-      const pastDaily = dailyCandles.filter(c => this.getIstDateStr(c.date) !== todayStr);
-      if (pastDaily.length > 0) {
-        const lastDay = pastDaily[pastDaily.length - 1];
-        return { high: lastDay.high, low: lastDay.low, close: lastDay.close };
-      }
-    } catch (e: any) {
-      this.logger.debug?.(`Daily candle fetch notice: ${e.message}`);
+    } catch (err: any) {
+      this.log(state, `⚠ DB track failed: ${err?.message}`);
     }
-
-    try {
-      const candles15 = await this.fetchCandlesForSymbol(client, symbol, '15minute', now, exchange);
-      const past15 = candles15.filter(c => this.getIstDateStr(c.date) !== todayStr);
-      if (past15.length > 0) {
-        const prevDayStr = this.getIstDateStr(past15[past15.length - 1].date);
-        const prevDayCandles = past15.filter(c => this.getIstDateStr(c.date) === prevDayStr);
-        if (prevDayCandles.length > 0) {
-          const high = Math.max(...prevDayCandles.map(c => c.high));
-          const low = Math.min(...prevDayCandles.map(c => c.low));
-          const close = prevDayCandles[prevDayCandles.length - 1].close;
-          return { high, low, close };
-        }
-      }
-    } catch (e: any) {
-      this.logger.debug?.(`15m candle CPR fallback notice: ${e.message}`);
-    }
-
-    return null;
-  }
-
-  private calculateCPR(prevDay: { high: number; low: number; close: number } | Candle[]) {
-    let high = 0, low = 0, close = 0;
-    if (Array.isArray(prevDay)) {
-      if (prevDay.length === 0) return null;
-      high = Math.max(...prevDay.map(c => c.high));
-      low = Math.min(...prevDay.map(c => c.low));
-      close = prevDay[prevDay.length - 1].close;
-    } else if (prevDay && typeof prevDay.high === 'number') {
-      high = prevDay.high;
-      low = prevDay.low;
-      close = prevDay.close;
-    } else {
-      return null;
-    }
-
-    const pivot = (high + low + close) / 3;
-    const bc = (high + low) / 2;
-    const tc = (pivot - bc) + pivot;
-    const width = Math.abs(tc - bc);
-    const widthPct = (width / pivot) * 100;
-    const topCpr = Math.max(tc, bc);
-    const bottomCpr = Math.min(tc, bc);
-    const r1 = (2 * pivot) - low;
-    const s1 = (2 * pivot) - high;
-    const r2 = pivot + (high - low);
-    const s2 = pivot - (high - low);
-
-    return {
-      pivot,
-      bc,
-      tc,
-      width,
-      widthPct,
-      topCpr,
-      bottomCpr,
-      r1,
-      s1,
-      r2,
-      s2,
-      isNarrow: widthPct <= 0.18,
-      isWide: widthPct > 0.22,
-    };
   }
 
   private resetDailyState(state: StrategyState) {
     state.refHigh = null;
     state.refLow = null;
     state.refCandleSet = false;
+    state.dailyAtr = null;
+    state.cprData = null;
     state.entryTriggered = null;
     state.optionSymbol = null;
+    state.signalSide = null;
     state.tradesPlacedToday = 0;
+    state.dailyLossesCount = 0;
+    state.dailyRealizedPnlRs = 0;
     state.setupTimestamp = null;
     state.entryPrice = null;
-    state.dynamicAtr = undefined;
     state.initialRiskPoints = undefined;
     state.initialSlPrice = null;
     state.isBreakevenTrailed = false;
     state.isProfitLockTrailed = false;
     state.isDynamicTrailingActive = false;
+    state.isPartialBooked = false;
     state.executedQty = undefined;
     state.lastBrokerSlTrigger = undefined;
     state.lastBrokerSlModifyTime = undefined;
     state.highestPriceReached = undefined;
     state.lowestPriceReached = undefined;
-    state.lastBreakoutAttempt = null;
-    state.isReversalTrade = false;
-    state.cprData = null;
-    state.sweptHigh = false;
-    state.sweptHighPrice = undefined;
-    state.sweptLow = false;
-    state.sweptLowPrice = undefined;
-    state.isTrapTrade = false;
-    state.dailyLossesCount = 0;
-    state.isPartialBooked = false;
-    state.isParabolicActive = false;
-    state.emaWarningCandle = null;
-    state.reEntryEligible = false;
-    state.reEntrySwingPrice = null;
-    state.reEntryCountToday = 0;
+    state.lastEvalBarMs = 0;
+    state.slBreachAt = null;
     this.stopRealtimeMonitor(state);
   }
 }

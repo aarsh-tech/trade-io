@@ -29,7 +29,8 @@ import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { strategyApi, brokerApi } from "@/lib/api";
+import { strategyApi, brokerApi, subscriptionApi } from "@/lib/api";
+import { useAuthStore, type UserEntitlement } from "@/store";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { RmsSafetyCard } from "@/components/rms/rms-safety-card";
 import { EMPTY, formatINR } from "@/lib/format";
@@ -81,17 +82,29 @@ export default function StrategiesPage() {
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState<FilterTab>("ALL");
+  const [entitlement, setEntitlement] = useState<UserEntitlement | null>(null);
+  const { updateUser } = useAuthStore();
 
   const load = useCallback(async () => {
     try {
-      const res = await strategyApi.list();
-      setStrategies(res.data?.data ?? []);
-    } catch {
-      toast.error("Failed to load strategies");
+      const [stratRes, subRes] = await Promise.allSettled([
+        strategyApi.list(),
+        subscriptionApi.me(),
+      ]);
+      if (stratRes.status === "fulfilled") {
+        setStrategies(stratRes.value.data?.data ?? []);
+      } else {
+        toast.error("Failed to load strategies");
+      }
+      if (subRes.status === "fulfilled" && subRes.value.data?.data?.entitlement) {
+        const ent = subRes.value.data.data.entitlement as UserEntitlement;
+        setEntitlement(ent);
+        updateUser({ entitlement: ent });
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [updateUser]);
 
   useEffect(() => {
     load();
@@ -297,6 +310,34 @@ export default function StrategiesPage() {
           </Link>
         </div>
       </div>
+
+      {/* ─── Subscription & Risk Disclosure Strip ─── */}
+      {entitlement && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-border bg-card/70 px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={entitlement.isActive ? "running" : "secondary"}>
+              {entitlement.isOwnerBypass ? "Owner / Unlimited Access" : entitlement.planName}
+            </Badge>
+            <span className="text-muted-foreground">
+              {entitlement.maxLiveStrategies === -1
+                ? "All live & paper strategies unlocked"
+                : entitlement.allowLiveTrading
+                  ? `${entitlement.maxLiveStrategies} live slot${entitlement.maxLiveStrategies === 1 ? "" : "s"} · ${entitlement.allowedStrategies?.length ? entitlement.allowedStrategies.join(", ") : "All strategies"}`
+                  : "Paper mode only (live trading locked)"}
+              {entitlement.expiresAt ? ` · ${entitlement.daysRemaining ?? 0}d left` : ""}
+            </span>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            <Link href="/subscription" className="font-semibold text-primary hover:underline">
+              Plan &amp; Static IP
+            </Link>
+            <span className="text-border">|</span>
+            <Link href="/policies#no-guaranteed-returns" className="text-muted-foreground hover:text-foreground underline">
+              No Guaranteed Returns Policy
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* ─── RMS Safety Control Center & Kill Switch ─── */}
       <RmsSafetyCard />
