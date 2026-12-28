@@ -10,11 +10,15 @@ import { Role } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 import { UsersService } from '../users/users.service';
+import { AuditService } from '../audit/audit.service';
 import { resolveEffectiveEntitlement } from '../subscription/subscription.plans';
 
 @Injectable()
 export class AdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   async listUsers() {
     const users = await this.prisma.user.findMany({
@@ -32,7 +36,9 @@ export class AdminService {
         subscriptionStartsAt: true,
         subscriptionExpiresAt: true,
         maxLiveStrategies: true,
+        allowAllStrategies: true,
         allowedStrategies: true,
+        allowedPages: true,
         allowLiveTrading: true,
         allowScanners: true,
         subscriptionNotes: true,
@@ -154,6 +160,12 @@ export class AdminService {
       select: { id: true, email: true, name: true, role: true, isActive: true },
     });
     UsersService.invalidateAuthCache(userId);
+    void this.audit.log({
+      userId,
+      actorId: currentAdminId,
+      action: isActive ? 'ACCOUNT_ACTIVATED' : 'ACCOUNT_SUSPENDED',
+      target: updated.email,
+    });
 
     return updated;
   }
@@ -174,6 +186,12 @@ export class AdminService {
       select: { id: true, email: true, name: true, role: true, isActive: true },
     });
     UsersService.invalidateAuthCache(userId);
+    void this.audit.log({
+      userId,
+      actorId: currentAdminId,
+      action: 'ROLE_UPDATED',
+      target: role,
+    });
 
     return updated;
   }
@@ -202,6 +220,7 @@ export class AdminService {
 
     // Invalidate old sessions so user must log in with the new password
     await this.prisma.refreshToken.deleteMany({ where: { userId } }).catch(() => {});
+    void this.audit.log({ userId, action: 'PASSWORD_RESET_BY_ADMIN' });
 
     return {
       success: true,
@@ -216,6 +235,7 @@ export class AdminService {
     }
 
     await this.prisma.refreshToken.deleteMany({ where: { userId } }).catch(() => {});
+    void this.audit.log({ userId, action: 'AUTH_ALL_SESSIONS_REVOKED' });
 
     return {
       success: true,

@@ -1,4 +1,4 @@
-import type { UserEntitlement } from "@/store";
+import type { AppPageModule, UserEntitlement } from "@/store";
 
 export type PlanId = "FREE" | "PAPER" | "SINGLE_STRATEGY" | "PRO" | "ELITE" | "UNLIMITED";
 export type SubStatus = "ACTIVE" | "TRIAL" | "EXPIRED" | "CANCELLED";
@@ -27,12 +27,34 @@ export interface AdminStats {
   activeSessions: number;
 }
 
+export interface UserSessionRow {
+  id: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface AuditLogRow {
+  id: string;
+  userId: string;
+  actorId: string | null;
+  action: string;
+  target: string | null;
+  details: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: string;
+}
+
 export interface SubscriptionDraft {
   plan: PlanId;
   status: SubStatus;
   durationDays: string;
   maxLiveStrategies: string;
+  allowAllStrategies: boolean;
   allowedStrategies: string[];
+  allowedPages: AppPageModule[];
   allowLiveTrading: boolean;
   allowScanners: boolean;
   notes: string;
@@ -45,7 +67,9 @@ export interface CreateUserDraft {
   role: "USER" | "ADMIN";
   plan: PlanId;
   durationDays: string;
+  allowAllStrategies: boolean;
   allowedStrategies: string[];
+  allowedPages: AppPageModule[];
 }
 
 export interface PlanPreset {
@@ -56,6 +80,8 @@ export interface PlanPreset {
   maxLive: number;
   live: boolean;
   scanners: boolean;
+  allStrategies: boolean;
+  defaultPages: AppPageModule[];
 }
 
 export const PLAN_PRESETS: PlanPreset[] = [
@@ -67,6 +93,8 @@ export const PLAN_PRESETS: PlanPreset[] = [
     maxLive: 0,
     live: false,
     scanners: true,
+    allStrategies: false,
+    defaultPages: ["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "SCANNERS"],
   },
   {
     id: "SINGLE_STRATEGY",
@@ -76,6 +104,8 @@ export const PLAN_PRESETS: PlanPreset[] = [
     maxLive: 1,
     live: true,
     scanners: true,
+    allStrategies: false,
+    defaultPages: ["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "BROKERS", "SCANNERS"],
   },
   {
     id: "PRO",
@@ -85,6 +115,8 @@ export const PLAN_PRESETS: PlanPreset[] = [
     maxLive: 2,
     live: true,
     scanners: true,
+    allStrategies: true,
+    defaultPages: ["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "BROKERS", "SCANNERS"],
   },
   {
     id: "ELITE",
@@ -94,6 +126,8 @@ export const PLAN_PRESETS: PlanPreset[] = [
     maxLive: 5,
     live: true,
     scanners: true,
+    allStrategies: true,
+    defaultPages: ["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "BROKERS", "SCANNERS"],
   },
   {
     id: "UNLIMITED",
@@ -103,16 +137,27 @@ export const PLAN_PRESETS: PlanPreset[] = [
     maxLive: -1,
     live: true,
     scanners: true,
+    allStrategies: true,
+    defaultPages: ["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "BROKERS", "SCANNERS"],
   },
   {
     id: "FREE",
     label: "Free Trial",
     priceLabel: "₹0",
-    shortDesc: "Paper Only",
+    shortDesc: "Paper Preview",
     maxLive: 0,
     live: false,
     scanners: false,
+    allStrategies: false,
+    defaultPages: ["DASHBOARD", "PAPER_TRADES"],
   },
+];
+
+export const PAGE_MODULE_CHOICES: { id: AppPageModule; label: string; hint: string }[] = [
+  { id: "STRATEGIES", label: "Strategies", hint: "Create & run strategies" },
+  { id: "PAPER_TRADES", label: "Orders & Ledger", hint: "Positions, Orders, P&L" },
+  { id: "BROKERS", label: "Brokers & Portfolio", hint: "Live Zerodha & Funds" },
+  { id: "SCANNERS", label: "Market Scanners", hint: "OHL, Radar, OI, OB, VCP" },
 ];
 
 export const STRATEGY_CHOICES = [
@@ -130,7 +175,9 @@ export function draftFromUser(user: AdminUser): SubscriptionDraft {
     status: (ent?.status as SubStatus) ?? "ACTIVE",
     durationDays: ent?.daysRemaining && ent.daysRemaining > 0 ? String(ent.daysRemaining) : "30",
     maxLiveStrategies: String(ent?.maxLiveStrategies ?? 0),
+    allowAllStrategies: ent?.allowAllStrategies ?? false,
     allowedStrategies: ent?.allowedStrategies ? [...ent.allowedStrategies] : [],
+    allowedPages: ent?.allowedPages ? [...ent.allowedPages] : ["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "SCANNERS"],
     allowLiveTrading: ent?.allowLiveTrading ?? false,
     allowScanners: ent?.allowScanners ?? true,
     notes: ent?.notes ?? "",

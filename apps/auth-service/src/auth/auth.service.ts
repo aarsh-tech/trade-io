@@ -12,6 +12,7 @@ import { UsersService } from '../users/users.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RegisterDto, LoginDto } from './dto/auth.dto';
 import { resolveEffectiveEntitlement } from '../subscription/subscription.plans';
+import { AuditService } from '../audit/audit.service';
 import { randomBytes } from 'crypto';
 import * as bcrypt from 'bcryptjs';
 
@@ -24,6 +25,7 @@ export class AuthService {
     private jwt: JwtService,
     private config: ConfigService,
     private prisma: PrismaService,
+    private audit: AuditService,
   ) { }
 
   async register(dto: RegisterDto) {
@@ -32,7 +34,7 @@ export class AuthService {
     return { user, ...tokens };
   }
 
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, meta?: { ipAddress?: string | null; userAgent?: string | null }) {
     const user = await this.users.findByEmail(dto.email);
     if (!user) throw new UnauthorizedException('Invalid credentials');
 
@@ -57,7 +59,14 @@ export class AuthService {
       if (!isValidTotp) throw new UnauthorizedException('Invalid 2FA code');
     }
 
-    const tokens = await this.generateTokens(user.id, user.email);
+    const tokens = await this.generateTokens(user.id, user.email, meta);
+    void this.audit.log({
+      userId: user.id,
+      action: 'AUTH_LOGIN',
+      target: user.email,
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+    });
     return {
       user: {
         id: user.id,
@@ -115,10 +124,21 @@ export class AuthService {
     }
   }
 
-  async logout(refreshToken: string) {
+  async logout(refreshToken: string, meta?: { ipAddress?: string | null; userAgent?: string | null }) {
+    const row = refreshToken
+      ? await this.prisma.refreshToken.findUnique({ where: { token: refreshToken }, select: { userId: true } }).catch(() => null)
+      : null;
     await this.prisma.refreshToken
       .deleteMany({ where: { token: refreshToken } })
       .catch(() => { }); // ignore if not found
+    if (row?.userId) {
+      void this.audit.log({
+        userId: row.userId,
+        action: 'AUTH_LOGOUT',
+        ipAddress: meta?.ipAddress,
+        userAgent: meta?.userAgent,
+      });
+    }
     return { message: 'Logged out' };
   }
 
@@ -155,7 +175,11 @@ export class AuthService {
     return { message: '2FA disabled successfully' };
   }
 
-  private async generateTokens(userId: string, email: string) {
+  private async generateTokens(
+    userId: string,
+    email: string,
+    meta?: { ipAddress?: string | null; userAgent?: string | null },
+  ) {
     const payload = { sub: userId, email };
 
     const accessToken = this.jwt.sign(payload, {
@@ -169,7 +193,13 @@ export class AuthService {
     expiresAt.setDate(expiresAt.getDate() + (isNaN(days) ? 7 : days));
 
     await this.prisma.refreshToken.create({
-      data: { userId, token: rawRefresh, expiresAt },
+      data: {
+        userId,
+        token: rawRefresh,
+        expiresAt,
+        ...(meta?.ipAddress ? { ipAddress: meta.ipAddress } : {}),
+        ...(meta?.userAgent ? { userAgent: meta.userAgent } : {}),
+      },
     });
 
     return { accessToken, refreshToken: rawRefresh };

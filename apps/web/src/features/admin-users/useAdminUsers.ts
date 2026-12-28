@@ -58,7 +58,9 @@ export function useAdminUsers() {
             ? days
             : 30,
       maxLiveStrategies: parseInt(draft.maxLiveStrategies, 10) || 0,
+      allowAllStrategies: draft.plan === "UNLIMITED" ? true : draft.allowAllStrategies,
       allowedStrategies: draft.allowedStrategies,
+      allowedPages: Array.from(new Set(["DASHBOARD", ...draft.allowedPages])),
       allowLiveTrading: draft.allowLiveTrading,
       allowScanners: draft.allowScanners,
       notes: draft.notes.trim() || null,
@@ -92,7 +94,9 @@ export function useAdminUsers() {
               ? days
               : 30,
         maxLiveStrategies: preset.maxLive,
+        allowAllStrategies: effectivePlan === "UNLIMITED" ? true : draft.allowAllStrategies,
         allowedStrategies: effectivePlan === "UNLIMITED" ? [] : draft.allowedStrategies,
+        allowedPages: effectivePlan === "UNLIMITED" ? preset.defaultPages : Array.from(new Set(["DASHBOARD", ...draft.allowedPages])),
         allowLiveTrading: preset.live,
         allowScanners: preset.scanners,
       });

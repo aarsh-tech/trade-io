@@ -52,7 +52,9 @@ export async function runSubscriptionSpecs() {
     subscriptionStartsAt: new Date(),
     subscriptionExpiresAt: futureDate,
     maxLiveStrategies: 1,
+    allowAllStrategies: false,
     allowedStrategies: [StrategyType.BREAKOUT_15MIN],
+    allowedPages: ['DASHBOARD', 'STRATEGIES', 'PAPER_TRADES', 'BROKERS', 'SCANNERS'],
     allowLiveTrading: true,
     allowScanners: true,
     subscriptionNotes: null,
@@ -73,14 +75,53 @@ export async function runSubscriptionSpecs() {
   // Allowed strategy (0 active) -> passes
   await svc.assertCanStartStrategy('u-client1', 's1', StrategyType.BREAKOUT_15MIN, false);
 
-  // Disallowed strategy -> rejected
-  let deniedOther = false;
+  // Disallowed strategy -> rejected EVEN in Paper mode!
+  let deniedOtherLive = false;
   try {
     await svc.assertCanStartStrategy('u-client1', 's2', StrategyType.STOCKS_IN_PLAY, false);
   } catch {
-    deniedOther = true;
+    deniedOtherLive = true;
   }
-  assert(deniedOther, 'SINGLE_STRATEGY user must be blocked from starting unentitled strategy');
+  assert(deniedOtherLive, 'SINGLE_STRATEGY user must be blocked from starting unentitled strategy');
+
+  let deniedOtherPaper = false;
+  try {
+    await svc.assertCanCreateStrategy('u-client1', StrategyType.STOCKS_IN_PLAY, true);
+  } catch {
+    deniedOtherPaper = true;
+  }
+  assert(deniedOtherPaper, 'User with allowAllStrategies=false must also be blocked from creating unpermitted Paper strategy');
+
+  // 499 Paper plan without BROKERS page -> blocked from Brokers API
+  const paperClientRow = {
+    ...clientRow,
+    id: 'u-paper1',
+    subscriptionPlan: SubscriptionPlan.PAPER,
+    maxLiveStrategies: 0,
+    allowAllStrategies: false,
+    allowedStrategies: [],
+    allowedPages: ['DASHBOARD', 'PAPER_TRADES', 'SCANNERS'],
+    allowLiveTrading: false,
+  };
+  const paperSvc = new SubscriptionService({
+    user: { findUnique: async () => paperClientRow },
+    strategy: { count: async () => 0 },
+  } as any);
+  let deniedBroker = false;
+  try {
+    await paperSvc.assertCanAccessBrokers('u-paper1');
+  } catch {
+    deniedBroker = true;
+  }
+  assert(deniedBroker, 'PAPER plan without BROKERS page must be blocked from broker endpoints');
+
+  let deniedPaperStrat = false;
+  try {
+    await paperSvc.assertCanCreateStrategy('u-paper1', StrategyType.BREAKOUT_15MIN, true);
+  } catch {
+    deniedPaperStrat = true;
+  }
+  assert(deniedPaperStrat, 'PAPER plan with 0 selected strategies & STRATEGIES omitted must block creating any strategy');
 
   // Second concurrent live strategy -> rejected
   activeLiveCount = 1;

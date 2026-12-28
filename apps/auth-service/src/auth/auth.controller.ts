@@ -7,6 +7,7 @@ import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { RegisterDto, LoginDto, RefreshTokenDto, Verify2faDto, ForgotPasswordDto, ResetPasswordDto } from './dto/auth.dto';
+import { extractReqMeta } from '../audit/audit.service';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -25,8 +26,8 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { ttl: 60000, limit: 10 } })
   @ApiOperation({ summary: 'Login with email + password' })
-  async login(@Body() dto: LoginDto) {
-    const result = await this.authService.login(dto);
+  async login(@Request() req, @Body() dto: LoginDto) {
+    const result = await this.authService.login(dto, extractReqMeta(req));
     return { success: true, data: result };
   }
 
@@ -42,8 +43,8 @@ export class AuthController {
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Logout and invalidate refresh token' })
-  async logout(@Body() dto: RefreshTokenDto) {
-    const result = await this.authService.logout(dto.refreshToken);
+  async logout(@Request() req, @Body() dto: RefreshTokenDto) {
+    const result = await this.authService.logout(dto.refreshToken, extractReqMeta(req));
     return { success: true, data: result };
   }
 

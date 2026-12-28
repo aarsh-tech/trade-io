@@ -12,6 +12,7 @@ import { StrategyModule } from './strategy/strategy.module';
 import { SwingScannerModule } from './swing-scanner/swing-scanner.module';
 import { OrdersModule } from './orders/orders.module';
 import { AdminModule } from './admin/admin.module';
+import { AuditModule } from './audit/audit.module';
 import { RiskModule } from './risk/risk.module';
 import { SubscriptionModule } from './subscription/subscription.module';
 import { HealthController } from './health/health.controller';
@@ -21,6 +22,7 @@ import { HealthController } from './health/health.controller';
     ConfigModule.forRoot({ isGlobal: true }),
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 500 }]),
     PrismaModule,
+    AuditModule,
     UsersModule,
     AuthModule,
     SubscriptionModule,

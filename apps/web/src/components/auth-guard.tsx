@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/store";
 import { useTokenRefresh } from "@/hooks/useTokenRefresh";
+import { api, subscriptionApi } from "@/lib/api";
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, clearAuth } = useAuthStore();
@@ -27,6 +28,20 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
         isAuthenticated: true,
         accessToken: access || null,
         refreshToken: refresh || null,
+      });
+    }
+
+    if (access || refresh) {
+      // Refresh user role + latest subscription/page permissions cleanly in background
+      Promise.allSettled([api.get("/auth/me"), subscriptionApi.me()]).then(([meRes, subRes]) => {
+        const me = meRes.status === "fulfilled" ? meRes.value.data?.data : null;
+        const ent = subRes.status === "fulfilled" ? subRes.value.data?.data?.entitlement : null;
+        if (me || ent) {
+          useAuthStore.getState().updateUser({
+            ...(me ? { role: me.role, name: me.name, email: me.email, isActive: me.isActive } : {}),
+            ...(ent ? { entitlement: ent } : {}),
+          });
+        }
       });
     }
   }, [clearAuth, router]);

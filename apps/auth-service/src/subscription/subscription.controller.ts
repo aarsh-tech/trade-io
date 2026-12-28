@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Public } from '../auth/decorators/public.decorator';
 import { SubscriptionService } from './subscription.service';
+import { extractReqMeta } from '../audit/audit.service';
 
 @ApiTags('Subscription')
 @Controller('subscription')
@@ -37,7 +38,7 @@ export class SubscriptionController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Record user acknowledgment of SEBI risk disclosure and No Guaranteed Returns policy' })
   async acknowledgeRisk(@Request() req) {
-    const data = await this.subscriptionService.acknowledgeRiskPolicy(req.user.id);
+    const data = await this.subscriptionService.acknowledgeRiskPolicy(req.user.id, extractReqMeta(req));
     return { success: true, data };
   }
 }

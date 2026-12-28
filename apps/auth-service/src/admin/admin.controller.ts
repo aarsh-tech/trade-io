@@ -18,6 +18,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { Role } from '@prisma/client';
 import { AdminService } from './admin.service';
 import { SubscriptionService } from '../subscription/subscription.service';
+import { AuditService, extractReqMeta } from '../audit/audit.service';
 import { UpdateUserSubscriptionDto } from '../subscription/dto/subscription.dto';
 import {
   CreateUserDto,
@@ -35,6 +36,7 @@ export class AdminController {
   constructor(
     private readonly adminService: AdminService,
     private readonly subscriptionService: SubscriptionService,
+    private readonly auditService: AuditService,
   ) { }
 
   @Get('users')
@@ -76,10 +78,25 @@ export class AdminController {
   @Patch('users/:id/subscription')
   @ApiOperation({ summary: 'Assign or update a user subscription plan & allowed strategies (Admin only)' })
   async updateSubscription(
+    @Request() req,
     @Param('id') id: string,
     @Body() dto: UpdateUserSubscriptionDto,
   ) {
-    const data = await this.subscriptionService.adminUpdateSubscription(id, dto);
+    const data = await this.subscriptionService.adminUpdateSubscription(id, dto, req.user.id, extractReqMeta(req));
+    return { success: true, data };
+  }
+
+  @Get('users/:id/activity')
+  @ApiOperation({ summary: 'Get active sessions and operation audit trace for a user (Admin only)' })
+  async userActivity(@Param('id') id: string) {
+    const data = await this.auditService.getUserActivity(id, 80);
+    return { success: true, data };
+  }
+
+  @Delete('sessions/:sessionId')
+  @ApiOperation({ summary: 'Revoke a single active user refresh session (Admin only)' })
+  async revokeSingleSession(@Request() req, @Param('sessionId') sessionId: string) {
+    const data = await this.auditService.revokeSession(sessionId, req.user.id, extractReqMeta(req));
     return { success: true, data };
   }
 

@@ -77,11 +77,15 @@ export function buildUserColumns(h: ColumnHandlers): ColumnDef<AdminUser>[] {
         const ent = row.original.entitlement;
         if (!ent) return <span className="text-xs text-muted-foreground">—</span>;
         const isUnlimited = ent.isOwnerBypass || ent.plan === "UNLIMITED";
+        const stratText = isUnlimited || ent.allowAllStrategies
+          ? "All strategies"
+          : ent.allowedStrategies?.length
+            ? ent.allowedStrategies.join(", ")
+            : "0 strategies";
+        const modeText = ent.allowLiveTrading ? "Live + Paper" : "Paper only";
         const strategySummary = isUnlimited
-          ? "All strategies · Never expires"
-          : `${ent.allowedStrategies?.length ? ent.allowedStrategies.join(", ") : ent.allowLiveTrading ? "All in tier" : "Paper only"} · ${
-              ent.expiresAt ? `${ent.daysRemaining ?? 0}d left` : ent.status
-            }`;
+          ? "All pages · All strategies · Never expires"
+          : `${stratText} (${modeText}) · ${ent.expiresAt ? `${ent.daysRemaining ?? 0}d left` : ent.status}`;
         return (
           <div className="space-y-0.5 min-w-[180px]">
             <div className="flex items-center gap-1.5">

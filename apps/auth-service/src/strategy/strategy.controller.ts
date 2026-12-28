@@ -15,6 +15,7 @@ import { CreateStrategyDto, UpdateStrategyDto } from './dto/strategy.dto';
 import { PrismaService } from '../prisma/prisma.service';
 import { OrdersService } from '../orders/orders.service';
 import { SubscriptionService } from '../subscription/subscription.service';
+import { AuditService, extractReqMeta } from '../audit/audit.service';
 
 @ApiTags('Strategies')
 @Controller('strategies')
@@ -32,6 +33,7 @@ export class StrategyController {
     private readonly prisma: PrismaService,
     private readonly ordersService: OrdersService,
     private readonly subscriptionService: SubscriptionService,
+    private readonly auditService: AuditService,
   ) { }
 
   @Get()
@@ -70,6 +72,13 @@ export class StrategyController {
   @ApiOperation({ summary: 'Create a new strategy' })
   async create(@Request() req, @Body() dto: CreateStrategyDto) {
     const data = await this.strategyService.create(req.user.id, dto);
+    void this.auditService.log({
+      userId: req.user.id,
+      action: 'STRATEGY_CREATED',
+      target: `${dto.name} (${dto.type})`,
+      details: { isPaperTrade: dto.isPaperTrade ?? true },
+      ...extractReqMeta(req),
+    });
     return { success: true, data };
   }
 
@@ -81,6 +90,13 @@ export class StrategyController {
     @Body() dto: UpdateStrategyDto,
   ) {
     const data = await this.strategyService.update(req.user.id, id, dto);
+    void this.auditService.log({
+      userId: req.user.id,
+      action: 'STRATEGY_UPDATED',
+      target: data.name,
+      details: { type: data.type, isPaperTrade: data.isPaperTrade },
+      ...extractReqMeta(req),
+    });
     return { success: true, data };
   }
 
@@ -88,6 +104,12 @@ export class StrategyController {
   @ApiOperation({ summary: 'Delete a strategy' })
   async delete(@Request() req, @Param('id') id: string) {
     await this.strategyService.delete(req.user.id, id);
+    void this.auditService.log({
+      userId: req.user.id,
+      action: 'STRATEGY_DELETED',
+      target: id,
+      ...extractReqMeta(req),
+    });
     return { success: true };
   }
 
@@ -111,6 +133,13 @@ export class StrategyController {
     );
     const engine = this.getEngine(strategy.type);
     const result = await engine.start(id);
+    void this.auditService.log({
+      userId: req.user.id,
+      action: 'STRATEGY_STARTED',
+      target: `${strategy.name} (${strategy.type})`,
+      details: { mode: strategy.isPaperTrade ? 'PAPER' : 'LIVE' },
+      ...extractReqMeta(req),
+    });
     return { success: true, data: result };
   }
 
@@ -122,6 +151,12 @@ export class StrategyController {
     await engine.stop(id);
     // Tell the scheduler not to auto-restart this strategy today
     this.scheduler.notifyManualStop(id);
+    void this.auditService.log({
+      userId: req.user.id,
+      action: 'STRATEGY_STOPPED',
+      target: `${strategy.name} (${strategy.type})`,
+      ...extractReqMeta(req),
+    });
     return { success: true };
   }
 
@@ -132,6 +167,12 @@ export class StrategyController {
     const engine = this.getEngine(strategy.type);
     if ((engine as any).squareOff) {
       const result = await (engine as any).squareOff(id);
+      void this.auditService.log({
+        userId: req.user.id,
+        action: 'STRATEGY_SQUARED_OFF',
+        target: `${strategy.name} (${strategy.type})`,
+        ...extractReqMeta(req),
+      });
       return { success: true, data: result };
     }
     return { success: false, message: 'Square-off not supported for this strategy type' };
@@ -145,6 +186,13 @@ export class StrategyController {
     @Body('autoStart') autoStart: boolean,
   ) {
     const data = await this.strategyService.setAutoStart(req.user.id, id, autoStart);
+    void this.auditService.log({
+      userId: req.user.id,
+      action: 'STRATEGY_AUTOSTART_TOGGLED',
+      target: data.name,
+      details: { autoStart },
+      ...extractReqMeta(req),
+    });
     return { success: true, data };
   }
 

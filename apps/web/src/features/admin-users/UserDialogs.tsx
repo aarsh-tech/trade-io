@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Check, Copy, KeyRound, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import {
+  PAGE_MODULE_CHOICES,
   PLAN_PRESETS,
   STRATEGY_CHOICES,
   type AdminUser,
@@ -34,7 +35,9 @@ const INITIAL_DRAFT: CreateUserDraft = {
   role: "USER",
   plan: "SINGLE_STRATEGY",
   durationDays: "30",
+  allowAllStrategies: false,
   allowedStrategies: ["BREAKOUT_15MIN"],
+  allowedPages: ["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "BROKERS", "SCANNERS"],
 };
 
 export function ProvisionUserDialog({ open, onOpenChange, onProvision }: ProvisionUserDialogProps) {
@@ -177,7 +180,16 @@ export function ProvisionUserDialog({ open, onOpenChange, onProvision }: Provisi
                     <label className="font-semibold text-foreground/85">Subscription Plan</label>
                     <select
                       value={draft.plan}
-                      onChange={(e) => setDraft({ ...draft, plan: e.target.value as PlanId })}
+                      onChange={(e) => {
+                        const next = e.target.value as PlanId;
+                        const preset = PLAN_PRESETS.find((p) => p.id === next);
+                        setDraft({
+                          ...draft,
+                          plan: next,
+                          allowAllStrategies: preset?.allStrategies ?? false,
+                          allowedPages: preset ? [...preset.defaultPages] : draft.allowedPages,
+                        });
+                      }}
                       className="w-full h-9 px-3 rounded-md border border-input bg-background text-xs"
                     >
                       {PLAN_PRESETS.map((p) => (
@@ -201,32 +213,74 @@ export function ProvisionUserDialog({ open, onOpenChange, onProvision }: Provisi
                 </div>
 
                 {draft.plan !== "UNLIMITED" && (
-                  <div className="space-y-1.5">
-                    <label className="font-semibold text-foreground/85">Allowed Live Strategies</label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-md border border-border bg-muted/20 p-2.5">
-                      {STRATEGY_CHOICES.map((st) => {
-                        const checked = draft.allowedStrategies.includes(st.id);
-                        return (
-                          <label key={st.id} className="flex items-center gap-2 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={(e) =>
-                                setDraft((prev) => ({
-                                  ...prev,
-                                  allowedStrategies: e.target.checked
-                                    ? [...prev.allowedStrategies, st.id]
-                                    : prev.allowedStrategies.filter((x) => x !== st.id),
-                                }))
-                              }
-                              className="h-3.5 w-3.5 accent-primary"
-                            />
-                            <span>{st.label}</span>
-                          </label>
-                        );
-                      })}
+                  <>
+                    <div className="space-y-1.5">
+                      <label className="font-semibold text-foreground/85">Visible Pages / Modules</label>
+                      <div className="grid grid-cols-2 gap-1.5 rounded-md border border-border bg-muted/20 p-2.5">
+                        {PAGE_MODULE_CHOICES.map((mod) => {
+                          const checked = draft.allowedPages.includes(mod.id);
+                          return (
+                            <label key={mod.id} className="flex items-center gap-2 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setDraft((prev) => ({
+                                    ...prev,
+                                    allowedPages: e.target.checked
+                                      ? [...prev.allowedPages, mod.id]
+                                      : prev.allowedPages.filter((x) => x !== mod.id),
+                                  }))
+                                }
+                                className="h-3.5 w-3.5 accent-primary"
+                              />
+                              <span>{mod.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="font-semibold text-foreground/85">Permitted Strategies (Paper &amp; Live)</label>
+                        <label className="flex items-center gap-1.5 text-[11px] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={draft.allowAllStrategies}
+                            onChange={(e) => setDraft((prev) => ({ ...prev, allowAllStrategies: e.target.checked }))}
+                            className="h-3.5 w-3.5 accent-primary"
+                          />
+                          <span>All strategies</span>
+                        </label>
+                      </div>
+                      {!draft.allowAllStrategies && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-md border border-border bg-muted/20 p-2.5">
+                          {STRATEGY_CHOICES.map((st) => {
+                            const checked = draft.allowedStrategies.includes(st.id);
+                            return (
+                              <label key={st.id} className="flex items-center gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) =>
+                                    setDraft((prev) => ({
+                                      ...prev,
+                                      allowedStrategies: e.target.checked
+                                        ? [...prev.allowedStrategies, st.id]
+                                        : prev.allowedStrategies.filter((x) => x !== st.id),
+                                    }))
+                                  }
+                                  className="h-3.5 w-3.5 accent-primary"
+                                />
+                                <span>{st.label}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </>
                 )}
               </>
             )}

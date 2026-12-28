@@ -310,12 +310,16 @@ export const adminApi = {
       durationDays?: number;
       expiresAt?: string | null;
       maxLiveStrategies?: number;
+      allowAllStrategies?: boolean;
       allowedStrategies?: string[];
+      allowedPages?: string[];
       allowLiveTrading?: boolean;
       allowScanners?: boolean;
       notes?: string | null;
     }
   ) => api.patch(`/admin/users/${userId}/subscription`, data),
+  getUserActivity: (userId: string) => api.get(`/admin/users/${userId}/activity`),
+  revokeSingleSession: (sessionId: string) => api.delete(`/admin/sessions/${sessionId}`),
   resetPassword: (userId: string, newPassword?: string) =>
     api.post(`/admin/users/${userId}/reset-password`, { newPassword }),
   revokeSessions: (userId: string) =>

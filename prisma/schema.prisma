@@ -53,7 +53,9 @@ model User {
   subscriptionStartsAt   DateTime?
   subscriptionExpiresAt  DateTime?
   maxLiveStrategies      Int                @default(0)
+  allowAllStrategies     Boolean            @default(false)
   allowedStrategies      StrategyType[]     @default([])
+  allowedPages           String[]           @default(["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "SCANNERS"])
   allowLiveTrading       Boolean            @default(false)
   allowScanners          Boolean            @default(true)
   subscriptionNotes      String?
@@ -73,6 +75,7 @@ model User {
   refreshTokens     RefreshToken[]
   swingScans        SwingScan[]
   watchlists        Watchlist[]
+  auditLogs         AuditLog[]
 
   @@map("users")
 }
@@ -81,12 +84,32 @@ model RefreshToken {
   id        String   @id @default(cuid())
   userId    String
   token     String   @unique
+  ipAddress String?
+  userAgent String?
   expiresAt DateTime
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("refresh_tokens")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String
+  actorId   String?
+  action    String
+  target    String?
+  details   String?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
 }
 
 // ─── Broker Accounts ──────────────────────────────────────────────────────────

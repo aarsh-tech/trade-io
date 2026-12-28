@@ -8,6 +8,16 @@ export const ACTIVE_STRATEGY_TYPES: StrategyType[] = [
   StrategyType.STOCK_IRON_CONDOR,
 ];
 
+export const APP_PAGE_MODULES = [
+  'DASHBOARD',
+  'STRATEGIES',
+  'PAPER_TRADES',
+  'BROKERS',
+  'SCANNERS',
+] as const;
+
+export type AppPageModule = (typeof APP_PAGE_MODULES)[number];
+
 export interface PlanDefinition {
   plan: SubscriptionPlan;
   name: string;
@@ -16,6 +26,8 @@ export interface PlanDefinition {
   maxLiveStrategies: number; // -1 = unlimited
   allowLiveTrading: boolean;
   allowScanners: boolean;
+  allowAllStrategies: boolean;
+  defaultAllowedPages: AppPageModule[];
   features: string[];
   highlighted?: boolean;
   hiddenFromPublic?: boolean;
@@ -30,6 +42,8 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     maxLiveStrategies: 0,
     allowLiveTrading: false,
     allowScanners: false,
+    allowAllStrategies: false,
+    defaultAllowedPages: ['DASHBOARD', 'PAPER_TRADES'],
     features: [
       'Paper trading workspace',
       'Order & P&L ledger preview',
@@ -45,9 +59,11 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     maxLiveStrategies: 0,
     allowLiveTrading: false,
     allowScanners: true,
+    allowAllStrategies: false,
+    defaultAllowedPages: ['DASHBOARD', 'STRATEGIES', 'PAPER_TRADES', 'SCANNERS'],
     features: [
       'All live scanners (OHL, In-Play Radar, OI Build-up, Order Blocks, Swing VCP)',
-      'Unlimited paper trading across supported strategies',
+      'Paper trading on admin-enabled strategies',
       'P&L Ledger & contract-note charge simulation',
       'Zero live broker execution',
     ],
@@ -60,6 +76,8 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     maxLiveStrategies: 1,
     allowLiveTrading: true,
     allowScanners: true,
+    allowAllStrategies: false,
+    defaultAllowedPages: ['DASHBOARD', 'STRATEGIES', 'PAPER_TRADES', 'BROKERS', 'SCANNERS'],
     highlighted: true,
     features: [
       '1 live automated strategy slot (e.g. 15-Min Index Breakout or In-Play Fade)',
@@ -76,6 +94,8 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     maxLiveStrategies: 2,
     allowLiveTrading: true,
     allowScanners: true,
+    allowAllStrategies: true,
+    defaultAllowedPages: ['DASHBOARD', 'STRATEGIES', 'PAPER_TRADES', 'BROKERS', 'SCANNERS'],
     features: [
       'Up to 2 live automated strategies simultaneously',
       'Access to all supported intraday & options strategies',
@@ -91,6 +111,8 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     maxLiveStrategies: 5,
     allowLiveTrading: true,
     allowScanners: true,
+    allowAllStrategies: true,
+    defaultAllowedPages: ['DASHBOARD', 'STRATEGIES', 'PAPER_TRADES', 'BROKERS', 'SCANNERS'],
     features: [
       'Up to 5 live automated strategies simultaneously',
       'All engines: Index Breakout, Stocks-in-Play, Option Scalper, Iron Condor, EMA-VWAP',
@@ -106,6 +128,8 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     maxLiveStrategies: -1,
     allowLiveTrading: true,
     allowScanners: true,
+    allowAllStrategies: true,
+    defaultAllowedPages: ['DASHBOARD', 'STRATEGIES', 'PAPER_TRADES', 'BROKERS', 'SCANNERS'],
     hiddenFromPublic: true,
     features: [
       'Unlimited live and paper strategies',
@@ -140,7 +164,9 @@ export interface SubscriptionUserLike {
   subscriptionStartsAt?: Date | string | null;
   subscriptionExpiresAt?: Date | string | null;
   maxLiveStrategies?: number | null;
+  allowAllStrategies?: boolean | null;
   allowedStrategies?: StrategyType[] | null;
+  allowedPages?: string[] | null;
   allowLiveTrading?: boolean | null;
   allowScanners?: boolean | null;
   subscriptionNotes?: string | null;
@@ -155,8 +181,10 @@ export interface EffectiveEntitlement {
   isOwnerBypass: boolean;
   allowLiveTrading: boolean;
   allowScanners: boolean;
+  allowAllStrategies: boolean;
   maxLiveStrategies: number; // -1 = unlimited
-  allowedStrategies: StrategyType[]; // empty = all active strategies allowed
+  allowedStrategies: StrategyType[];
+  allowedPages: AppPageModule[];
   startsAt: string | null;
   expiresAt: string | null;
   daysRemaining: number | null;
@@ -199,8 +227,10 @@ export function resolveEffectiveEntitlement(
       isOwnerBypass: isOwnerAccount(user),
       allowLiveTrading: true,
       allowScanners: true,
+      allowAllStrategies: true,
       maxLiveStrategies: -1,
       allowedStrategies: [],
+      allowedPages: [...APP_PAGE_MODULES],
       startsAt: user.subscriptionStartsAt ? new Date(user.subscriptionStartsAt).toISOString() : null,
       expiresAt: null,
       daysRemaining: null,
@@ -227,6 +257,18 @@ export function resolveEffectiveEntitlement(
     ? Math.max(0, Math.ceil((expiresDate.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)))
     : null;
 
+  const validPages = Array.isArray(user.allowedPages) && user.allowedPages.length > 0
+    ? (user.allowedPages.filter((p): p is AppPageModule =>
+        (APP_PAGE_MODULES as readonly string[]).includes(p),
+      ))
+    : [...def.defaultAllowedPages];
+
+  const allowScanners = isActive && (user.allowScanners ?? def.allowScanners);
+  const effectivePages = validPages.filter((p) => {
+    if (p === 'SCANNERS' && !allowScanners) return false;
+    return true;
+  });
+
   return {
     plan,
     planName: def.name,
@@ -234,9 +276,11 @@ export function resolveEffectiveEntitlement(
     isActive,
     isOwnerBypass: false,
     allowLiveTrading: isActive && (user.allowLiveTrading ?? def.allowLiveTrading),
-    allowScanners: isActive && (user.allowScanners ?? def.allowScanners),
+    allowScanners,
+    allowAllStrategies: user.allowAllStrategies ?? def.allowAllStrategies,
     maxLiveStrategies: isActive ? (user.maxLiveStrategies ?? def.maxLiveStrategies) : 0,
     allowedStrategies: Array.isArray(user.allowedStrategies) ? user.allowedStrategies : [],
+    allowedPages: effectivePages,
     startsAt: user.subscriptionStartsAt ? new Date(user.subscriptionStartsAt).toISOString() : null,
     expiresAt: expiresDate ? expiresDate.toISOString() : null,
     daysRemaining,

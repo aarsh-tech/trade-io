@@ -5,6 +5,8 @@ import { Check, Lock } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { StrategyFormState } from "../types";
+import { useAuthStore } from "@/store";
+import { canUseStrategyType } from "@/lib/entitlement";
 import { Field, Section } from "../../_components/form-ui";
 import { RISK_STYLE, STRATEGY_TYPES, getTypeMeta, type StrategyType } from "../../_components/strategy-types";
 
@@ -19,20 +21,22 @@ interface Step1Props {
 }
 
 export function Step1StrategyType({ form, set, onSelectType, typeLocked, nameError }: Step1Props) {
+  const user = useAuthStore((s) => s.user);
   const cards = typeLocked
     ? STRATEGY_TYPES.filter((t) => t.type === form.type).concat(
         STRATEGY_TYPES.some((t) => t.type === form.type) || !form.type ? [] : [getTypeMeta(form.type)],
       )
     : STRATEGY_TYPES;
+  const permittedCards = cards.filter((t) => canUseStrategyType(user, t.type));
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (typeLocked) return;
+    if (typeLocked || permittedCards.length === 0) return;
     const keys = ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"];
     if (!keys.includes(e.key)) return;
     e.preventDefault();
-    const idx = Math.max(0, STRATEGY_TYPES.findIndex((t) => t.type === form.type));
+    const idx = Math.max(0, permittedCards.findIndex((t) => t.type === form.type));
     const dir = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
-    const next = STRATEGY_TYPES[(idx + dir + STRATEGY_TYPES.length) % STRATEGY_TYPES.length];
+    const next = permittedCards[(idx + dir + permittedCards.length) % permittedCards.length];
     onSelectType(next.type);
     requestAnimationFrame(() => document.getElementById(`type-${next.type}`)?.focus());
   };
@@ -70,6 +74,7 @@ export function Step1StrategyType({ form, set, onSelectType, typeLocked, nameErr
           className={cn("grid gap-3", typeLocked ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2")}
         >
           {cards.map((t) => {
+            const allowed = typeLocked || canUseStrategyType(user, t.type);
             const selected = form.type === t.type;
             const Icon = t.icon;
             return (
@@ -79,13 +84,17 @@ export function Step1StrategyType({ form, set, onSelectType, typeLocked, nameErr
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                tabIndex={selected || (!form.type && t === cards[0]) ? 0 : -1}
-                disabled={typeLocked}
-                onClick={() => onSelectType(t.type)}
+                tabIndex={allowed && (selected || (!form.type && t === permittedCards[0])) ? 0 : -1}
+                disabled={typeLocked || !allowed}
+                onClick={() => allowed && onSelectType(t.type)}
                 className={cn(
                   "relative flex min-h-11 flex-col gap-3 rounded-lg border p-4 text-left transition-colors",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  selected ? "border-primary bg-brand-subtle ring-1 ring-primary/40" : "border-border bg-card hover:border-primary/50 hover:bg-muted",
+                  !allowed
+                    ? "border-border bg-muted/40 opacity-55 cursor-not-allowed"
+                    : selected
+                      ? "border-primary bg-brand-subtle ring-1 ring-primary/40"
+                      : "border-border bg-card hover:border-primary/50 hover:bg-muted",
                   typeLocked && "cursor-default",
                 )}
               >
@@ -99,6 +108,11 @@ export function Step1StrategyType({ form, set, onSelectType, typeLocked, nameErr
                       <span className={cn("rounded-sm border px-1.5 py-0.5 text-[11px] font-semibold", RISK_STYLE[t.risk])}>
                         {t.risk} risk
                       </span>
+                      {!allowed && (
+                        <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                          <Lock className="h-2.5 w-2.5" /> Locked on current plan
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t.tagline}</p>
                   </div>

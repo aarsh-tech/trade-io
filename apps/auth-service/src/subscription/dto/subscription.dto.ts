@@ -36,10 +36,19 @@ export class UpdateUserSubscriptionDto {
   @IsOptional()
   maxLiveStrategies?: number;
 
+  @IsBoolean()
+  @IsOptional()
+  allowAllStrategies?: boolean;
+
   @IsArray()
   @IsEnum(StrategyType, { each: true })
   @IsOptional()
   allowedStrategies?: StrategyType[];
+
+  @IsArray()
+  @IsString({ each: true })
+  @IsOptional()
+  allowedPages?: string[];
 
   @IsBoolean()
   @IsOptional()

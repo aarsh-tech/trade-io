@@ -17,6 +17,7 @@ import { StockIronCondorEngine } from '../strategy/stock-iron-condor.engine';
 import { OrdersService } from '../orders/orders.service';
 import { UpdateRiskSettingsDto } from './dto/risk.dto';
 import { isKiteAuthError } from '../common/utils/kite-errors';
+import { AuditService } from '../audit/audit.service';
 import { DEFAULT_MAX_ORDER_QTY, appliesQtyLimits, getFreezeLimit } from '../order-gateway/order-rules';
 
 const IST_DATE_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -44,6 +45,7 @@ export class RiskService {
     private readonly optionScalperEngine: OptionScalperEngine,
     @Inject(forwardRef(() => StockIronCondorEngine))
     private readonly stockIronCondorEngine: StockIronCondorEngine,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -220,6 +222,7 @@ export class RiskService {
         killSwitchTriggeredAt: new Date(),
       },
     });
+    void this.audit.log({ userId, action: 'KILL_SWITCH_TRIGGERED', details: reason });
 
     // 2. Fetch all active strategies for this user
     const strategies = await this.prisma.strategy.findMany({
@@ -285,6 +288,7 @@ export class RiskService {
 
     this.gateway.resetCircuitBreaker(userId);
     this.logger.log(`✅ [KILL SWITCH RESET] Trading safety lock released for user ${userId}`);
+    void this.audit.log({ userId, action: 'KILL_SWITCH_RESET' });
 
     return {
       success: true,

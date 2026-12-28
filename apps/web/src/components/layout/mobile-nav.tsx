@@ -11,6 +11,7 @@ import { authApi } from "@/lib/api";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { openRiskDisclosure } from "@/components/shared/risk-disclosure-modal";
+import { canAccessModule } from "@/lib/entitlement";
 import {
   ADMIN_NAV,
   ALL_NAV_ITEMS,
@@ -91,7 +92,9 @@ export function MobileBottomNav() {
         className="fixed bottom-0 inset-x-0 z-40 bg-popover border-t border-border md:hidden pb-[env(safe-area-inset-bottom,0px)]"
       >
         <div className="grid grid-cols-5 h-14 max-w-lg mx-auto">
-          {primaryNav.map(({ href, label, icon: Icon }) => {
+          {primaryNav
+            .filter((item) => canAccessModule(user, item.module))
+            .map(({ href, label, icon: Icon }) => {
             const active = isActivePath(pathname, href);
             return (
               <Link
@@ -167,7 +170,13 @@ export function MobileBottomNav() {
                 </Link>
               )}
 
-              {[...NAV_GROUPS, ...(user?.role === "ADMIN" ? [{ title: "Administration", items: ADMIN_NAV }] : [])].map((group) => {
+              {[
+                ...NAV_GROUPS.map((g) => ({
+                  ...g,
+                  items: g.items.filter((item) => canAccessModule(user, item.module)),
+                })).filter((g) => g.items.length > 0),
+                ...(user?.role === "ADMIN" ? [{ title: "Administration", items: ADMIN_NAV }] : []),
+              ].map((group) => {
                 const items = group.items.filter((i) => !MOBILE_PRIMARY_HREFS.includes(i.href));
                 if (items.length === 0) return null;
                 return (

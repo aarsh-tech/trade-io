@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { openRiskDisclosure } from "@/components/shared/risk-disclosure-modal";
 import { ADMIN_NAV, NAV_GROUPS, isActivePath, type NavItem } from "@/components/layout/nav-config";
+import { canAccessModule } from "@/lib/entitlement";
 
 function NavLink({ item, active, collapsed }: { item: NavItem; active: boolean; collapsed: boolean }) {
   const { href, label, icon: Icon } = item;
@@ -76,7 +77,12 @@ export function Sidebar() {
 
         {/* Navigation */}
         <nav className={cn("flex-1 overflow-y-auto py-3", sidebarCollapsed ? "px-2" : "px-3")}>
-          {NAV_GROUPS.map((group, gi) => (
+          {NAV_GROUPS.map((group) => ({
+            ...group,
+            items: group.items.filter((item) => canAccessModule(user, item.module)),
+          }))
+            .filter((group) => group.items.length > 0)
+            .map((group, gi) => (
             <div key={group.title} className={cn(gi > 0 && "mt-6")}>
               {sidebarCollapsed ? (
                 gi > 0 && <div className="mx-2 mb-3 border-t border-border" aria-hidden />

@@ -7,6 +7,7 @@ import { MobileBottomNav } from "@/components/layout/mobile-nav";
 import { AuthGuard } from "@/components/auth-guard";
 import { MarketSocketProvider } from "@/components/market-socket-provider";
 import { RiskDisclosureModal } from "@/components/shared/risk-disclosure-modal";
+import { ModuleRouteGuard } from "@/components/layout/module-route-guard";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -24,7 +25,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <TopBar />
           <OfflineBanner />
           <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6 sm:py-6 lg:px-8 pb-[calc(5rem+env(safe-area-inset-bottom,0px))] md:pb-6">
-            <div className="mx-auto w-full max-w-[1600px]">{children}</div>
+            <div className="mx-auto w-full max-w-[1600px]">
+              <ModuleRouteGuard>{children}</ModuleRouteGuard>
+            </div>
           </main>
           <MobileBottomNav />
         </div>

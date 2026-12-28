@@ -1,7 +1,9 @@
 "use client";
 
-import { AlertTriangle, FlaskConical, Pencil, Zap } from "lucide-react";
+import { AlertTriangle, FlaskConical, Lock, Pencil, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAuthStore } from "@/store";
+import { canTradeLive } from "@/lib/entitlement";
 import { StrategyFormState, BrokerAccount, getLotSize } from "../types";
 import { Section, SummaryRow } from "../../_components/form-ui";
 import { RISK_STYLE, estimateRisk, getTypeMeta, inr } from "../../_components/strategy-types";
@@ -30,6 +32,8 @@ function EditLink({ step, onGoToStep, label }: { step: number; onGoToStep: (s: n
 }
 
 export function Step4BrokerReview({ form, set, brokers, errors, liveAck, onLiveAck, onGoToStep }: Step4Props) {
+  const user = useAuthStore((s) => s.user);
+  const liveAllowed = canTradeLive(user);
   const meta = getTypeMeta(form.type);
   const lotSize = form.lotSize || getLotSize(form.symbol, form.lotSize);
   const totalQty = Number(form.lots || 1) * lotSize;
@@ -65,18 +69,34 @@ export function Step4BrokerReview({ form, set, brokers, errors, liveAck, onLiveA
             type="button"
             role="radio"
             aria-checked={live}
-            onClick={() => set("isPaperTrade", false)}
+            disabled={!liveAllowed}
+            onClick={() => liveAllowed && set("isPaperTrade", false)}
             className={cn(
               "rounded-lg border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              live ? "border-warn bg-warn-subtle ring-1 ring-warn/40" : "border-border bg-card hover:border-warn/50 hover:bg-muted",
+              !liveAllowed
+                ? "border-border bg-muted/40 opacity-60 cursor-not-allowed"
+                : live
+                  ? "border-warn bg-warn-subtle ring-1 ring-warn/40"
+                  : "border-border bg-card hover:border-warn/50 hover:bg-muted",
             )}
           >
             <span className="mb-1 flex items-center gap-2">
-              <Zap className="h-4 w-4 shrink-0 text-warn" aria-hidden />
+              {liveAllowed ? (
+                <Zap className="h-4 w-4 shrink-0 text-warn" aria-hidden />
+              ) : (
+                <Lock className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+              )}
               <span className="text-sm font-semibold text-foreground">Live trading</span>
+              {!liveAllowed && (
+                <span className="rounded-sm border border-border bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                  Locked on Paper plan
+                </span>
+              )}
             </span>
             <span className="block text-xs text-muted-foreground">
-              Places real orders with real money on your connected broker account, including stop-loss orders.
+              {liveAllowed
+                ? "Places real orders with real money on your connected broker account, including stop-loss orders."
+                : "Your current subscription only allows Paper execution. Upgrade to Single Strategy (₹999/mo) or Pro for live orders."}
             </span>
           </button>
         </div>

@@ -1,6 +1,13 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
+export type AppPageModule =
+  | "DASHBOARD"
+  | "STRATEGIES"
+  | "PAPER_TRADES"
+  | "BROKERS"
+  | "SCANNERS";
+
 export interface UserEntitlement {
   plan: "FREE" | "PAPER" | "SINGLE_STRATEGY" | "PRO" | "ELITE" | "UNLIMITED";
   planName: string;
@@ -9,8 +16,10 @@ export interface UserEntitlement {
   isOwnerBypass: boolean;
   allowLiveTrading: boolean;
   allowScanners: boolean;
+  allowAllStrategies: boolean;
   maxLiveStrategies: number;
   allowedStrategies: string[];
+  allowedPages: AppPageModule[];
   startsAt: string | null;
   expiresAt: string | null;
   daysRemaining: number | null;
