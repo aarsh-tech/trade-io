@@ -50,12 +50,12 @@ export const STRATEGY_TYPES: StrategyTypeMeta[] = [
   {
     type: "STOCKS_IN_PLAY",
     label: "Stocks-in-Play",
-    tagline: "At 09:20 finds the stocks trading 10x their usual opening volume. In-play Fade (default) shorts a gap-up one when MFI, Stochastic or CMF turns down by 11:00 (with >4.5% & MFI<80-above-VWAP confirmation guards); Opening-range break shorts the break of its first candle.",
+    tagline: "At 09:20 finds stocks >= 10x opening volume (>= ₹5 Cr 1st bar, ATR >= 1.8%, gap <= 8%). In-play Fade shorts overbought rollovers and buys >= 12x gap-down turn-ups above VWAP by 11:00, with ORB Short fallback on empty days until 11:45.",
     risk: "High",
     riskNote: "Intraday short selling involves sharp upside risk and losing streaks; losing days and weeks are normal.",
     instrument: "Stocks (intraday, MIS, short selling)",
     bestFor: "News and results days, with fixed rupee risk per trade",
-    timing: "Fade: 09:20 to 11:00 entries (delayed/long until 11:15); ORB: until 15:00. Square-off 15:05",
+    timing: "Fade: 09:20–11:00 (delay/long until 11:15), ORB Short fallback: until 11:45. Square-off 15:05",
     icon: Flame,
     tile: "bg-loss-subtle text-loss border-loss/30",
     defaultName: "In-play Fade",
@@ -272,7 +272,7 @@ export function estimateRisk(form: StrategyFormState): RiskEstimate {
           ...(riskText ? { perTradeText: riskText } : {}),
           perDay: perTrade ? perTrade * trades : null,
           targetPerTrade: perTrade && tr > 0 ? perTrade * tr : null,
-          basis: `Shares are sized so the stop (${stopDesc}) loses at most ${riskPct > 0 ? `${riskPct}% of free Zerodha funds${maxRisk > 0 ? ` (capped at ₹${maxRisk})` : ""}` : "your max loss"}, and your free Zerodha funds allow at Zerodha's leverage for the stock (fallback ${form.sipLeverage || 4}x). A jump through the stop can lose a little more. Target ${tr > 0 ? `${tr}x the stop` : "off"}${n(form.sipBreakevenAtR) > 0 ? `; the stop moves to ${n(form.sipBreakevenLockR) > 0 ? `entry +${form.sipBreakevenLockR}x` : "the entry"} at +${form.sipBreakevenAtR}x` : ""}${form.sipProfitLock !== false ? (tr === 0 ? ", then locks +0.4x at +1.5x, +1.4x at +2.5x and +1x trail each +1x" : ", then locks +0.4x at +1.5x and +1.4x at +2.5x") : ""}; otherwise 15:05.`,
+          basis: `Shares are sized so the stop (${stopDesc}) loses at most ${riskPct > 0 ? `${riskPct}% of free Zerodha funds${maxRisk > 0 ? ` (capped at ₹${maxRisk})` : ""}` : "your max loss"}, and your free Zerodha funds allow at Zerodha's leverage for the stock (fallback ${form.sipLeverage || 4}x). A jump through the stop can lose a little more. Target ${tr > 0 ? `${tr}x the stop` : "off"}${n(form.sipBreakevenAtR) > 0 ? `; the stop moves to ${n(form.sipBreakevenLockR) > 0 ? `entry +${form.sipBreakevenLockR}x` : "the entry"} at +${form.sipBreakevenAtR}x` : ""}${form.sipProfitLock !== false ? (tr === 0 ? ", then locks +0.4x at +1.5x, +0.7x at +1.8x, +1.4x at +2.5x, +2.1x at +3.2x and +1x trail each +1x" : ", then locks +0.4x at +1.5x, +0.7x at +1.8x, +1.4x at +2.5x and +2.1x at +3.2x") : ""}; otherwise 15:05.`,
         };
       }
       if (form.sipSetup === "OI") {
