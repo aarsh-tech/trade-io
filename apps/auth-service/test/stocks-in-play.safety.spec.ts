@@ -1448,12 +1448,14 @@ describe('FADE spread guard and marketable LIMIT collar', () => {
 });
 
 describe('fade: tight 5-day range breakdown fallback (rangeFallback)', () => {
-  it('resolves rangeFallback on by default for FADE and off when disabled', () => {
+  it('resolves orbFallback on by default for FADE and rangeFallback opt-in', () => {
     const w = makeWorld();
-    expect(w.engine.resolveConfig({ setup: 'FADE', stopLossRs: 500 }).rangeFallback).toBe(true);
-    expect(w.engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, rangeFallback: false }).rangeFallback).toBe(false);
-    expect(w.engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, pickerFallback: false }).rangeFallback).toBe(false);
-    expect(w.engine.resolveConfig({ setup: 'ORB', stopLossRs: 500 }).rangeFallback).toBe(false);
+    expect(w.engine.resolveConfig({ setup: 'FADE', stopLossRs: 500 }).orbFallback).toBe(true);
+    expect(w.engine.resolveConfig({ setup: 'FADE', stopLossRs: 500 }).rangeFallback).toBe(false);
+    expect(w.engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, rangeFallback: true }).rangeFallback).toBe(true);
+    expect(w.engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, orbFallback: false }).orbFallback).toBe(false);
+    expect(w.engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, pickerFallback: false }).orbFallback).toBe(false);
+    expect(w.engine.resolveConfig({ setup: 'ORB', stopLossRs: 500 }).orbFallback).toBe(false);
   });
 
   it('computes 5-day range low/high/% and 10-day avg daily volume in baselineFrom', () => {

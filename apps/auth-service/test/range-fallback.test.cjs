@@ -60,19 +60,27 @@ function makeWorld(opts = {}) {
   return { engine, state, client, placed };
 }
 
-test('resolveConfig enables rangeFallback and Preset B defaults for FADE and respects opt-out', () => {
+test('resolveConfig enables orbFallback & Best Combo defaults for FADE and respects opt-in rangeFallback / opt-outs', () => {
   const { engine } = makeWorld();
   const fade = engine.resolveConfig({ setup: 'FADE', stopLossRs: 500 });
-  assert.equal(fade.rangeFallback, true);
-  assert.equal(fade.breakevenAtR, 1.2);
+  assert.equal(fade.orbFallback, true);
+  assert.equal(fade.rangeFallback, false);
+  assert.equal(fade.allowLongs, true);
+  assert.equal(fade.breakevenAtR, 1);
   assert.equal(fade.breakevenLockR, 0.2);
-  assert.equal(fade.targetR, 3);
+  assert.equal(fade.targetR, 3.5);
+  assert.equal(fade.maxGapPct, 8);
+  assert.equal(fade.minAtrPct, 1.8);
   assert.equal(fade.minRvol, 10);
   assert.equal(fade.stopMinPct, 1);
-  assert.deepEqual(engine.lockSteps(fade), [[1.2, 0.2], [1.5, 0.4], [1.8, 0.7], [2.5, 1.4]]);
-  assert.equal(engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, rangeFallback: false }).rangeFallback, false);
-  assert.equal(engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, pickerFallback: false }).rangeFallback, false);
-  assert.equal(engine.resolveConfig({ setup: 'ORB', stopLossRs: 500 }).rangeFallback, false);
+  assert.deepEqual(engine.lockSteps(fade), [[1, 0.2], [1.5, 0.4], [1.8, 0.7], [2.5, 1.4], [3.2, 2.1]]);
+  const optRange = engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, rangeFallback: true });
+  assert.equal(optRange.rangeFallback, true);
+  assert.equal(optRange.orbFallback, false);
+  assert.equal(engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, orbFallback: false }).orbFallback, false);
+  assert.equal(engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, fadeLongs: false }).allowLongs, false);
+  assert.equal(engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, pickerFallback: false }).orbFallback, false);
+  assert.equal(engine.resolveConfig({ setup: 'ORB', stopLossRs: 500 }).orbFallback, false);
 });
 
 test('baselineFrom computes prior 5-day range low/high/% and 10-day avg daily volume', () => {
@@ -224,4 +232,80 @@ test('checkRangeFallbackSignals allows 4.2% range, skips LONG_BUILDUP and prefer
   const entries = placed.filter((x) => x.intent === 'ENTRY');
   assert.equal(entries.length, 1);
   assert.equal(entries[0].symbol, 'SHORTBLD');
+});
+
+test('Best Combo buildCandidates filters ATR<1.8%, gap>8%, and long RVOL<12x while populating orbWatch pool', async () => {
+  const { engine, state, client } = makeWorld();
+  engine.surveillanceFor = async () => null;
+  engine.dropNearCircuit = async (_s, _k, cands) => cands;
+  engine.checkMargins = async () => undefined;
+  engine.tickerService = { subscribeSymbol: async () => undefined };
+  state.config = engine.resolveConfig({ setup: 'FADE', stopLossRs: 600, stopAtrMult: 0.4 });
+  state.orbWatch = { active: false, done: false, candidates: [], loggedStart: false };
+  state.baselines = new Map([
+    ['LOWATR', { prevClose: 100, avgFirstVol: 25_000, avgValueCr: 20, atr: 1.4, tick: 0.05, first: { o: 102, h: 104, l: 101.5, c: 103, v: 600_000 } }],
+    ['HUGEGAP', { prevClose: 100, avgFirstVol: 25_000, avgValueCr: 20, atr: 3.0, tick: 0.05, first: { o: 109, h: 111, l: 108, c: 109.5, v: 600_000 } }],
+    ['WEAKLONG', { prevClose: 100, avgFirstVol: 50_000, avgValueCr: 20, atr: 3.0, tick: 0.05, first: { o: 98, h: 99.5, l: 97.5, c: 99, v: 550_000 } }], // 11x < 12x long gate
+    ['GOODLONG', { prevClose: 100, avgFirstVol: 50_000, avgValueCr: 20, atr: 3.0, tick: 0.05, first: { o: 98, h: 99.5, l: 97.5, c: 99, v: 650_000 } }], // 13x >= 12x
+    ['ORBFALL', { prevClose: 100, avgFirstVol: 20_000, avgValueCr: 20, atr: 2.0, tick: 0.05, first: { o: 99, h: 99.2, l: 98.5, c: 98.7, v: 220_000 } }], // 11x red 1st bar
+  ]);
+  await engine.buildCandidates(state, client, at('09:20'));
+  assert.deepEqual(state.candidates.map((c) => c.symbol), ['GOODLONG']);
+  assert.deepEqual(state.orbWatch.candidates.map((c) => c.symbol), ['ORBFALL']);
+});
+
+test('checkFadeLongBreaks requires first-candle high > session VWAP before entering', async () => {
+  let quoteVwap = 105;
+  const { engine, state, client, placed } = makeWorld({
+    entryFill: 102.5,
+    ltp: 102.5,
+    quoteFn: async () => ({ 'NSE:LONGSYM': { average_price: quoteVwap, depth: { buy: [{ price: 102.4 }], sell: [{ price: 102.5 }] } } }),
+  });
+  state.config = engine.resolveConfig({ setup: 'FADE', stopLossRs: 600 });
+  state.candidates = [{
+    symbol: 'LONGSYM', side: 'LONG', level: 102, stopDist: 0, rvol: 13, tick: 0.05,
+    first: { o: 99, h: 102, l: 98.5, c: 101.5, v: 600_000 },
+    ltp: 102.5, ltpAt: Date.now(), done: false, candles: null, candlesAt: 0, checkedThrough: 0,
+    armedUntil: at('11:00').getTime(), stopLevel: 0, crossSeen: new Set(),
+  }];
+  await engine.checkFadeLongBreaks(state, client, at('09:35'));
+  assert.equal(placed.filter((x) => x.intent === 'ENTRY').length, 0);
+  quoteVwap = 101;
+  state.candidates[0].lastVwapCheck = 0;
+  await engine.checkFadeLongBreaks(state, client, at('09:36'));
+  const entries = placed.filter((x) => x.intent === 'ENTRY');
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].side, 'BUY');
+});
+
+test('checkOrbFallbackBreaks activates when Fade ends with 0 trades, enters on <1st-low, and ends at 11:45 IST', async () => {
+  const { engine, state, client, placed } = makeWorld({ entryFill: 98.4, ltp: 98.4 });
+  state.config = engine.resolveConfig({ setup: 'FADE', stopLossRs: 600, stopAtrMult: 0.4 });
+  state.baselines = new Map([['ORBSYM', { avgFirstVol: 20_000, atr: 2.5, avgValueCr: 20, prevClose: 100, tick: 0.05 }]]);
+  state.orbWatch = {
+    active: false, done: false, loggedStart: false,
+    candidates: [{
+      symbol: 'ORBSYM', side: 'SHORT', level: 98.5, stopDist: 0, rvol: 11.2, tick: 0.05,
+      first: { o: 99, h: 99.4, l: 98.5, c: 98.6, v: 224_000 },
+      ltp: 98.4, ltpAt: Date.now(), done: false, candles: null, candlesAt: 0, checkedThrough: 0,
+      armedUntil: 0, stopLevel: 0, crossSeen: new Set(), orbFallback: true,
+    }],
+  };
+  engine.finishOrActivateRangeFallback(state, 'no fade', at('11:02'));
+  assert.equal(state.orbWatch.active, true);
+  assert.equal(state.completeReason, null);
+  await engine.checkOrbFallbackBreaks(state, client, at('11:03'));
+  const entries = placed.filter((x) => x.intent === 'ENTRY');
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].symbol, 'ORBSYM');
+  assert.equal(entries[0].side, 'SELL');
+  assert.equal(state.positions[0].orbFallback, true);
+  assert.equal(state.orbWatch.done, true);
+
+  const { engine: eEnd, state: sEnd, client: cEnd } = makeWorld();
+  sEnd.config = eEnd.resolveConfig({ setup: 'FADE', stopLossRs: 600 });
+  sEnd.orbWatch = { active: true, done: false, loggedStart: true, candidates: [] };
+  await eEnd.checkOrbFallbackBreaks(sEnd, cEnd, at('11:46'));
+  assert.equal(sEnd.orbWatch.done, true);
+  assert.match(sEnd.completeReason, /11:45/);
 });
