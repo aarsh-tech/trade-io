@@ -60,9 +60,16 @@ function makeWorld(opts = {}) {
   return { engine, state, client, placed };
 }
 
-test('resolveConfig enables rangeFallback by default for FADE and respects opt-out', () => {
+test('resolveConfig enables rangeFallback and Preset B defaults for FADE and respects opt-out', () => {
   const { engine } = makeWorld();
-  assert.equal(engine.resolveConfig({ setup: 'FADE', stopLossRs: 500 }).rangeFallback, true);
+  const fade = engine.resolveConfig({ setup: 'FADE', stopLossRs: 500 });
+  assert.equal(fade.rangeFallback, true);
+  assert.equal(fade.breakevenAtR, 1.2);
+  assert.equal(fade.breakevenLockR, 0.2);
+  assert.equal(fade.targetR, 3);
+  assert.equal(fade.minRvol, 10);
+  assert.equal(fade.stopMinPct, 1);
+  assert.deepEqual(engine.lockSteps(fade), [[1.2, 0.2], [1.5, 0.4], [1.8, 0.7], [2.5, 1.4]]);
   assert.equal(engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, rangeFallback: false }).rangeFallback, false);
   assert.equal(engine.resolveConfig({ setup: 'FADE', stopLossRs: 500, pickerFallback: false }).rangeFallback, false);
   assert.equal(engine.resolveConfig({ setup: 'ORB', stopLossRs: 500 }).rangeFallback, false);
@@ -91,8 +98,8 @@ test('baselineFrom computes prior 5-day range low/high/% and 10-day avg daily vo
 
 test('activates rangeWatch cleanly when Fade candidates expire unfilled (SYNGENE case) and stays off if Fade traded', async () => {
   const { engine, state } = makeWorld();
-  state.candidates = [{ symbol: 'SYNGENE', side: 'LONG', level: 444.25, stopDist: 0, rvol: 15.9, tick: 0.05, first: { o: 438, h: 444.25, l: 430, c: 436.75, v: 338800 }, ltp: 435, ltpAt: Date.now(), done: false, candles: null, candlesAt: 0, checkedThrough: 0, armedUntil: at('10:09').getTime(), stopLevel: 0, crossSeen: new Set() }];
-  await engine.checkFadeLongBreaks(state, makeWorld().client, at('10:10'));
+  state.candidates = [{ symbol: 'SYNGENE', side: 'LONG', level: 444.25, stopDist: 0, rvol: 15.9, tick: 0.05, first: { o: 438, h: 444.25, l: 430, c: 436.75, v: 338800 }, ltp: 435, ltpAt: Date.now(), done: false, candles: null, candlesAt: 0, checkedThrough: 0, armedUntil: at('11:09').getTime(), stopLevel: 0, crossSeen: new Set() }];
+  await engine.checkFadeLongBreaks(state, makeWorld().client, at('11:10'));
   assert.equal(state.candidates[0].done, true);
   assert.equal(state.completeReason, null);
   assert.equal(state.rangeWatch.active, true);
@@ -101,7 +108,7 @@ test('activates rangeWatch cleanly when Fade candidates expire unfilled (SYNGENE
   const { engine: e2, state: s2 } = makeWorld();
   s2.tradesToday = 1;
   s2.sideTrades.SHORT = 1;
-  e2.finishOrActivateRangeFallback(s2, 'done', at('10:10'));
+  e2.finishOrActivateRangeFallback(s2, 'done', at('11:10'));
   assert.equal(s2.rangeWatch.active, false);
   assert.equal(s2.completeReason, 'done');
 });

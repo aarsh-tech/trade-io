@@ -1482,9 +1482,9 @@ describe('fade: tight 5-day range breakdown fallback (rangeFallback)', () => {
     const s = makeState(w, {
       config: cfg({ rangeFallback: true, allowLongs: true }),
       rangeWatch: { active: false, done: false, checkedThrough: 0, loggedStart: false },
-      candidates: [candidate({ symbol: 'SYNGENE', side: 'LONG', level: 444.25, armedUntil: at('10:09').getTime(), ltp: 435 })],
+      candidates: [candidate({ symbol: 'SYNGENE', side: 'LONG', level: 444.25, armedUntil: at('11:09').getTime(), ltp: 435 })],
     });
-    await w.engine.checkFadeLongBreaks(s, w.client, at('10:10'));
+    await w.engine.checkFadeLongBreaks(s, w.client, at('11:10'));
     expect(s.candidates[0].done).toBe(true);
     expect(s.completeReason).toBeNull();
     expect(s.rangeWatch.active).toBe(true);
@@ -1500,7 +1500,7 @@ describe('fade: tight 5-day range breakdown fallback (rangeFallback)', () => {
       sideTrades: { LONG: 0, SHORT: 1 },
       candidates: [candidate({ done: true })],
     });
-    w.engine.finishOrActivateRangeFallback(s, 'done', at('10:10'));
+    w.engine.finishOrActivateRangeFallback(s, 'done', at('11:10'));
     expect(s.rangeWatch.active).toBe(false);
     expect(s.completeReason).toBe('done');
   });
@@ -1564,5 +1564,60 @@ describe('fade: tight 5-day range breakdown fallback (rangeFallback)', () => {
     expect(s.rangeWatch.done).toBe(true);
     expect(s.rangeWatch.active).toBe(false);
     expect(s.completeReason).toMatch(/13:00/);
+  });
+
+  it('delays CMF/STOCH short until red close below VWAP when MFI never reached 80 today and supports entries up to 11:00', async () => {
+    const w = makeWorld({ entryFill: 100 });
+    const dayOpen = at('09:15').getTime();
+    const hist: any[] = [];
+    // Build 27 calm oscillating 5m bars yesterday/before open so MFI stays ~50 (never > 80)
+    for (let i = 0; i < 27; i++) {
+      const t = dayOpen - (27 - i) * 300_000;
+      const c = i % 2 === 0 ? 100.2 : 99.8;
+      hist.push({ t, o: 100, h: 101, l: 99, c, v: 10_000 });
+    }
+    // Today 09:15..10:15 (13 bars): stay flat/calm then CMF drops below -0.15 at 10:20 while price is ABOVE VWAP (104 > 101)
+    for (let j = 0; j < 13; j++) {
+      const t = dayOpen + j * 300_000;
+      const isTriggerBar = j === 12; // 10:15..10:20 candle
+      hist.push(
+        isTriggerBar
+          ? { t, o: 106, h: 106.1, l: 103.5, c: 104, v: 250_000 } // red, closes near low -> strong negative CMF < -0.15, yet c=104 > VWAP=101!
+          : { t, o: 101, h: 102, l: 100, c: j % 2 === 0 ? 101.2 : 100.8, v: 15_000 },
+      );
+    }
+    // Minutes show VWAP = 101 at 10:20 (bar closes 104 > 101), then drops to 99.5 < 101 at 10:25
+    w.client.getHistoricalData = async (_sym: string, _ex: string, interval: string) => {
+      if (interval === 'minute') {
+        return Array.from({ length: 75 }, (_, m) => ({
+          date: new Date(dayOpen + m * 60_000).toISOString(),
+          open: 101, high: 101, low: 101, close: 101, volume: 1000,
+        }));
+      }
+      return hist.map((b) => ({ date: new Date(b.t).toISOString(), open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v }));
+    };
+
+    const cand = candidate({ symbol: 'TIMKEN', side: 'SHORT', rvol: 11.6, candles: [...hist], candlesAt: dayOpen + 65 * 60_000 + 3000 });
+    const s = makeState(w, {
+      config: cfg({ maxPositions: 1, perSideTrades: 1, stopPct: 1.5, stopAtrMult: 0 }),
+      candidates: [cand],
+    });
+
+    // At 10:20:03 (past old 10:00 cutoff, inside new 11:00 window), CMF < -0.15 while MFI < 80 and close 104 > VWAP 101 -> MUST DELAY, no order placed!
+    await w.engine.checkFadeSignals(s, w.client, new Date(dayOpen + 65 * 60_000 + 3000));
+    expect(w.entryOrders()).toHaveLength(0);
+    expect(cand.shortDelayUntil).toBeGreaterThan(0);
+    expect(s.logs.join('\n')).toMatch(/FADE SHORT DELAYED.*MFI never reached 80/);
+
+    // At 10:25:03, a red bar closes at 99.5 (below VWAP 101 AND below prior low 103.5) -> delayed short confirms and enters!
+    const confirmBar = { t: dayOpen + 13 * 300_000, o: 103, h: 103.2, l: 99.2, c: 99.5, v: 50_000 };
+    cand.candles!.push(confirmBar);
+    cand.candlesAt = new Date(dayOpen + 70 * 60_000 + 3000).getTime();
+    w.client.getLTP = async () => ({ 'NSE:TIMKEN': 99.5 });
+    w.client.kite.getQuote = async () => ({ 'NSE:TIMKEN': { last_price: 99.5, depth: { buy: [{ price: 99.45 }], sell: [{ price: 99.55 }] } } });
+    await w.engine.checkFadeSignals(s, w.client, new Date(dayOpen + 70 * 60_000 + 3000));
+    expect(w.entryOrders()).toHaveLength(1);
+    expect(w.entryOrders()[0].symbol).toBe('TIMKEN');
+    expect(w.entryOrders()[0].side).toBe('SELL');
   });
 });

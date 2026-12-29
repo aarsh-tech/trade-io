@@ -116,12 +116,12 @@ const ATR_SESSIONS = 14;
 const MAX_CANDIDATES = 10;
 
 const FIVE_MIN_MS = 5 * 60_000;
-/** FADE: signals on the candles starting 09:15..09:55 (closing 09:20..10:00). */
+/** FADE: signals on the candles starting 09:15..10:55 (closing 09:20..11:00). */
 const FADE_FIRST_CANDLE_HHMM = 9 * 60 + 15;
-const FADE_LAST_CANDLE_HHMM = 9 * 60 + 55;
-/** FADE short delay: if a rollover closes > this % below day's high, wait for a red 5m close below VWAP & prior bar low up to 10:30. */
+const FADE_LAST_CANDLE_HHMM = 10 * 60 + 55;
+/** FADE short delay: if >4.5% off day's high OR MFI never crossed 80 while > VWAP, wait for red close < VWAP & prior bar low up to 11:15. */
 const FADE_SHORT_MAX_DROP_FROM_HIGH_PCT = 4.5;
-const FADE_SHORT_DELAY_LAST_CANDLE_HHMM = 10 * 60 + 25;
+const FADE_SHORT_DELAY_LAST_CANDLE_HHMM = 11 * 60 + 10;
 /** FADE SL also scales with at least this fraction of the first 5m candle's range when ATR-scaled SL is active. */
 const FADE_FIRST_RANGE_SL_MULT = 0.2;
 const FADE_MAX_CANDIDATES = 25;
@@ -180,8 +180,8 @@ const RUN_LAST_CANDLE_HHMM = 10 * 60 + 10;
 const RUN_CUM_CANDLES = (RUN_LAST_CANDLE_HHMM - (9 * 60 + 15)) / 5 + 1;
 /** Run-up short: most stocks whose 5m history is read on one close (the quote screen picks the biggest run-ups first). */
 const RUN_MAX_SHORTLIST = 12;
-/** FADE: minimum opening 5m candle rupee turnover (₹ Cr) to filter thin opens (+₹3.1k Net, PF 1.88 -> 1.92 over 517d). */
-const FADE_MIN_FIRST_BAR_VALUE_CR = 5;
+/** FADE: minimum opening 5m candle rupee turnover (₹ Cr) to filter thin opens (₹3 Cr catches liquid midcaps like 11.6x TIMKEN; 25/25 green months). */
+const FADE_MIN_FIRST_BAR_VALUE_CR = 3;
 /** FADE: minimum opening 5m candle high-low range (% of open) to skip flat/sleepy opens (PF 1.93 -> 1.98 over 517d). */
 const FADE_MIN_FIRST_BAR_RANGE_PCT = 1.2;
 /** FADE long: after the oversold turn-up, the first-candle high must break within this long. */
@@ -979,8 +979,9 @@ export class StocksInPlayEngine {
     // FADE with longs and TREND: maxPositions is the day's trade cap over both sides (each side may take all of it).
     // OI and OI_LIVE: 1 trade a day.
     const perSideTrades = oi || oiLive ? 1 : Math.min(5, Math.floor(num(raw.maxPositions, fade || trend ? 1 : 2)));
+    // FADE: 1.2R breakeven (+0.2R lock) + 3R target + [1.5R->0.4, 1.8R->0.7, 2.5R->1.4] (Preset B).
     // OI_LIVE & ORB: no breakeven step and no target by default unless opted in (preserves legacy ORB & OI_LIVE behavior).
-    const breakevenAtR = Math.min(20, numOrZero(raw.breakevenAtR, oiLive || orb ? 0 : 1));
+    const breakevenAtR = Math.min(20, numOrZero(raw.breakevenAtR, fade ? 1.2 : oiLive || orb ? 0 : 1));
     const stopMinPct = Math.min(5, Math.max(0.3, num(raw.stopMinPct, 1.0)));
     const stopMaxPct = Math.min(6, Math.max(stopMinPct, num(raw.stopMaxPct, 2.5)));
     const requireVwap = oiLive ? raw.requireVwap !== false : orb ? raw.requireVwap === true : false;
@@ -1964,7 +1965,7 @@ export class StocksInPlayEngine {
       return vv > 0 ? pv / vv : lastBar.c;
     };
 
-    const signals: { c: Candidate; trigger: FadeTrigger; idx: number; delayedConfirm?: { vwap: number; prevLow: number }; delayNeeded?: { dropPct: number; dayHigh: number; idx: number; trigger: FadeTrigger } }[] = [];
+    const signals: { c: Candidate; trigger: FadeTrigger; idx: number; delayedConfirm?: { vwap: number; prevLow: number }; delayNeeded?: { reason: 'OVEREXTENDED' | 'MFI_BELOW_80_ABOVE_VWAP'; vwap?: number; dropPct: number; dayHigh: number; idx: number; trigger: FadeTrigger } }[] = [];
     for (let i = 0; i < pending.length; i += 3) {
       await Promise.all(pending.slice(i, i + 3).map(async (c) => {
         // The 09:20 scan already read this candle after it settled: no second history call (saves seconds at 09:20).
@@ -2010,12 +2011,32 @@ export class StocksInPlayEngine {
         if (!trigger) return;
         if (c.side === 'SHORT') {
           let dayHigh = -Infinity;
-          for (const b of c.candles) if (b.t >= dayOpenMs && b.t <= target && b.h > dayHigh) dayHigh = b.h;
+          let sawMfi80 = false;
+          for (let j = 0; j <= idx; j++) {
+            const b = c.candles[j];
+            if (b.t >= dayOpenMs && b.t <= target) {
+              if (b.h > dayHigh) dayHigh = b.h;
+              if (j >= FADE_MIN_HISTORY) {
+                const mfiVal = fadeReadings(c.candles, j)?.mfi;
+                if (mfiVal !== undefined && mfiVal >= 80) sawMfi80 = true;
+              }
+            }
+          }
           const bar = c.candles[idx];
           const dropPct = dayHigh > 0 && bar.c > 0 ? ((dayHigh - bar.c) / bar.c) * 100 : 0;
           if (dropPct > FADE_SHORT_MAX_DROP_FROM_HIGH_PCT) {
-            signals.push({ c, trigger, idx, delayNeeded: { dropPct, dayHigh, idx, trigger } });
+            signals.push({ c, trigger, idx, delayNeeded: { reason: 'OVEREXTENDED', dropPct, dayHigh, idx, trigger } });
             return;
+          }
+          // Anti-spike guard: when MFI has not reached 80 today and price is still above session VWAP,
+          // wait for a red 5m close below VWAP & prior bar low instead of shorting into an unexhausted spike.
+          if (!sawMfi80) {
+            const vwap1m = await this.vwapFromMinutes(state, client, c.symbol, dayOpenMs, closeMs);
+            const vwap = vwap1m ?? sessionVwap5m(c.candles);
+            if (bar.c > vwap) {
+              signals.push({ c, trigger, idx, delayNeeded: { reason: 'MFI_BELOW_80_ABOVE_VWAP', vwap, dropPct, dayHigh, idx, trigger } });
+              return;
+            }
           }
         }
         signals.push({ c, trigger, idx });
@@ -2045,8 +2066,12 @@ export class StocksInPlayEngine {
         CMF: `CMF rose to ${r.cmf.toFixed(3)} (above +0.1)`,
       };
       if (s.delayNeeded) {
-        this.log(state, `⏳ [FADE SHORT DELAYED] ${s.c.symbol} ${hhmmOf(closeMs)} close ₹${k.c} — ${why[s.trigger]}, but already ${s.delayNeeded.dropPct.toFixed(2)}% below day's high ₹${s.delayNeeded.dayHigh} (> ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}%) | waiting for a red 5m close below VWAP & prior bar low up to ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)}`);
-        logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: 'FADE', event: 'SIGNAL_DELAYED', symbol: s.c.symbol, side: 'SHORT', trigger: s.trigger, dropFromHighPct: s.delayNeeded.dropPct, dayHigh: s.delayNeeded.dayHigh, candle: k, readings: r, rvol: s.c.rvol, isPaper: state.isPaperTrade });
+        const delayCause =
+          s.delayNeeded.reason === 'MFI_BELOW_80_ABOVE_VWAP'
+            ? `MFI never reached 80 today and close ₹${k.c} is above VWAP ₹${(s.delayNeeded.vwap ?? k.c).toFixed(2)}`
+            : `already ${s.delayNeeded.dropPct.toFixed(2)}% below day's high ₹${s.delayNeeded.dayHigh} (> ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}%)`;
+        this.log(state, `⏳ [FADE SHORT DELAYED] ${s.c.symbol} ${hhmmOf(closeMs)} close ₹${k.c} — ${why[s.trigger]}, but ${delayCause} | waiting for a red 5m close below VWAP & prior bar low up to ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)}`);
+        logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: 'FADE', event: 'SIGNAL_DELAYED', reason: s.delayNeeded.reason, symbol: s.c.symbol, side: 'SHORT', trigger: s.trigger, vwap: s.delayNeeded.vwap, dropFromHighPct: s.delayNeeded.dropPct, dayHigh: s.delayNeeded.dayHigh, candle: k, readings: r, rvol: s.c.rvol, isPaper: state.isPaperTrade });
         continue;
       }
       this.log(state, s.c.side === 'SHORT'
