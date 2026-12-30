@@ -90,9 +90,9 @@ export function AuthLayout({
   }
 
   return (
-    <div className="min-h-dvh w-full bg-background font-sans text-foreground selection:bg-primary selection:text-primary-foreground lg:grid lg:grid-cols-12">
+    <div className="min-h-dvh w-full bg-background font-sans text-foreground selection:bg-primary selection:text-primary-foreground lg:grid lg:h-dvh lg:grid-cols-12 lg:overflow-hidden">
       {/* ── Left Institutional Terminal Showcase (Desktop >= lg) ── */}
-      <aside className="relative hidden lg:col-span-7 lg:flex lg:flex-col lg:justify-between overflow-hidden border-r border-border bg-sunken/70 dark:bg-card/30 px-10 py-8 xl:px-14 xl:py-10">
+      <aside className="relative hidden lg:col-span-7 lg:flex lg:min-h-0 lg:flex-col lg:justify-between lg:overflow-y-auto overflow-x-hidden border-r border-border bg-sunken/70 dark:bg-card/30 px-8 py-5 xl:px-12 xl:py-7">
         {/* Subtle terminal coordinate grid & radial ambient lights */}
         <div
           aria-hidden
@@ -143,13 +143,13 @@ export function AuthLayout({
         </div>
 
         {/* Center Hero + Interactive Engine Preview */}
-        <div className="relative z-10 my-auto py-8 max-w-2xl space-y-6">
-          <div className="space-y-3">
-            <h2 className="text-3xl xl:text-4xl font-semibold tracking-tight leading-[1.15] text-foreground">
+        <div className="relative z-10 my-auto py-3 xl:py-5 max-w-2xl space-y-4 xl:space-y-5">
+          <div className="space-y-2">
+            <h2 className="text-2xl xl:text-3xl font-semibold tracking-tight leading-[1.15] text-foreground">
               Systematic Execution.{" "}
               <span className="text-primary">Full Cost &amp; Risk Precision.</span>
             </h2>
-            <p className="text-sm xl:text-[15px] leading-relaxed text-muted-foreground max-w-xl">
+            <p className="text-xs xl:text-sm leading-relaxed text-muted-foreground max-w-xl">
               Automated intraday equity and index strategies with live scanner triggers,
               server-side stop-loss protection, RMS daily loss halts, and exact FIFO net P&amp;L accounting.
             </p>
@@ -159,7 +159,7 @@ export function AuthLayout({
         </div>
 
         {/* Bottom Compliance Footer */}
-        <div className="relative z-10 flex items-center justify-between gap-4 border-t border-border/70 pt-5 text-xs text-muted-foreground">
+        <div className="relative z-10 flex items-center justify-between gap-4 border-t border-border/70 pt-3.5 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
             <Shield className="h-3.5 w-3.5 text-primary" aria-hidden />
             Non-custodial broker API &middot; Zero withdrawal rights
@@ -179,7 +179,7 @@ export function AuthLayout({
       </aside>
 
       {/* ── Right Auth Studio ── */}
-      <main className="relative flex min-h-dvh flex-col justify-between px-5 py-6 sm:px-8 sm:py-8 lg:col-span-5 lg:px-10 xl:px-14">
+      <main className="relative flex min-h-dvh flex-col justify-between px-5 py-5 sm:px-8 sm:py-6 lg:col-span-5 lg:min-h-0 lg:h-full lg:overflow-y-auto lg:px-10 lg:py-6 xl:px-14 xl:py-7">
         {/* Top Utility Row */}
         <div className="flex items-center justify-between gap-3">
           <Link
@@ -201,8 +201,8 @@ export function AuthLayout({
         </div>
 
         {/* Centered Form Card */}
-        <div className="mx-auto my-8 w-full max-w-[420px]">
-          <div className="rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8 lg:border-border/80 lg:shadow-md">
+        <div className="mx-auto my-4 lg:my-auto w-full max-w-[420px]">
+          <div className="rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-7 lg:border-border/80 lg:shadow-md">
             {/* Mobile Brand Header (Desktop shows left column brand) */}
             <div className="mb-7 lg:hidden">
               <Link

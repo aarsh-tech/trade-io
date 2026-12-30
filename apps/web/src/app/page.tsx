@@ -5,15 +5,19 @@ import {
   ArrowRight,
   BarChart3,
   Bot,
+  CheckCircle2,
+  Clock,
+  Cpu,
   Lock,
   Radar,
+  ShieldAlert,
   ShieldCheck,
-  Terminal,
   Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { SessionRedirect } from "@/components/home/SessionRedirect";
+import { AuthTerminalShowcase } from "@/components/auth/AuthTerminalShowcase";
 
 export const metadata: Metadata = {
   title: "Tradeio.site — Precision Algorithmic Trading Platform for Indian Markets",
@@ -24,42 +28,80 @@ export const metadata: Metadata = {
   },
 };
 
+const TRUST_METRICS = [
+  { label: "Broker Connectivity", value: "Zerodha Kite Connect", accent: "text-primary" },
+  { label: "Order Protection", value: "Server-Side SL-M & Trail", accent: "text-profit" },
+  { label: "Risk Override", value: "Instant RMS Kill Switch", accent: "text-loss" },
+  { label: "Settlement Audit", value: "Exact FIFO Cost Ledger", accent: "text-foreground" },
+];
+
+const WORKFLOW_STEPS = [
+  {
+    step: "01",
+    window: "08:45 – 09:15 IST",
+    title: "Session Sync & Pre-Market Scan",
+    description:
+      "Automated TOTP broker authentication verifies margin, token health, and ranks NSE cash & F&O candidates by 10-session relative volume.",
+  },
+  {
+    step: "02",
+    window: "09:15 – 11:00 IST",
+    title: "Deterministic Rule Triggers",
+    description:
+      "Strategy engines monitor live 1m/5m Kite WebSocket ticks and trigger entries strictly when liquidity, VWAP, and regime rules align.",
+  },
+  {
+    step: "03",
+    window: "Intraday Live Guard",
+    title: "SL-M, R-Locks & Daily Loss Cap",
+    description:
+      "Every fill immediately arms an exchange stop-loss order, steps up breakeven/profit locks, and freezes new entries if daily loss bounds hit.",
+  },
+  {
+    step: "04",
+    window: "15:05 IST & Close",
+    title: "MIS Auto-Close & FIFO Ledger",
+    description:
+      "Intraday positions flatten cleanly before broker square-off windows and reconcile per-fill STT, brokerage, stamp duty, and GST.",
+  },
+];
+
 const CAPABILITIES = [
   {
     icon: Bot,
     tag: "Execution",
-    title: "Systematic Strategy Engines",
+    title: "Modular Strategy Engines",
     description:
-      "Automated intraday equity, F&O breakout, and mean-reversion engines with deterministic entry/exit scheduling and zero discretionary drift.",
+      "Run Paper or Live instances for In-Play Fade, 15m F&O Breakout, and EMA-VWAP systems with strict owner-tagged order isolation.",
   },
   {
-    icon: Zap,
-    tag: "Connectivity",
-    title: "Zerodha Kite & Static IP",
+    icon: Cpu,
+    tag: "Infrastructure",
+    title: "Static-IP & Tick Watchdog",
     description:
-      "Direct Kite Connect integration with automated daily TOTP session refresh, static-IP whitelisted routing, and real-time LTP ticker streams.",
+      "Whitelisted static-IP execution with automated network retries, ticker disconnect recovery, and stale-candle protection.",
   },
   {
-    icon: ShieldCheck,
+    icon: ShieldAlert,
     tag: "Risk Control",
-    title: "RMS Kill Switch & SL-M Safety",
+    title: "Account-Wide Kill Switch",
     description:
-      "Hard per-trade stop-loss rules, account-wide daily max-loss guardrails, trailing protection, and instant one-click emergency flatten.",
+      "Enforce max rupee loss per trade and per day, cap simultaneous open exposure, or flatten all algo positions in one click.",
   },
   {
     icon: BarChart3,
     tag: "Accounting",
-    title: "Exact FIFO Net P&L Ledger",
+    title: "Contract-Note Exact P&L",
     description:
-      "Full trade audit trail reconciling brokerage, STT, exchange fees, stamp duty, and GST using FIFO matching across NSE & BSE fills.",
+      "Reconciled gross-to-net trade ledger matching actual Zerodha fills via FIFO with full brokerage, STT, GST, and custom date filters.",
   },
 ];
 
-const ENGINE_MODULES = [
-  { name: "In-Play Fade", market: "NSE Cash", mode: "Mean Reversion" },
-  { name: "15m F&O Breakout", market: "NSE F&O", mode: "Momentum" },
-  { name: "EMA-VWAP Intraday", market: "NSE Cash", mode: "Trend Pullback" },
-  { name: "Pre-Market Radar", market: "NSE / BSE", mode: "Live Scanner" },
+const SECURITY_GUARDS = [
+  "Non-custodial architecture — broker API keys have zero fund withdrawal permission",
+  "AES-256 encrypted broker API credentials, TOTP secrets, and access tokens at rest",
+  "Optional account-level 2FA (TOTP) and strict role/permission scoping on every workspace",
+  "Clear owner tagging keeps manual broker trades separate from automated engine exits",
 ];
 
 export default function HomePage() {
@@ -85,187 +127,213 @@ export default function HomePage() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col">
+    <div className="min-h-screen bg-background text-foreground flex flex-col selection:bg-primary selection:text-primary-foreground">
       <SessionRedirect />
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
 
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-30 border-b border-border/70 bg-background/85 backdrop-blur-md">
+      {/* Sticky Top Header */}
+      <header className="sticky top-0 z-30 border-b border-border/80 bg-background/85 backdrop-blur-md">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <Link href="/" className="flex items-center gap-2.5 group">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
-              <Terminal className="h-4.5 w-4.5" />
-            </div>
+          <Link href="/" className="flex items-center gap-2.5 group" aria-label="Tradeio home">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm transition-transform group-hover:scale-[1.03]">
+              <Zap className="h-4.5 w-4.5" strokeWidth={2.5} aria-hidden />
+            </span>
             <div className="flex flex-col">
               <span className="text-base font-bold tracking-tight leading-none">
-                Tradeio<span className="text-primary">.site</span>
+                Tradeio<span className="font-normal text-muted-foreground">.site</span>
               </span>
               <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-muted-foreground mt-0.5">
-                NSE &amp; BSE Execution
+                NSE &amp; BSE Terminal
               </span>
             </div>
           </Link>
 
-          <nav className="flex items-center gap-2 sm:gap-3" aria-label="Primary navigation">
+          <nav
+            className="hidden md:flex items-center gap-6 text-xs font-medium text-muted-foreground"
+            aria-label="Section navigation"
+          >
+            <a href="#workflow" className="hover:text-foreground transition-colors">
+              Execution Flow
+            </a>
+            <a href="#capabilities" className="hover:text-foreground transition-colors">
+              Architecture
+            </a>
+            <a href="#security" className="hover:text-foreground transition-colors">
+              Security &amp; RMS
+            </a>
+            <Link href="/policies" className="hover:text-foreground transition-colors">
+              Policies
+            </Link>
+          </nav>
+
+          <div className="flex items-center gap-2 sm:gap-2.5">
             <ThemeToggle />
-            <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
-              <Link href="/policies">Policies</Link>
+            <Button asChild variant="outline" size="sm" className="hidden sm:inline-flex">
+              <Link href="/policies">Compliance</Link>
             </Button>
-            <Button asChild variant="outline" size="sm" className="hidden md:inline-flex">
-              <Link href="/register">Create Account</Link>
-            </Button>
-            <Button asChild size="sm" className="gap-1.5 font-semibold">
+            <Button asChild size="sm" className="gap-1.5 font-semibold shadow-xs">
               <Link href="/login">
-                Sign In
-                <ArrowRight className="h-3.5 w-3.5" />
+                Open Terminal
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
             </Button>
-          </nav>
+          </div>
         </div>
       </header>
 
       <main className="flex-1">
-        {/* Hero Section */}
-        <section className="relative overflow-hidden border-b border-border/60">
+        {/* Hero Split Section */}
+        <section className="relative overflow-hidden border-b border-border/70">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 opacity-40"
+            className="pointer-events-none absolute inset-0 opacity-[0.45] dark:opacity-[0.28]"
             style={{
               backgroundImage:
                 "linear-gradient(to right, hsl(var(--line-subtle)) 1px, transparent 1px), linear-gradient(to bottom, hsl(var(--line-subtle)) 1px, transparent 1px)",
-              backgroundSize: "40px 40px",
+              backgroundSize: "44px 44px",
             }}
           />
-          <div className="relative mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-20 lg:py-24">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-              <div className="lg:col-span-7 space-y-6">
-                <div className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-mono uppercase tracking-wider text-primary">
-                  <span className="h-1.5 w-1.5 rounded-full bg-profit" />
-                  Systematic Indian Equities &amp; F&amp;O Terminal
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -top-24 right-0 h-96 w-96 rounded-full bg-primary/15 blur-3xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-24 left-0 h-72 w-72 rounded-full bg-profit/10 blur-3xl"
+          />
+
+          <div className="relative mx-auto max-w-6xl px-4 sm:px-6 py-12 sm:py-16 lg:py-20">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-10 items-center">
+              {/* Left Copy */}
+              <div className="lg:col-span-6 space-y-6">
+                <div className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-[11px] font-mono uppercase tracking-wider text-primary">
+                  <span className="h-1.5 w-1.5 rounded-full bg-profit" aria-hidden />
+                  Systematic Indian Equities &amp; F&amp;O
                 </div>
 
-                <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-foreground leading-[1.12]">
+                <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-foreground leading-[1.1]">
                   Deterministic Algo Execution &amp;{" "}
-                  <span className="text-primary">Risk Terminal</span>
+                  <span className="text-primary">Risk Control</span>
                 </h1>
 
-                <p className="text-base sm:text-lg text-muted-foreground max-w-2xl leading-relaxed">
-                  Tradeio.site connects directly to your Zerodha Kite account to run
-                  rule-based strategies with hardware-grade stop-loss enforcement, live
-                  scanner telemetry, and reconciled FIFO net P&amp;L reporting.
+                <p className="text-sm sm:text-base text-muted-foreground max-w-xl leading-relaxed">
+                  Tradeio.site connects directly to your Zerodha Kite Connect account to
+                  run rule-based strategies with automated server-side stop losses,
+                  live scanner telemetry, and reconciled FIFO net P&amp;L accounting.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <Button asChild size="lg" className="gap-2 font-semibold px-6">
+                  <Button asChild size="lg" className="gap-2 font-semibold px-6 shadow-sm">
                     <Link href="/login">
-                      Open Trading Terminal
-                      <ArrowRight className="h-4 w-4" />
+                      Sign In to Terminal
+                      <ArrowRight className="h-4 w-4" aria-hidden />
                     </Link>
                   </Button>
                   <Button asChild variant="outline" size="lg" className="gap-2">
-                    <Link href="/policies">
-                      <ShieldCheck className="h-4 w-4 text-primary" />
-                      Risk &amp; Compliance
+                    <Link href="/policies#no-guaranteed-returns">
+                      <ShieldCheck className="h-4 w-4 text-primary" aria-hidden />
+                      Risk Disclosures
                     </Link>
                   </Button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 text-xs text-muted-foreground font-mono">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 text-xs text-muted-foreground font-mono">
                   <span className="inline-flex items-center gap-1.5">
-                    <Lock className="h-3.5 w-3.5 text-profit" />
-                    AES-256 Encrypted Keys
+                    <Lock className="h-3.5 w-3.5 text-profit" aria-hidden />
+                    AES-256 Vault
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <Activity className="h-3.5 w-3.5 text-primary" />
-                    Real-Time Kite WebSocket
+                    <Activity className="h-3.5 w-3.5 text-primary" aria-hidden />
+                    Kite WebSocket Stream
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <Radar className="h-3.5 w-3.5 text-warn" />
-                    Live RMS Kill Switch
+                    <Radar className="h-3.5 w-3.5 text-warn" aria-hidden />
+                    15:05 IST MIS Guard
                   </span>
                 </div>
               </div>
 
-              {/* Architecture Snapshot Panel */}
-              <div className="lg:col-span-5">
-                <div className="rounded-xl border border-border bg-card shadow-xl overflow-hidden">
-                  <div className="flex items-center justify-between border-b border-border bg-sunken px-4 py-3">
-                    <div className="flex items-center gap-2">
-                      <Terminal className="h-4 w-4 text-primary" />
-                      <span className="text-xs font-mono font-semibold uppercase tracking-wider">
-                        Engine Architecture
-                      </span>
-                    </div>
-                    <span className="rounded border border-profit/30 bg-profit/10 px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider text-profit">
-                      Illustrative Preview
-                    </span>
-                  </div>
-
-                  <div className="p-4 sm:p-5 space-y-4">
-                    <div className="space-y-2">
-                      {ENGINE_MODULES.map((mod) => (
-                        <div
-                          key={mod.name}
-                          className="flex items-center justify-between rounded-lg border border-border/70 bg-background/60 px-3 py-2.5"
-                        >
-                          <div>
-                            <p className="text-sm font-semibold text-foreground">{mod.name}</p>
-                            <p className="text-[11px] font-mono text-muted-foreground">
-                              {mod.market}
-                            </p>
-                          </div>
-                          <span className="rounded bg-sunken border border-border px-2 py-0.5 text-[11px] font-mono text-primary">
-                            {mod.mode}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2 pt-1 border-t border-border/60 text-center">
-                      <div className="rounded-md bg-sunken/70 p-2.5">
-                        <p className="text-[10px] font-mono uppercase text-muted-foreground">
-                          Order Guard
-                        </p>
-                        <p className="text-xs font-mono font-semibold text-foreground mt-0.5">
-                          SL-M Active
-                        </p>
-                      </div>
-                      <div className="rounded-md bg-sunken/70 p-2.5">
-                        <p className="text-[10px] font-mono uppercase text-muted-foreground">
-                          Ledger Match
-                        </p>
-                        <p className="text-xs font-mono font-semibold text-foreground mt-0.5">
-                          FIFO Exact
-                        </p>
-                      </div>
-                      <div className="rounded-md bg-sunken/70 p-2.5">
-                        <p className="text-[10px] font-mono uppercase text-muted-foreground">
-                          Auth Layer
-                        </p>
-                        <p className="text-xs font-mono font-semibold text-foreground mt-0.5">
-                          2FA + TOTP
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+              {/* Right Interactive Engine Architecture Showcase */}
+              <div className="lg:col-span-6">
+                <AuthTerminalShowcase />
               </div>
+            </div>
+
+            {/* Bottom 4-Metric Spec Strip */}
+            <div className="mt-10 grid grid-cols-2 lg:grid-cols-4 gap-3 pt-8 border-t border-border/70">
+              {TRUST_METRICS.map((item) => (
+                <div
+                  key={item.label}
+                  className="rounded-xl border border-border/80 bg-card/80 px-4 py-3 backdrop-blur-xs"
+                >
+                  <p className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                    {item.label}
+                  </p>
+                  <p className={`mt-1 text-xs sm:text-sm font-semibold ${item.accent}`}>
+                    {item.value}
+                  </p>
+                </div>
+              ))}
             </div>
           </div>
         </section>
 
-        {/* Capabilities Grid */}
-        <section className="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-16">
+        {/* Session Execution Lifecycle */}
+        <section id="workflow" className="border-b border-border/60 bg-sunken/35">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-16">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
+              <div className="max-w-2xl">
+                <span className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-primary font-semibold">
+                  <Clock className="h-3.5 w-3.5" aria-hidden />
+                  Market-Hour Lifecycle
+                </span>
+                <h2 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight">
+                  From Pre-Market Scan to FIFO Close
+                </h2>
+              </div>
+              <p className="text-xs sm:text-sm text-muted-foreground max-w-sm">
+                Every session follows strict time-window, risk-limit, and fill-matching rules.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {WORKFLOW_STEPS.map((item) => (
+                <article
+                  key={item.step}
+                  className="rounded-xl border border-border bg-card p-5 flex flex-col gap-3 shadow-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 font-mono text-xs font-bold text-primary">
+                      {item.step}
+                    </span>
+                    <span className="rounded bg-sunken border border-border px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                      {item.window}
+                    </span>
+                  </div>
+                  <h3 className="text-sm sm:text-base font-semibold text-foreground">
+                    {item.title}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+                    {item.description}
+                  </p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Core Platform Capabilities */}
+        <section id="capabilities" className="mx-auto max-w-6xl px-4 sm:px-6 py-14 sm:py-16">
           <div className="max-w-2xl mb-10">
             <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
               Built for Disciplined Automated Execution
             </h2>
             <p className="text-sm sm:text-base text-muted-foreground mt-2">
-              Every module is engineered around position sizing, automated stop-loss
-              placement, and transparent post-trade accounting.
+              Every module prioritizes deterministic order placement, capital preservation,
+              and transparent post-trade accounting.
             </p>
           </div>
 
@@ -279,7 +347,7 @@ export default function HomePage() {
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                      <Icon className="h-4.5 w-4.5" />
+                      <Icon className="h-4.5 w-4.5" aria-hidden />
                     </div>
                     <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
                       {cap.tag}
@@ -294,18 +362,70 @@ export default function HomePage() {
             })}
           </div>
         </section>
+
+        {/* Security & Final CTA Band */}
+        <section id="security" className="border-t border-border/70 bg-sunken/30">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 py-12 sm:py-16">
+            <div className="rounded-2xl border border-border bg-card p-6 sm:p-8 lg:p-10 shadow-sm grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+              <div className="lg:col-span-7 space-y-4">
+                <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-profit font-semibold">
+                  <ShieldCheck className="h-4 w-4" aria-hidden />
+                  Non-Custodial Broker Architecture
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                  Your Capital Stays in Your Zerodha Account
+                </h2>
+                <ul className="space-y-2.5 pt-1">
+                  {SECURITY_GUARDS.map((point) => (
+                    <li
+                      key={point}
+                      className="flex items-start gap-2.5 text-xs sm:text-sm text-muted-foreground"
+                    >
+                      <CheckCircle2
+                        className="h-4 w-4 text-profit shrink-0 mt-0.5"
+                        aria-hidden
+                      />
+                      <span>{point}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="lg:col-span-5 rounded-xl border border-border bg-sunken/70 p-6 space-y-4">
+                <h3 className="text-lg font-semibold text-foreground">
+                  Ready to monitor or configure your engines?
+                </h3>
+                <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+                  Tradeio.site operates as an invite-only private execution terminal.
+                  Sign in with your provisioned credentials and optional TOTP 2FA.
+                </p>
+                <div className="flex flex-col sm:flex-row lg:flex-col gap-2.5 pt-1">
+                  <Button asChild size="lg" className="w-full gap-2 font-semibold">
+                    <Link href="/login">
+                      Launch Trading Terminal
+                      <ArrowRight className="h-4 w-4" aria-hidden />
+                    </Link>
+                  </Button>
+                  <Button asChild variant="outline" size="lg" className="w-full">
+                    <Link href="/policies">Review Terms &amp; SEBI Risk Policy</Link>
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
 
       {/* Compliance Footer */}
-      <footer className="border-t border-border bg-sunken/40">
+      <footer className="border-t border-border bg-background">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-muted-foreground">
           <div className="space-y-1 max-w-2xl">
             <p className="font-medium text-foreground/90">
               Tradeio.site — Automated Execution Software (Non-Advisory)
             </p>
             <p>
-              Algorithmic trading involves substantial risk of capital loss. Past
-              telemetry or illustrative previews do not guarantee future performance.
+              Algorithmic trading involves substantial risk of capital loss. Illustrative
+              previews depict system architecture and do not represent guaranteed returns.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-4 shrink-0">
@@ -313,7 +433,7 @@ export default function HomePage() {
               Sign In
             </Link>
             <Link href="/register" className="hover:text-foreground transition-colors">
-              Register
+              Account Access
             </Link>
             <Link href="/policies" className="hover:text-foreground transition-colors">
               Terms &amp; Policies
