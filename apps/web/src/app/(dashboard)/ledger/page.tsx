@@ -76,6 +76,7 @@ interface DailyLedgerItem {
 interface MonthlyLedgerData {
   selectedMonth: number;
   selectedYear: number;
+  dateRange?: { from: string | null; to: string | null };
   availableMonths: Array<{ month: number; year: number; label: string }>;
   summary: {
     totalRealizedPnl: number;
@@ -117,6 +118,30 @@ const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"
 ];
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Calendar date arithmetic on YYYY-MM-DD strings without local-timezone drift. */
+function shiftYmd(ymd: string, deltaDays: number): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+}
+
+function formatShortYmd(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  if (!y || !m || !d) return ymd;
+  return `${String(d).padStart(2, "0")} ${SHORT_MONTHS[m - 1]} ${y}`;
+}
+
+/** Compact currency string for tight mobile calendar cells (<640px). */
+function formatCompactINR(val: number): string {
+  const abs = Math.abs(val);
+  const sign = val > 0.5 ? "+" : val < -0.5 ? "-" : "";
+  if (abs >= 100000) return `${sign}₹${(abs / 100000).toFixed(1)}L`;
+  if (abs >= 1000) return `${sign}₹${(abs / 1000).toFixed(abs >= 10000 ? 0 : 1)}k`;
+  return `${sign}₹${Math.round(abs)}`;
+}
 
 /**
  * Formats option trading symbols into readable Zerodha labels
@@ -168,6 +193,8 @@ export default function MonthlyLedgerPage() {
   const currentDate = new Date();
   const [selectedMonth, setSelectedMonth] = useState<number>(currentDate.getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState<number>(currentDate.getFullYear());
+  const [fromDate, setFromDate] = useState<string>("");
+  const [toDate, setToDate] = useState<string>("");
   const [tradeFilter, setTradeFilter] = useState<"ALL" | "PROFIT" | "LOSS">("ALL");
   const [segmentFilter, setSegmentFilter] = useState<"ALL" | "EQUITY" | "FNO">("ALL");
   const [searchSymbol, setSearchSymbol] = useState("");
@@ -181,14 +208,17 @@ export default function MonthlyLedgerPage() {
     return () => clearTimeout(id);
   }, [searchSymbol]);
 
+  const isRangeActive = Boolean(fromDate || toDate);
+
   // Any change to what the journal shows starts it back at page 1.
   useEffect(() => {
     setPage(1);
-  }, [selectedMonth, selectedYear, tradeFilter, segmentFilter, selectedDateFilter, debouncedSearch]);
+  }, [selectedMonth, selectedYear, fromDate, toDate, tradeFilter, segmentFilter, selectedDateFilter, debouncedSearch]);
 
   const journalParams = {
-    month: selectedMonth,
-    year: selectedYear,
+    ...(isRangeActive
+      ? { from: fromDate || undefined, to: toDate || undefined }
+      : { month: selectedMonth, year: selectedYear }),
     status: tradeFilter,
     segment: segmentFilter,
     date: selectedDateFilter ?? undefined,
@@ -247,8 +277,10 @@ export default function MonthlyLedgerPage() {
   const dailyLedger = useMemo(() => ledgerResponse?.dailyLedger || [], [ledgerResponse]);
   const closedTrades = useMemo(() => ledgerResponse?.closedTrades || [], [ledgerResponse]);
 
-  // Month navigation helpers
+  // Month navigation helpers (clear any active custom range so monthly navigation takes effect)
   const handlePrevMonth = () => {
+    setFromDate("");
+    setToDate("");
     setSelectedDateFilter(null);
     if (selectedMonth === 1) {
       setSelectedMonth(12);
@@ -259,6 +291,8 @@ export default function MonthlyLedgerPage() {
   };
 
   const handleNextMonth = () => {
+    setFromDate("");
+    setToDate("");
     setSelectedDateFilter(null);
     if (selectedMonth === 12) {
       setSelectedMonth(1);
@@ -269,6 +303,8 @@ export default function MonthlyLedgerPage() {
   };
 
   const handleCurrentMonth = () => {
+    setFromDate("");
+    setToDate("");
     setSelectedDateFilter(null);
     setSelectedMonth(currentDate.getMonth() + 1);
     setSelectedYear(currentDate.getFullYear());
@@ -291,10 +327,61 @@ export default function MonthlyLedgerPage() {
     return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   }, []);
 
-  // Generate Calendar Days for Selected Month (Monday to Sunday grid)
+  const normalizedRange = useMemo(() => {
+    if (!fromDate && !toDate) return { from: null as string | null, to: null as string | null };
+    if (fromDate && toDate && fromDate > toDate) return { from: toDate, to: fromDate };
+    return { from: fromDate || null, to: toDate || null };
+  }, [fromDate, toDate]);
+
+  const activePreset = useMemo(() => {
+    if (!isRangeActive) return "MONTH" as const;
+    if (normalizedRange.from === todayStr && normalizedRange.to === todayStr) return "TODAY" as const;
+    if (normalizedRange.from === shiftYmd(todayStr, -6) && normalizedRange.to === todayStr) return "7D" as const;
+    if (normalizedRange.from === shiftYmd(todayStr, -29) && normalizedRange.to === todayStr) return "30D" as const;
+    return "CUSTOM" as const;
+  }, [isRangeActive, normalizedRange, todayStr]);
+
+  const applyRangePreset = (preset: "MONTH" | "TODAY" | "7D" | "30D") => {
+    setSelectedDateFilter(null);
+    if (preset === "MONTH") {
+      setFromDate("");
+      setToDate("");
+    } else if (preset === "TODAY") {
+      setFromDate(todayStr);
+      setToDate(todayStr);
+    } else if (preset === "7D") {
+      setFromDate(shiftYmd(todayStr, -6));
+      setToDate(todayStr);
+    } else {
+      setFromDate(shiftYmd(todayStr, -29));
+      setToDate(todayStr);
+    }
+  };
+
+  const rangeLabel = useMemo(() => {
+    if (!isRangeActive) return `${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`;
+    if (activePreset === "TODAY") return `Today (${formatShortYmd(todayStr)})`;
+    const f = normalizedRange.from ? formatShortYmd(normalizedRange.from) : "Start";
+    const t = normalizedRange.to ? formatShortYmd(normalizedRange.to) : "Today";
+    return f === t ? f : `${f} – ${t}`;
+  }, [isRangeActive, activePreset, normalizedRange, selectedMonth, selectedYear, todayStr]);
+
+  // Single-month ranges still render the calendar heat-matrix (highlighting only days in the range).
+  const calendarTarget = useMemo(() => {
+    if (!isRangeActive) return { month: selectedMonth, year: selectedYear, show: true };
+    const f = normalizedRange.from;
+    const t = normalizedRange.to;
+    if (f && t && f.slice(0, 7) === t.slice(0, 7)) {
+      return { month: Number(t.slice(5, 7)), year: Number(t.slice(0, 4)), show: true };
+    }
+    return { month: selectedMonth, year: selectedYear, show: false };
+  }, [isRangeActive, normalizedRange, selectedMonth, selectedYear]);
+
+  // Generate Calendar Days for Selected / Active Month (Monday to Sunday grid)
   const calendarDays = useMemo(() => {
-    const daysInMonth = new Date(selectedYear, selectedMonth, 0).getDate();
-    const firstDayOfWeek = new Date(selectedYear, selectedMonth - 1, 1).getDay(); // 0 = Sun, 1 = Mon ...
+    const { month: calM, year: calY } = calendarTarget;
+    const daysInMonth = new Date(calY, calM, 0).getDate();
+    const firstDayOfWeek = new Date(calY, calM - 1, 1).getDay(); // 0 = Sun, 1 = Mon ...
 
     // Shift so Monday is index 0
     const startOffset = (firstDayOfWeek + 6) % 7;
@@ -305,27 +392,31 @@ export default function MonthlyLedgerPage() {
       item: DailyLedgerItem | null;
       isCurrentMonth: boolean;
       isToday: boolean;
+      inRange: boolean;
     }> = [];
 
     // Empty offset slots before the 1st of month
     for (let i = 0; i < startOffset; i++) {
-      days.push({ dayNum: 0, dateStr: "", item: null, isCurrentMonth: false, isToday: false });
+      days.push({ dayNum: 0, dateStr: "", item: null, isCurrentMonth: false, isToday: false, inRange: false });
     }
 
     for (let day = 1; day <= daysInMonth; day++) {
-      const dateStr = `${selectedYear}-${String(selectedMonth).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const dateStr = `${calY}-${String(calM).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
       const item = dailyPnlMap.get(dateStr) || null;
+      const inRange = !isRangeActive
+        || ((!normalizedRange.from || dateStr >= normalizedRange.from) && (!normalizedRange.to || dateStr <= normalizedRange.to));
       days.push({
         dayNum: day,
         dateStr,
         item,
         isCurrentMonth: true,
         isToday: dateStr === todayStr,
+        inRange,
       });
     }
 
     return days;
-  }, [selectedYear, selectedMonth, dailyPnlMap, todayStr]);
+  }, [calendarTarget, dailyPnlMap, todayStr, isRangeActive, normalizedRange]);
 
   const isNetProfit = summary.totalRealizedPnl >= 0;
 
@@ -340,7 +431,7 @@ export default function MonthlyLedgerPage() {
       return;
     }
     if (exportTrades.length === 0) {
-      toast.error("No trades available to export for this month");
+      toast.error("No trades available to export for this period");
       return;
     }
 
@@ -369,7 +460,10 @@ export default function MonthlyLedgerPage() {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Algo_PnL_Ledger_${MONTH_NAMES[selectedMonth - 1]}_${selectedYear}.csv`);
+    const fileSlug = isRangeActive
+      ? `${normalizedRange.from || "start"}_to_${normalizedRange.to || todayStr}`
+      : `${MONTH_NAMES[selectedMonth - 1]}_${selectedYear}`;
+    link.setAttribute("download", `Algo_PnL_Ledger_${fileSlug}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -397,7 +491,10 @@ export default function MonthlyLedgerPage() {
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-2.5">
           {/* Month Navigation Toolbar */}
-          <div className="flex items-center justify-between sm:justify-start bg-card border border-border rounded-lg p-1">
+          <div className={cn(
+            "flex items-center justify-between sm:justify-start bg-card border border-border rounded-lg p-1 transition-opacity",
+            isRangeActive && "opacity-75"
+          )}>
             <Button
               variant="ghost"
               size="icon" aria-label="Previous month"
@@ -408,14 +505,17 @@ export default function MonthlyLedgerPage() {
               <ChevronLeft className="h-4 w-4" />
             </Button>
 
-            <div className="flex items-center justify-center flex-1 sm:flex-initial px-2 gap-1.5 border-x border-border">
+            <div className="flex items-center justify-center flex-1 sm:flex-initial px-2 gap-1.5 border-x border-border min-w-0">
               <select
                 value={selectedMonth}
+                aria-label="Select month"
                 onChange={(e) => {
+                  setFromDate("");
+                  setToDate("");
                   setSelectedMonth(Number(e.target.value));
                   setSelectedDateFilter(null);
                 }}
-                className="bg-transparent text-xs font-semibold text-foreground focus:outline-none cursor-pointer"
+                className="bg-transparent text-xs font-semibold text-foreground focus:outline-none cursor-pointer min-w-0"
               >
                 {MONTH_NAMES.map((name, idx) => (
                   <option key={name} value={idx + 1} className="bg-popover text-foreground">
@@ -426,11 +526,14 @@ export default function MonthlyLedgerPage() {
 
               <select
                 value={selectedYear}
+                aria-label="Select year"
                 onChange={(e) => {
+                  setFromDate("");
+                  setToDate("");
                   setSelectedYear(Number(e.target.value));
                   setSelectedDateFilter(null);
                 }}
-                className="bg-transparent text-xs font-semibold text-foreground focus:outline-none cursor-pointer"
+                className="bg-transparent text-xs font-semibold text-foreground focus:outline-none cursor-pointer min-w-0"
               >
                 {[2025, 2026, 2027].map((yr) => (
                   <option key={yr} value={yr} className="bg-popover text-foreground">
@@ -498,6 +601,92 @@ export default function MonthlyLedgerPage() {
         </div>
       </div>
 
+      {/* ── Date Range Filter Bar ── */}
+      <div className="bg-card/80 border border-border rounded-lg p-2.5 sm:p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hidden sm:inline">
+            Date Range
+          </span>
+          <div className="grid grid-cols-4 sm:flex items-center gap-1 bg-muted/70 dark:bg-muted/40 p-1 rounded-lg border border-border w-full sm:w-auto">
+            {(
+              [
+                { id: "MONTH", label: "Month" },
+                { id: "TODAY", label: "Today" },
+                { id: "7D", label: "7D" },
+                { id: "30D", label: "30D" },
+              ] as const
+            ).map((p) => {
+              const active = activePreset === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyRangePreset(p.id)}
+                  className={cn(
+                    "px-2.5 py-1.5 sm:py-1 rounded-md text-xs font-semibold transition-all text-center select-none",
+                    active
+                      ? "bg-primary text-primary-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground hover:bg-card/60"
+                  )}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+          {isRangeActive && (
+            <Badge variant="outline" className="text-[10px] sm:text-xs bg-primary/10 text-accent-foreground border-primary/25 font-medium">
+              {rangeLabel}
+            </Badge>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 min-w-0">
+          <label className="flex items-center gap-1.5 bg-background border border-border rounded-lg px-2 py-1.5 min-w-0">
+            <span className="text-[10px] font-semibold uppercase text-muted-foreground shrink-0">From</span>
+            <input
+              type="date"
+              aria-label="From date"
+              value={fromDate}
+              max={toDate || todayStr}
+              onChange={(e) => {
+                setFromDate(e.target.value);
+                setSelectedDateFilter(null);
+              }}
+              className="bg-transparent text-xs font-mono text-foreground focus:outline-none min-w-0 w-full"
+            />
+          </label>
+
+          <label className="flex items-center gap-1.5 bg-background border border-border rounded-lg px-2 py-1.5 min-w-0">
+            <span className="text-[10px] font-semibold uppercase text-muted-foreground shrink-0">To</span>
+            <input
+              type="date"
+              aria-label="To date"
+              value={toDate}
+              min={fromDate || undefined}
+              max={todayStr}
+              onChange={(e) => {
+                setToDate(e.target.value);
+                setSelectedDateFilter(null);
+              }}
+              className="bg-transparent text-xs font-mono text-foreground focus:outline-none min-w-0 w-full"
+            />
+          </label>
+
+          {isRangeActive && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => applyRangePreset("MONTH")}
+              className="col-span-2 sm:col-span-1 h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+            >
+              Clear Range
+            </Button>
+          )}
+        </div>
+      </div>
+
       {summary.estimatedChargeTrades > 0 && (
         <div className="flex items-start gap-2 rounded-lg border border-warn/30 bg-warn/10 px-3 py-2.5 text-[11px] sm:text-xs text-foreground">
           <Info className="h-4 w-4 text-warn shrink-0 mt-px" />
@@ -509,15 +698,15 @@ export default function MonthlyLedgerPage() {
       )}
 
       {/* ── 2. Top Summary Metric Cards ── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: Net Realized P&L */}
         <Card className={cn(
-          "border relative overflow-hidden  ",
+          "border relative overflow-hidden",
           isNetProfit ? "border-profit/30 bg-profit/5" : "border-loss/30 bg-loss/5"
         )}>
-          <CardHeader className="p-4 sm:p-6 pb-2 flex flex-row items-center justify-between">
-            <CardTitle className="text-[11px] sm:text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Net Realized P&L ({MONTH_NAMES[selectedMonth - 1]})
+          <CardHeader className="p-3.5 sm:p-5 pb-1.5 sm:pb-2 flex flex-row items-center justify-between gap-2">
+            <CardTitle className="text-[11px] sm:text-xs font-semibold text-muted-foreground uppercase tracking-wider truncate">
+              Net Realized P&L ({isRangeActive ? rangeLabel : MONTH_NAMES[selectedMonth - 1]})
             </CardTitle>
             <div className={cn(
               "h-6 w-6 rounded-md flex items-center justify-center shrink-0",
@@ -526,21 +715,21 @@ export default function MonthlyLedgerPage() {
               {isNetProfit ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
             </div>
           </CardHeader>
-          <CardContent className="p-4 sm:p-6 pt-0">
+          <CardContent className="p-3.5 sm:p-5 pt-0">
             <div className={cn(
-              "text-2xl sm:text-3xl font-semibold font-mono tracking-tight",
-              isNetProfit ? "text-profit " : "text-loss "
+              "text-xl sm:text-2xl xl:text-3xl font-semibold font-mono tracking-tight tabular-nums",
+              isNetProfit ? "text-profit" : "text-loss"
             )}>
               {isNetProfit ? "+" : ""}{formatINR(summary.totalRealizedPnl)}
             </div>
-            <div className="flex items-center gap-2 mt-2 text-[11px] sm:text-xs text-muted-foreground flex-wrap">
+            <div className="flex items-center gap-x-2 gap-y-0.5 mt-2 text-[11px] sm:text-xs text-muted-foreground flex-wrap">
               <span>Gross Profit: <span className="text-profit font-mono font-semibold">+₹{summary.totalGrossProfit.toFixed(0)}</span></span>
-              <span>•</span>
+              <span className="hidden sm:inline">•</span>
               <span>Loss: <span className="text-loss font-mono font-semibold">-₹{summary.totalGrossLoss.toFixed(0)}</span></span>
             </div>
-            <div className="flex items-center gap-2 mt-1 text-[11px] sm:text-xs text-muted-foreground flex-wrap">
+            <div className="flex items-center gap-x-2 gap-y-0.5 mt-1 text-[11px] sm:text-xs text-muted-foreground flex-wrap">
               <span>Gross: <span className="font-mono font-semibold">{formatINR(summary.totalGrossPnl)}</span></span>
-              <span>•</span>
+              <span className="hidden sm:inline">•</span>
               <span>Charges: <span className="text-warn font-mono font-semibold">-{formatINR(summary.totalCharges)}</span></span>
             </div>
           </CardContent>
@@ -548,22 +737,22 @@ export default function MonthlyLedgerPage() {
 
         {/* Card 2: Win Rate & Profit Factor */}
         <Card className="border-border bg-card/60">
-          <CardHeader className="p-4 sm:p-6 pb-2 flex flex-row items-center justify-between">
-            <CardTitle className="text-[11px] sm:text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          <CardHeader className="p-3.5 sm:p-5 pb-1.5 sm:pb-2 flex flex-row items-center justify-between gap-2">
+            <CardTitle className="text-[11px] sm:text-xs font-semibold text-muted-foreground uppercase tracking-wider truncate">
               Win Rate & Profit Factor
             </CardTitle>
             <div className="h-6 w-6 rounded-md bg-primary/15 text-accent-foreground flex items-center justify-center shrink-0">
               <Award className="h-3.5 w-3.5" />
             </div>
           </CardHeader>
-          <CardContent className="p-4 sm:p-6 pt-0">
-            <div className="text-2xl sm:text-3xl font-semibold font-mono text-foreground flex items-baseline gap-2">
+          <CardContent className="p-3.5 sm:p-5 pt-0">
+            <div className="text-xl sm:text-2xl xl:text-3xl font-semibold font-mono text-foreground flex items-baseline gap-2 flex-wrap tabular-nums">
               <span>{summary.winRate}%</span>
               <Badge variant="outline" className="text-[10px] font-semibold border-primary/30 text-accent-foreground bg-primary/5">
                 PF: {summary.profitFactor}x
               </Badge>
             </div>
-            <div className="flex items-center gap-2 mt-2 text-[11px] sm:text-xs text-muted-foreground flex-wrap">
+            <div className="flex items-center gap-x-2 gap-y-0.5 mt-2 text-[11px] sm:text-xs text-muted-foreground flex-wrap">
               <span>Wins: <strong className="text-profit font-mono">{summary.winningTrades}</strong></span>
               <span>•</span>
               <span>Losses: <strong className="text-loss font-mono">{summary.losingTrades}</strong></span>
@@ -575,16 +764,16 @@ export default function MonthlyLedgerPage() {
 
         {/* Card 3: Trading Days Breakdown */}
         <Card className="border-border bg-card/60">
-          <CardHeader className="p-4 sm:p-6 pb-2 flex flex-row items-center justify-between">
-            <CardTitle className="text-[11px] sm:text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          <CardHeader className="p-3.5 sm:p-5 pb-1.5 sm:pb-2 flex flex-row items-center justify-between gap-2">
+            <CardTitle className="text-[11px] sm:text-xs font-semibold text-muted-foreground uppercase tracking-wider truncate">
               Sessions Result
             </CardTitle>
             <div className="h-6 w-6 rounded-md bg-signal/15 text-signal flex items-center justify-center shrink-0">
               <CalendarDays className="h-3.5 w-3.5" />
             </div>
           </CardHeader>
-          <CardContent className="p-4 sm:p-6 pt-0">
-            <div className="text-2xl sm:text-3xl font-semibold font-mono text-foreground flex items-baseline gap-1.5 flex-wrap">
+          <CardContent className="p-3.5 sm:p-5 pt-0">
+            <div className="text-xl sm:text-2xl xl:text-3xl font-semibold font-mono text-foreground flex items-baseline gap-1.5 flex-wrap tabular-nums">
               <span className="text-profit">{summary.profitableDays}G</span>
               <span className="text-muted-foreground text-sm font-normal">/</span>
               <span className="text-loss">{summary.lossDays}R</span>
@@ -609,22 +798,22 @@ export default function MonthlyLedgerPage() {
 
         {/* Card 4: Trade Performance Metrics */}
         <Card className="border-border bg-card/60">
-          <CardHeader className="p-4 sm:p-6 pb-2 flex flex-row items-center justify-between">
-            <CardTitle className="text-[11px] sm:text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+          <CardHeader className="p-3.5 sm:p-5 pb-1.5 sm:pb-2 flex flex-row items-center justify-between gap-2">
+            <CardTitle className="text-[11px] sm:text-xs font-semibold text-muted-foreground uppercase tracking-wider truncate">
               Avg Win vs Avg Loss
             </CardTitle>
             <div className="h-6 w-6 rounded-md bg-warn/15 text-warn flex items-center justify-center shrink-0">
               <Flame className="h-3.5 w-3.5" />
             </div>
           </CardHeader>
-          <CardContent className="p-4 sm:p-6 pt-0">
-            <div className="text-xs sm:text-sm font-semibold font-mono text-foreground flex items-center justify-between">
+          <CardContent className="p-3.5 sm:p-5 pt-0">
+            <div className="text-xs sm:text-sm font-semibold font-mono text-foreground flex flex-wrap items-center justify-between gap-x-2 gap-y-1 tabular-nums">
               <span className="text-profit">+₹{summary.avgWin.toFixed(0)} <span className="text-[10px] text-muted-foreground font-normal">avg win</span></span>
               <span className="text-loss">-₹{summary.avgLoss.toFixed(0)} <span className="text-[10px] text-muted-foreground font-normal">avg loss</span></span>
             </div>
-            <div className="text-[11px] sm:text-xs text-muted-foreground mt-2 flex items-center justify-between border-t border-border pt-2">
-              <span>Best: <strong className="text-profit font-mono">+{summary.bestTrade ? `₹${summary.bestTrade.realizedPnl.toFixed(2)}` : "₹0"}</strong></span>
-              <span>Worst: <strong className="text-loss font-mono">{summary.worstTrade ? `₹${summary.worstTrade.realizedPnl.toFixed(2)}` : "₹0"}</strong></span>
+            <div className="text-[11px] sm:text-xs text-muted-foreground mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-border pt-2 tabular-nums">
+              <span>Best: <strong className="text-profit font-mono">+{summary.bestTrade ? `₹${summary.bestTrade.realizedPnl.toFixed(0)}` : "₹0"}</strong></span>
+              <span>Worst: <strong className="text-loss font-mono">{summary.worstTrade ? `₹${summary.worstTrade.realizedPnl.toFixed(0)}` : "₹0"}</strong></span>
             </div>
           </CardContent>
         </Card>
@@ -639,10 +828,14 @@ export default function MonthlyLedgerPage() {
             </div>
             <div>
               <CardTitle className="text-sm font-semibold text-foreground">
-                {MONTH_NAMES[selectedMonth - 1]} {selectedYear} Day-by-Day P&L Heat-Matrix
+                {calendarTarget.show
+                  ? `${MONTH_NAMES[calendarTarget.month - 1]} ${calendarTarget.year} Day-by-Day P&L Heat-Matrix`
+                  : `Multi-Month Range: ${rangeLabel}`}
               </CardTitle>
               <p className="text-[11px] text-muted-foreground">
-                Click any trading day to isolate and analyze its individual executions in the journal below
+                {calendarTarget.show
+                  ? "Tap any trading day to isolate its executions in the journal below"
+                  : `${dailyLedger.length} active trading days in range — tap any day in Daily Consolidated Breakdown below to filter`}
               </p>
             </div>
           </div>
@@ -664,102 +857,114 @@ export default function MonthlyLedgerPage() {
           </div>
         </CardHeader>
 
-        <CardContent className="p-3 sm:p-6 overflow-x-auto">
-          <div className="min-w-[560px] sm:min-w-0">
-            {/* Day of Week Headers */}
-            <div className="grid grid-cols-7 gap-1.5 sm:gap-2.5 text-center text-[10px] sm:text-xs font-semibold text-muted-foreground mb-2 sm:mb-3">
-              <span className="py-1">MON</span>
-              <span className="py-1">TUE</span>
-              <span className="py-1">WED</span>
-              <span className="py-1">THU</span>
-              <span className="py-1">FRI</span>
-              <span className="py-1 text-muted-foreground/40">SAT</span>
-              <span className="py-1 text-muted-foreground/40">SUN</span>
-            </div>
+        {calendarTarget.show && (
+          <CardContent className="p-2.5 sm:p-6">
+            <div className="w-full">
+              {/* Day of Week Headers */}
+              <div className="grid grid-cols-7 gap-1 sm:gap-2.5 text-center text-[10px] sm:text-xs font-semibold text-muted-foreground mb-1.5 sm:mb-3">
+                <span className="py-1">MON</span>
+                <span className="py-1">TUE</span>
+                <span className="py-1">WED</span>
+                <span className="py-1">THU</span>
+                <span className="py-1">FRI</span>
+                <span className="py-1 text-muted-foreground/40">SAT</span>
+                <span className="py-1 text-muted-foreground/40">SUN</span>
+              </div>
 
-            {/* Calendar Grid */}
-            <div className="grid grid-cols-7 gap-1.5 sm:gap-2.5">
-              {calendarDays.map((cell, idx) => {
-                if (!cell.isCurrentMonth) {
+              {/* Calendar Grid (fits 100% on mobile with compact metrics — zero horizontal scroll) */}
+              <div className="grid grid-cols-7 gap-1 sm:gap-2.5">
+                {calendarDays.map((cell, idx) => {
+                  if (!cell.isCurrentMonth) {
+                    return (
+                      <div
+                        key={`empty-${idx}`}
+                        className="h-14 sm:h-24 rounded-md sm:rounded-lg bg-muted/10 border border-border/20 opacity-30"
+                      />
+                    );
+                  }
+
+                  const isSelected = selectedDateFilter === cell.dateStr;
+                  const hasData = cell.item !== null && cell.inRange;
+                  const isProfit = (cell.item?.pnl || 0) > 0.5;
+                  const isLoss = (cell.item?.pnl || 0) < -0.5;
+
                   return (
                     <div
-                      key={`empty-${idx}`}
-                      className="h-16 sm:h-24 rounded-lg bg-muted/10 border border-border/20 opacity-30"
-                    />
-                  );
-                }
-
-                const isSelected = selectedDateFilter === cell.dateStr;
-                const hasData = cell.item !== null;
-                const isProfit = (cell.item?.pnl || 0) > 0.5;
-                const isLoss = (cell.item?.pnl || 0) < -0.5;
-
-                return (
-                  <div
-                    key={cell.dateStr}
-                    {...pressable(() => {
-                      if (hasData) {
-                        setSelectedDateFilter(isSelected ? null : cell.dateStr);
-                      }
-                    }, { pressed: isSelected })}
-                    className={cn(
-                      "h-16 sm:h-24 p-1.5 sm:p-2.5 rounded-lg border flex flex-col justify-between transition-all select-none relative group",
-                      hasData ? "cursor-pointer  " : "bg-card/40 border-border/40 opacity-70",
-                      isSelected ? "ring-2 ring-primary border-primary z-10 shadow-md" : "",
-                      cell.isToday && !isSelected ? "ring-1 ring-profit/50" : "",
-                      hasData && isProfit
-                        ? "bg-profit/10 border-profit/30 hover:border-profit "
-                        : hasData && isLoss
-                          ? "bg-loss/10 border-loss/30 hover:border-loss "
-                          : hasData
-                            ? "bg-muted/40 border-border"
-                            : ""
-                    )}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1">
-                        <span className="text-[10px] sm:text-xs font-semibold text-foreground font-mono">
-                          {cell.dayNum}
-                        </span>
-                        {cell.isToday && (
-                          <span className="text-[7.5px] sm:text-[8.5px] font-semibold uppercase tracking-wider text-profit bg-profit/15 px-1 py-0.2 rounded">
-                            Today
+                      key={cell.dateStr}
+                      {...pressable(() => {
+                        if (hasData) {
+                          setSelectedDateFilter(isSelected ? null : cell.dateStr);
+                        }
+                      }, { pressed: isSelected })}
+                      className={cn(
+                        "h-14 sm:h-24 p-1 sm:p-2.5 rounded-md sm:rounded-lg border flex flex-col justify-between transition-all select-none relative group min-w-0",
+                        hasData ? "cursor-pointer" : "bg-card/40 border-border/40 opacity-60",
+                        !cell.inRange && "opacity-30 pointer-events-none",
+                        isSelected ? "ring-2 ring-primary border-primary z-10 shadow-md" : "",
+                        cell.isToday && !isSelected ? "ring-1 ring-profit/60" : "",
+                        hasData && isProfit
+                          ? "bg-profit/10 border-profit/30 hover:border-profit"
+                          : hasData && isLoss
+                            ? "bg-loss/10 border-loss/30 hover:border-loss"
+                            : hasData
+                              ? "bg-muted/40 border-border"
+                              : ""
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-0.5 min-w-0">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="text-[10px] sm:text-xs font-semibold text-foreground font-mono leading-none">
+                            {cell.dayNum}
+                          </span>
+                          {cell.isToday && (
+                            <>
+                              <span className="sm:hidden w-1.5 h-1.5 rounded-full bg-profit shrink-0" title="Today" />
+                              <span className="hidden sm:inline text-[8.5px] font-semibold uppercase tracking-wider text-profit bg-profit/15 px-1 py-0.2 rounded">
+                                Today
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        {hasData && (
+                          <span className={cn(
+                            "hidden sm:inline text-[9px] font-semibold px-1.5 py-0.2 rounded-full truncate",
+                            isProfit ? "bg-profit text-on-profit" : isLoss ? "bg-loss text-on-loss" : "bg-muted text-muted-foreground"
+                          )}>
+                            {cell.item?.tradesCount}T
                           </span>
                         )}
                       </div>
-                      {hasData && (
-                        <span className={cn(
-                          "text-[8px] sm:text-[9px] font-semibold px-1 sm:px-1.5 py-0.2 rounded-full truncate",
-                          isProfit ? "bg-profit text-on-profit" : isLoss ? "bg-loss text-on-loss" : "bg-muted text-muted-foreground"
-                        )}>
-                          {cell.item?.tradesCount}T
-                        </span>
+
+                      {hasData ? (
+                        <div className="min-w-0">
+                          <div className={cn(
+                            "sm:hidden text-[9.5px] leading-tight font-semibold font-mono text-center truncate tabular-nums",
+                            isProfit ? "text-profit" : isLoss ? "text-loss" : "text-muted-foreground"
+                          )}>
+                            {formatCompactINR(cell.item?.pnl || 0)}
+                          </div>
+                          <div className={cn(
+                            "hidden sm:block text-sm font-semibold font-mono text-right truncate tabular-nums",
+                            isProfit ? "text-profit" : isLoss ? "text-loss" : "text-muted-foreground"
+                          )}>
+                            {isProfit ? "+" : ""}{formatINR((cell.item?.pnl || 0), { decimals: 0 })}
+                          </div>
+                          <div className="text-[9.5px] text-muted-foreground text-right mt-0.5 truncate hidden sm:block">
+                            Win: {cell.item?.winRate}%
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="text-[9px] sm:text-[10px] text-muted-foreground/40 text-center font-medium">
+                          -
+                        </div>
                       )}
                     </div>
-
-                    {hasData ? (
-                      <div>
-                        <div className={cn(
-                          "text-[11px] sm:text-sm font-semibold font-mono text-right truncate",
-                          isProfit ? "text-profit " : isLoss ? "text-loss " : "text-muted-foreground"
-                        )}>
-                          {isProfit ? "+" : ""}{formatINR((cell.item?.pnl || 0), { decimals: 0 })}
-                        </div>
-                        <div className="text-[8.5px] sm:text-[9.5px] text-muted-foreground text-right mt-0.5 truncate hidden sm:block">
-                          Win: {cell.item?.winRate}%
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="text-[9px] sm:text-[10px] text-muted-foreground/40 text-center font-medium">
-                        -
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        </CardContent>
+          </CardContent>
+        )}
       </Card>
 
       {/* ── 4. Closed Trades Round-Trip Journal ── */}
@@ -781,7 +986,7 @@ export default function MonthlyLedgerPage() {
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
             {/* Segment & Status Filters */}
-            <div className="flex flex-col xs:flex-row items-stretch gap-2 flex-wrap">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-wrap">
               {/* Segment Filter */}
               <div className="grid grid-cols-3 sm:flex items-center gap-1 bg-muted/80 dark:bg-muted/40 p-1 rounded-lg border border-border">
                 {(
@@ -915,7 +1120,7 @@ export default function MonthlyLedgerPage() {
               <p className="text-xs sm:text-sm text-muted-foreground max-w-sm mx-auto mt-1 mb-4">
                 {searchSymbol || tradeFilter !== "ALL" || segmentFilter !== "ALL" || selectedDateFilter
                   ? "No closed trades match your filter criteria."
-                  : `No completed algo trades recorded for ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}.`}
+                  : `No completed algo trades recorded for ${rangeLabel}.`}
               </p>
               <Button
                 size="sm"
@@ -1001,28 +1206,33 @@ export default function MonthlyLedgerPage() {
                         </div>
                       </div>
 
-                      {/* Bottom Row: Date/Time + Net Realized P&L */}
-                      <div className="flex items-center justify-between text-xs pt-0.5">
-                        <div className="text-[11px] text-muted-foreground flex items-center gap-1">
-                          <Clock className="h-3 w-3 text-muted-foreground shrink-0" />
-                          <span>{t.date} · {formattedExitTime} IST</span>
+                      {/* Bottom Row: Strategy + Date/Time + Net Realized P&L */}
+                      <div className="flex items-end justify-between gap-2 text-xs pt-0.5">
+                        <div className="space-y-1 min-w-0">
+                          <div className="text-[11px] font-medium text-foreground truncate">
+                            {t.strategyName || "Intraday Strategy"}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground flex items-center gap-1">
+                            <Clock className="h-3 w-3 text-muted-foreground shrink-0" />
+                            <span>{t.date} · {formattedExitTime} IST</span>
+                          </div>
                         </div>
 
-                        <div className="text-right">
+                        <div className="text-right shrink-0">
                           <div className={cn(
-                            "font-mono font-semibold text-sm",
+                            "font-mono font-semibold text-sm tabular-nums",
                             isWin ? "text-profit " : isLoss ? "text-loss " : "text-muted-foreground"
                           )}>
                             {isWin ? "+" : ""}{formatINR(t.realizedPnl)}
                           </div>
                           <span className={cn(
-                            "text-[10px] font-mono font-semibold",
+                            "text-[10px] font-mono font-semibold tabular-nums",
                             isWin ? "text-profit" : isLoss ? "text-loss" : "text-muted-foreground"
                           )}>
                             ({isWin ? "+" : ""}{t.pnlPct.toFixed(2)}%)
                           </span>
-                          <div className="text-[10px] font-mono text-muted-foreground">
-                            Charges {formatINR(t.charges)}{t.chargesExact ? "" : " (est.)"}
+                          <div className="text-[10px] font-mono text-muted-foreground tabular-nums">
+                            Gross {formatINR(t.grossPnl)} · Chg {formatINR(t.charges)}{t.chargesExact ? "" : " est."}
                           </div>
                         </div>
                       </div>
@@ -1165,15 +1375,15 @@ export default function MonthlyLedgerPage() {
                 </table>
               </div>
               {pagination.totalPages > 1 && (
-                <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-t border-border text-xs text-muted-foreground">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 sm:px-6 py-3 border-t border-border text-xs text-muted-foreground">
                   <span>
                     Page {pagination.page} of {pagination.totalPages} · {pagination.total} trades
                   </span>
                   <div className="flex items-center gap-2">
-                    <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={pagination.page <= 1 || isFetching} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                    <Button size="sm" variant="outline" className="h-8 px-3 text-xs flex-1 sm:flex-initial" disabled={pagination.page <= 1 || isFetching} onClick={() => setPage((p) => Math.max(1, p - 1))}>
                       Previous
                     </Button>
-                    <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={pagination.page >= pagination.totalPages || isFetching} onClick={() => setPage((p) => p + 1)}>
+                    <Button size="sm" variant="outline" className="h-8 px-3 text-xs flex-1 sm:flex-initial" disabled={pagination.page >= pagination.totalPages || isFetching} onClick={() => setPage((p) => p + 1)}>
                       Next
                     </Button>
                   </div>
@@ -1200,7 +1410,7 @@ export default function MonthlyLedgerPage() {
         <CardContent className="p-0">
           {dailyLedger.length === 0 ? (
             <div className="py-12 text-center text-xs text-muted-foreground">
-              No daily ledger entries for this month.
+              No daily ledger entries for {isRangeActive ? "this date range" : "this month"}.
             </div>
           ) : (
             <>

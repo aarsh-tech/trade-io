@@ -44,6 +44,8 @@ export class OrdersController {
   @ApiQuery({ name: 'status', required: false, enum: ['ALL', 'PROFIT', 'LOSS'] })
   @ApiQuery({ name: 'segment', required: false, enum: ['ALL', 'EQUITY', 'FNO'] })
   @ApiQuery({ name: 'date', required: false, type: String, description: 'IST day, YYYY-MM-DD' })
+  @ApiQuery({ name: 'from', required: false, type: String, description: 'Range start IST day, YYYY-MM-DD' })
+  @ApiQuery({ name: 'to', required: false, type: String, description: 'Range end IST day, YYYY-MM-DD' })
   @ApiQuery({ name: 'q', required: false, type: String })
   async ledger(
     @Request() req,
@@ -54,6 +56,8 @@ export class OrdersController {
     @Query('status') status?: string,
     @Query('segment') segment?: string,
     @Query('date') date?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
     @Query('q') q?: string,
   ) {
     const num = (v?: string) => (v && Number.isFinite(parseInt(v, 10)) ? parseInt(v, 10) : undefined);
@@ -65,6 +69,8 @@ export class OrdersController {
       status: status === 'PROFIT' || status === 'LOSS' ? status : 'ALL',
       segment: segment === 'EQUITY' || segment === 'FNO' ? segment : 'ALL',
       date: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined,
+      from: from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : undefined,
+      to: to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : undefined,
       q: q?.slice(0, 60),
     });
     return { success: true, data: ledger };

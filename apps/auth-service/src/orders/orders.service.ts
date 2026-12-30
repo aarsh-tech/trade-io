@@ -45,6 +45,10 @@ export interface LedgerQuery {
   segment?: 'ALL' | 'EQUITY' | 'FNO';
   /** IST day, YYYY-MM-DD. */
   date?: string;
+  /** Optional custom range start (IST YYYY-MM-DD). */
+  from?: string;
+  /** Optional custom range end (IST YYYY-MM-DD). */
+  to?: string;
   q?: string;
 }
 
@@ -52,6 +56,7 @@ export interface MonthlyLedgerResponse {
   success: boolean;
   selectedMonth: number; // 1 - 12
   selectedYear: number;
+  dateRange: { from: string | null; to: string | null };
   availableMonths: Array<{ month: number; year: number; label: string }>;
   summary: {
     /** Net of charges. */
@@ -676,28 +681,46 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Monthly realized P&L of the user's algo trades from real fills: FIFO round trips, net of Zerodha's own charges
-   * (estimated where not fetched yet), bucketed by IST day/month, with a paginated/filterable trade journal. Manual
-   * trades are left out. Reads only the DB (no broker call); the DB is kept current by order_update events, the
-   * manual sync and the 15:40 IST job.
+   * Monthly or custom-date-range realized P&L of the user's algo trades from real fills: FIFO round trips, net of
+   * Zerodha's own charges (estimated where not fetched yet), bucketed by IST day/month, with a paginated/filterable
+   * trade journal. Manual trades are left out. Reads only the DB (no broker call); the DB is kept current by
+   * order_update events, the manual sync and the 15:40 IST job.
    */
   async getMonthlyLedger(userId: string, query: LedgerQuery = {}): Promise<MonthlyLedgerResponse> {
     const nowIst = istDate(new Date());
+    const validYmd = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+    const nextDayStartIst = (ymd: string) => new Date(new Date(`${ymd}T00:00:00+05:30`).getTime() + 24 * 3600_000);
+    let rangeFrom = validYmd(query.from);
+    let rangeTo = validYmd(query.to);
+    if (rangeFrom && rangeTo && rangeFrom > rangeTo) {
+      [rangeFrom, rangeTo] = [rangeTo, rangeFrom];
+    }
+    const isRange = Boolean(rangeFrom || rangeTo);
+
+    const anchorDate = rangeTo ?? rangeFrom ?? nowIst;
     const currentYear = Number(nowIst.slice(0, 4));
     const currentMonth = Number(nowIst.slice(5, 7));
-    const selectedMonth = query.month && query.month >= 1 && query.month <= 12 ? query.month : currentMonth;
-    const selectedYear = query.year && query.year >= 2000 && query.year <= 2100 ? query.year : currentYear;
+    const selectedMonth = query.month && query.month >= 1 && query.month <= 12
+      ? query.month
+      : Number(anchorDate.slice(5, 7));
+    const selectedYear = query.year && query.year >= 2000 && query.year <= 2100
+      ? query.year
+      : Number(anchorDate.slice(0, 4));
     const monthKey = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
-    const nextMonthStartIst = new Date(
-      `${selectedMonth === 12 ? selectedYear + 1 : selectedYear}-${String(selectedMonth === 12 ? 1 : selectedMonth + 1).padStart(2, '0')}-01T00:00:00+05:30`,
-    );
+    const upperBoundIst = isRange
+      ? nextDayStartIst(rangeTo ?? nowIst)
+      : new Date(
+          `${selectedMonth === 12 ? selectedYear + 1 : selectedYear}-${String(selectedMonth === 12 ? 1 : selectedMonth + 1).padStart(2, '0')}-01T00:00:00+05:30`,
+        );
 
     const { trades: matched, monthKeys } = this.ledgerCache
-      ? await this.getMatchedTradesCached(userId, nextMonthStartIst, true)
-      : await Promise.all([this.loadFills(userId, nextMonthStartIst), this.fillMonths(userId)]).then(
+      ? await this.getMatchedTradesCached(userId, upperBoundIst, true)
+      : await Promise.all([this.loadFills(userId, upperBoundIst), this.fillMonths(userId)]).then(
           ([fills, mk]) => ({ trades: matchFills(fills), monthKeys: mk }),
         );
-    const monthTrades = matched.filter((t) => t.source === 'ALGO' && t.date.startsWith(monthKey));
+    const monthTrades = isRange
+      ? matched.filter((t) => t.source === 'ALGO' && (!rangeFrom || t.date >= rangeFrom) && (!rangeTo || t.date <= rangeTo))
+      : matched.filter((t) => t.source === 'ALGO' && t.date.startsWith(monthKey));
 
     const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     const labelled = new Set([...monthKeys, `${currentYear}-${String(currentMonth).padStart(2, '0')}`, monthKey]);
@@ -800,6 +823,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       success: true,
       selectedMonth,
       selectedYear,
+      dateRange: { from: rangeFrom, to: rangeTo },
       availableMonths,
       summary: {
         totalRealizedPnl,

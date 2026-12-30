@@ -138,3 +138,31 @@ test('a grouped trade is estimated when any of its fills lacks broker charges', 
   fills[6].chargesPerUnit = undefined;
   assert.equal(matchFills(fills)[0].chargesExact, false);
 });
+
+test('supports cross-month date range filtering (and normalizes reversed bounds)', async () => {
+  const { OrdersService } = require('../dist/orders/orders.service');
+  const novFills = [
+    fill('nov-e', 'BUY', 10, 100, '2026-11-28T04:00:00Z'),
+    fill('nov-x', 'SELL', 10, 110, '2026-11-28T05:00:00Z'),
+  ];
+  const decEarlyFills = partialFills(); // 2026-12-01
+  const decLateFills = [
+    fill('dec2-e', 'BUY', 10, 200, '2026-12-20T04:00:00Z'),
+    fill('dec2-x', 'SELL', 10, 205, '2026-12-20T05:00:00Z'),
+  ];
+  const allFills = [...novFills, ...decEarlyFills, ...decLateFills];
+  let capturedBefore = null;
+  const context = {
+    loadFills: async (_u, before) => { capturedBefore = before; return allFills; },
+    fillMonths: async () => ['2026-12', '2026-11'],
+  };
+  // Pass reversed bounds 2026-12-10 -> 2026-11-25; should include 2026-11-28 and 2026-12-01, exclude 2026-12-20
+  const ledger = await OrdersService.prototype.getMonthlyLedger.call(context, 'test-user', {
+    from: '2026-12-10',
+    to: '2026-11-25',
+  });
+  assert.deepEqual(ledger.dateRange, { from: '2026-11-25', to: '2026-12-10' });
+  assert.equal(ledger.summary.totalTrades, 2);
+  assert.equal(ledger.dailyLedger.length, 2);
+  assert.equal(capturedBefore.toISOString(), new Date('2026-12-11T00:00:00+05:30').toISOString());
+});

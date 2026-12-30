@@ -270,6 +270,8 @@ export const orderApi = {
     status?: "ALL" | "PROFIT" | "LOSS";
     segment?: "ALL" | "EQUITY" | "FNO";
     date?: string;
+    from?: string;
+    to?: string;
     q?: string;
   }) =>
     api.get("/orders/ledger", { params }),
