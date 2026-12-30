@@ -13,6 +13,14 @@ export const metadata: Metadata = {
     description:
       "Mandatory compliance disclosures, static IP terms, subscription refund policy, and AES-256 broker privacy protections.",
     url: "https://tradeio.site/policies",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Tradeio.site Risk Disclosure & Terms",
+      },
+    ],
   },
 };
 

@@ -56,12 +56,21 @@ export const metadata: Metadata = {
     title: "Tradeio.site — Algorithmic Trading Platform for NSE & Zerodha",
     description:
       "Execute backtested intraday equity and F&O strategies on Zerodha Kite Connect with automated stop-loss orders, RMS kill switches, and exact FIFO net P&L accounting.",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Tradeio.site — Systematic Execution & Algorithmic Trading Platform",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
     title: "Tradeio.site — Algorithmic Trading Platform for NSE & Zerodha",
     description:
       "Systematic intraday equity & F&O execution on Zerodha Kite Connect with built-in risk guardrails and exact brokerage/STT ledger.",
+    images: ["/og-image.png"],
   },
   robots: {
     index: true,

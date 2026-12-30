@@ -13,6 +13,14 @@ export const metadata: Metadata = {
     description:
       "Access your automated Zerodha Kite Connect strategies, real-time scanners, RMS kill switch, and net P&L ledger.",
     url: "https://tradeio.site/login",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "Tradeio.site Terminal Sign In",
+      },
+    ],
   },
 };
 
