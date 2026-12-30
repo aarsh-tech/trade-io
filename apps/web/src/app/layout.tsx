@@ -22,14 +22,58 @@ const plexMono = localFont({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://tradeio.site"),
   title: {
-    default: "Tradeio.site - Algorithmic Trading Platform",
+    default: "Tradeio.site — Algorithmic Trading Platform for NSE & Zerodha",
     template: "%s | Tradeio.site",
   },
   description:
-    "Professional algorithmic trading platform. Build, and deploy trading strategies.",
-  keywords: ["algo trading", "zerodha", "backtesting", "EMA crossover", "breakout strategy"],
-  metadataBase: new URL("https://tradeio.site"),
+    "Systematic algorithmic trading terminal for Indian equities, NIFTY & SENSEX F&O, Zerodha Kite Connect execution, real-time scanners, RMS kill switches, and FIFO net P&L accounting.",
+  keywords: [
+    "Tradeio",
+    "tradeio.site",
+    "algorithmic trading India",
+    "Zerodha Kite Connect algo",
+    "NSE BSE intraday algo",
+    "NIFTY SENSEX option buying",
+    "in-play fade strategy",
+    "EMA VWAP crossover",
+    "FIFO P&L ledger",
+    "automated risk management",
+  ],
+  authors: [{ name: "Tradeio", url: "https://tradeio.site" }],
+  creator: "Tradeio",
+  publisher: "Tradeio",
+  category: "finance",
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    type: "website",
+    locale: "en_IN",
+    url: "https://tradeio.site",
+    siteName: "Tradeio.site",
+    title: "Tradeio.site — Algorithmic Trading Platform for NSE & Zerodha",
+    description:
+      "Execute backtested intraday equity and F&O strategies on Zerodha Kite Connect with automated stop-loss orders, RMS kill switches, and exact FIFO net P&L accounting.",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Tradeio.site — Algorithmic Trading Platform for NSE & Zerodha",
+    description:
+      "Systematic intraday equity & F&O execution on Zerodha Kite Connect with built-in risk guardrails and exact brokerage/STT ledger.",
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-video-preview": -1,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+    },
+  },
   icons: {
     icon: [
       { url: "/icon.svg", type: "image/svg+xml" },

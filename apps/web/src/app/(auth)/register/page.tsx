@@ -1,9 +1,17 @@
-"use client";
-
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Lock } from "lucide-react";
 import { AuthLayout } from "@/components/auth/AuthLayout";
+
+export const metadata: Metadata = {
+  title: "Account Access",
+  description:
+    "Tradeio.site is a private algorithmic trading platform. Accounts are provisioned directly by your platform administrator.",
+  alternates: {
+    canonical: "/register",
+  },
+};
 
 export default function RegisterPage() {
   return (
