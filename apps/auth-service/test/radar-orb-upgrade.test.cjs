@@ -177,3 +177,61 @@ test('2026 Christmas & 2027 NSE holidays are marked closed in market-calendar', 
   assert.equal(isTradingDay(new Date('2027-10-29T05:00:00Z')), false);
   assert.equal(isTradingDay(new Date('2027-01-27T05:00:00Z')), true);
 });
+
+test('FADE buildCandidates skips gap-up SHORT candidates whose prevDayChgPct <= -3% while keeping healthy shorts and gap-down longs', async () => {
+  const engine = makeEngine();
+  engine.surveillanceFor = async () => null;
+  engine.dropNearCircuit = async (_s, _k, cands) => cands;
+  engine.checkMargins = async () => undefined;
+  engine.tickerService = { subscribeSymbol: async () => undefined };
+  engine.log = (_s, msg) => _s.logs.push(msg);
+
+  const baselines = new Map([
+    ['TEJASCRASH', {
+      prevClose: 386,
+      prevDayChgPct: -3.28,
+      avgFirstVol: 25_000,
+      avgValueCr: 20,
+      atr: 15,
+      tick: 0.05,
+      first: { o: 405, h: 409, l: 397, c: 399, v: 300_000 }, // 12x RVOL gap-up after -3.28% drop -> skip
+    }],
+    ['GOODSHORT', {
+      prevClose: 100,
+      prevDayChgPct: 1.5,
+      avgFirstVol: 25_000,
+      avgValueCr: 20,
+      atr: 3,
+      tick: 0.05,
+      first: { o: 104, h: 105, l: 102, c: 103, v: 550_000 },
+    }],
+    ['GAPDOWNLONG', {
+      prevClose: 100,
+      prevDayChgPct: -4.2,
+      avgFirstVol: 25_000,
+      avgValueCr: 20,
+      atr: 3,
+      tick: 0.05,
+      first: { o: 96, h: 98, l: 95, c: 97, v: 550_000 }, // gap-down long NOT blocked by prev-day crash filter
+    }],
+  ]);
+
+  const state = {
+    strategyId: 's1',
+    executionId: 'e1',
+    brokerAccountId: 'b1',
+    isPaperTrade: false,
+    config: engine.resolveConfig({ setup: 'FADE', stopLossRs: 600, minRvol: 10 }),
+    baselines,
+    candidates: null,
+    tradedSymbols: new Set(),
+    positions: [],
+    logs: [],
+    subscribed: new Set(),
+    marginCheck: null,
+  };
+
+  await engine.buildCandidates(state, {}, new Date('2026-12-31T09:20:05+05:30'));
+  assert.deepEqual(state.candidates.map((c) => c.symbol).sort(), ['GAPDOWNLONG', 'GOODSHORT']);
+  assert.ok(state.logs.some((m) => m.includes('prev day <= -3% bounce') && m.includes('TEJASCRASH')));
+});

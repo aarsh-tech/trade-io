@@ -265,13 +265,14 @@ test('checkFadeLongBreaks requires first-candle high > session VWAP before enter
   state.candidates = [{
     symbol: 'LONGSYM', side: 'LONG', level: 102, stopDist: 0, rvol: 13, tick: 0.05,
     first: { o: 99, h: 102, l: 98.5, c: 101.5, v: 600_000 },
-    ltp: 102.5, ltpAt: Date.now(), done: false, candles: null, candlesAt: 0, checkedThrough: 0,
+    ltp: 102.5, ltpAt: at('09:35').getTime(), done: false, candles: null, candlesAt: 0, checkedThrough: 0,
     armedUntil: at('11:00').getTime(), stopLevel: 0, crossSeen: new Set(),
   }];
   await engine.checkFadeLongBreaks(state, client, at('09:35'));
   assert.equal(placed.filter((x) => x.intent === 'ENTRY').length, 0);
   quoteVwap = 101;
   state.candidates[0].lastVwapCheck = 0;
+  state.candidates[0].ltpAt = at('09:36').getTime();
   await engine.checkFadeLongBreaks(state, client, at('09:36'));
   const entries = placed.filter((x) => x.intent === 'ENTRY');
   assert.equal(entries.length, 1);
@@ -287,7 +288,7 @@ test('checkOrbFallbackBreaks activates when Fade ends with 0 trades, enters on <
     candidates: [{
       symbol: 'ORBSYM', side: 'SHORT', level: 98.5, stopDist: 0, rvol: 11.2, tick: 0.05,
       first: { o: 99, h: 99.4, l: 98.5, c: 98.6, v: 224_000 },
-      ltp: 98.4, ltpAt: Date.now(), done: false, candles: null, candlesAt: 0, checkedThrough: 0,
+      ltp: 98.4, ltpAt: at('11:03').getTime(), done: false, candles: null, candlesAt: 0, checkedThrough: 0,
       armedUntil: 0, stopLevel: 0, crossSeen: new Set(), orbFallback: true,
     }],
   };
@@ -308,4 +309,54 @@ test('checkOrbFallbackBreaks activates when Fade ends with 0 trades, enters on <
   await eEnd.checkOrbFallbackBreaks(sEnd, cEnd, at('11:46'));
   assert.equal(sEnd.orbWatch.done, true);
   assert.match(sEnd.completeReason, /11:45/);
+});
+
+test('baselineFrom computes prevDayChgPct and checkFadeSignals drops delayed candidates and closes Fade window at 10:00', async () => {
+  const { engine, state, client, placed } = makeWorld();
+  const todayOpen = at('09:15').getTime();
+  const today = getIstDateStr(new Date());
+  const raw = [];
+  for (let d = 12; d >= 1; d--) {
+    const base = todayOpen - d * 24 * 3600_000;
+    const closePx = d === 1 ? 95 : 100; // yesterday closed -5% vs day before (100 -> 95)
+    for (let slot = 0; slot < 4; slot++) {
+      raw.push({ date: new Date(base + slot * 300_000).toISOString(), open: closePx, high: closePx + 1, low: closePx - 1, close: closePx, volume: 25000 });
+    }
+  }
+  const b = engine.baselineFrom(raw, today, 0.05);
+  assert.ok(b);
+  assert.ok(Math.abs(b.prevDayChgPct - (-5)) < 1e-6);
+
+  // Build 26 historical 5m candles + today 09:15 bar where CMF turns < -0.15 AND price already dropped > 4.5% off day high -> skipped, not delayed
+  const histCandles = [];
+  for (let i = 26; i >= 1; i--) {
+    histCandles.push({ t: todayOpen - (i + 5) * 300_000, o: 100, h: 102, l: 99, c: 101.8, v: 50000 });
+  }
+  // 09:15 bar opens at 105, spikes to 110, closes near low at 100 (> 4.5% off high 110, huge negative CMF)
+  histCandles.push({ t: todayOpen, o: 105, h: 110, l: 99.8, c: 100, v: 500000 });
+  state.config = engine.resolveConfig({ setup: 'FADE', stopLossRs: 600, orbFallback: false });
+  state.candidates = [{
+    symbol: 'OVEREXT', side: 'SHORT', level: 100, stopDist: 0, rvol: 14, tick: 0.05,
+    first: { o: 105, h: 110, l: 99.8, c: 100, v: 500000 },
+    ltp: 100, ltpAt: todayOpen + 305_000, done: false,
+    candles: histCandles, candlesAt: todayOpen + 305_000, checkedThrough: 0,
+    armedUntil: 0, stopLevel: 0, crossSeen: new Set(),
+  }];
+  await engine.checkFadeSignals(state, client, new Date(todayOpen + 305_000));
+  assert.equal(placed.length, 0);
+  assert.equal(state.candidates[0].done, true);
+  assert.ok(state.logs.some((l) => l.includes('[FADE SHORT SKIPPED]') && l.includes('OVEREXT')));
+
+  // Separate check: after 10:00 (e.g. 10:02), pending Fade candidates expire at 10:00 instead of running to 11:00
+  const { engine: e2, state: s2, client: c2 } = makeWorld();
+  s2.config = e2.resolveConfig({ setup: 'FADE', stopLossRs: 600, orbFallback: false });
+  s2.candidates = [{
+    symbol: 'LATESYM', side: 'SHORT', level: 102, stopDist: 0, rvol: 12, tick: 0.05,
+    first: { o: 102, h: 103, l: 101, c: 102, v: 200000 },
+    ltp: 102, ltpAt: Date.now(), done: false, candles: histCandles, candlesAt: Date.now(),
+    checkedThrough: todayOpen + 8 * 300_000, armedUntil: 0, stopLevel: 0, crossSeen: new Set(),
+  }];
+  await e2.checkFadeSignals(s2, c2, at('10:02'));
+  assert.equal(s2.candidates[0].done, true);
+  assert.match(s2.completeReason, /10:00 close/);
 });

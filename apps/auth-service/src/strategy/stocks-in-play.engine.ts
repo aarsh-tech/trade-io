@@ -116,12 +116,12 @@ const ATR_SESSIONS = 14;
 const MAX_CANDIDATES = 10;
 
 const FIVE_MIN_MS = 5 * 60_000;
-/** FADE: signals on the candles starting 09:15..10:55 (closing 09:20..11:00). */
+/** FADE: signals on the candles starting 09:15..09:55 (closing 09:20..10:00). */
 const FADE_FIRST_CANDLE_HHMM = 9 * 60 + 15;
-const FADE_LAST_CANDLE_HHMM = 10 * 60 + 55;
-/** FADE short delay: if >4.5% off day's high OR MFI never crossed 80 while > VWAP, wait for red close < VWAP & prior bar low up to 11:15. */
+const FADE_LAST_CANDLE_HHMM = 9 * 60 + 55;
+/** FADE short guards: skip entries >4.5% off day's high or while MFI has not hit 80 and price is above VWAP; skip crash-bounce gap-ups after <= -3% prior day. */
 const FADE_SHORT_MAX_DROP_FROM_HIGH_PCT = 4.5;
-const FADE_SHORT_DELAY_LAST_CANDLE_HHMM = 11 * 60 + 10;
+const FADE_MIN_PREV_DAY_CHG_PCT = -3;
 /** FADE SL also scales with at least this fraction of the first 5m candle's range when ATR-scaled SL is active. */
 const FADE_FIRST_RANGE_SL_MULT = 0.2;
 const FADE_MAX_CANDIDATES = 25;
@@ -372,6 +372,8 @@ interface Baseline {
   range5High?: number;
   range5Pct?: number;
   avgDayVol?: number;
+  /** Prior session close-to-close return (%), used to skip <= -3% crash-bounce gap-up fades. */
+  prevDayChgPct?: number;
 }
 
 interface Candidate {
@@ -392,10 +394,6 @@ interface Candidate {
   checkedThrough: number;
   /** FADE long: the turn-up came; buy above `level` (first-candle high) until this time (epoch ms). 0 = not armed. */
   armedUntil: number;
-  /** FADE short delay: original overbought trigger (`MFI`/`STOCH`/`CMF`) stored until red < VWAP confirms. */
-  delayedTrigger?: FadeTrigger;
-  /** FADE short delay: over-extended (>4.5% off day's high); enter once a red 5m bar closes below VWAP up to this time (epoch ms). */
-  shortDelayUntil?: number;
   /** TREND: the day low (long) / high (short) through the signal candle = the stop. 0 = no signal yet. */
   stopLevel: number;
   /** TREND: sides whose first crossover of the day has been seen (only that one may be traded). */
@@ -921,8 +919,9 @@ export class StocksInPlayEngine {
         `1st bar >= ₹${FADE_MIN_FIRST_BAR_VALUE_CR} Cr & >= ${FADE_MIN_FIRST_BAR_RANGE_PCT}%`,
         config.minAtrPct > 0 ? `ATR >= ${config.minAtrPct}%` : null,
         config.maxGapPct > 0 ? `gap <= ${config.maxGapPct}%` : null,
+        `prev day > ${FADE_MIN_PREV_DAY_CHG_PCT}%`,
       ].filter(Boolean).join(', ');
-      this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close (${fadeFilters}; NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} where MFI, Stochastic or CMF turns down from overbought (if > ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}% off day's high or MFI < 80 & above VWAP, wait for a red 5m close below VWAP and prior bar low up to ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)}) | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${profitLockDesc}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ${riskDesc} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
+      this.log(state, `⚙ At 09:20: stocks that opened ABOVE yesterday's close (${fadeFilters}; NIFTY 500 + F&O, price >= ₹${config.minPrice}, avg daily value >= ₹${config.minAvgValueCr} Cr) | SHORT on the first 5m close from 09:20 to ${hhmmText(FADE_LAST_CANDLE_HHMM + 5)} where MFI, Stochastic or CMF turns down from overbought (skips > ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}% off day's high or MFI < 80 & above VWAP) | Stop ${stopDesc}${config.wickStopMaxPct > 0 ? `, or just past the day's high (long: low) when that is further away but within ${config.wickStopMaxPct}% (fewer shares, same max loss)` : ''} | Target ${targetDesc} | Stop to ${config.breakevenLockR > 0 ? `entry +${config.breakevenLockR}R` : 'entry'} at ${config.breakevenAtR > 0 ? `+${config.breakevenAtR}R` : 'never'}${profitLockDesc}${config.fadeReentries > 0 ? ` | Re-entry: after a stop-out, the same stock again on a 5m close back below VWAP (long: above) until 11:30, up to ${config.fadeReentries}x a day` : ''}${config.skipNearPdlR > 0 ? ` | Skip when yesterday's low is less than ${config.skipNearPdlR}R below the price` : ''} | Max loss/trade ${riskDesc} | ${config.maxPositions} trade(s)/day, Zerodha's leverage per stock (fallback ${config.leverage}x) on the free Zerodha funds | Square-off 15:05`);
       if (config.orbFallback) {
         this.log(state, `⚙ Fallback (when Fade finishes with 0 trades today): ORB Short — red 1st 5m candle low breakdown (RVOL >= ${ORB_FB_MIN_RVOL}x, ATR >= ${ORB_FB_MIN_ATR_PCT}%) until ${hhmmText(ORB_FB_LAST_HHMM)} IST | Stop ${stopDesc} | Target ${targetDesc} | Same BE lock & 15:05 exit (max ${config.maxPositions} trade/day).`);
       } else if (config.rangeFallback) {
@@ -1537,7 +1536,7 @@ export class StocksInPlayEngine {
       const cached = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, Baseline>;
       const map = new Map(Object.entries(cached));
       const sample = map.values().next().value;
-      if (map.size > 0 && typeof sample?.range5Low === 'number' && typeof sample?.avgDayVol === 'number') {
+      if (map.size > 0 && typeof sample?.range5Low === 'number' && typeof sample?.avgDayVol === 'number' && typeof sample?.prevDayChgPct === 'number') {
         ctx.log(`📦 Loaded today's volume baselines from cache (${map.size} stocks).`);
         // A cache written before 09:20 has no first candle; it is read from quotes at 09:20.
         return map;
@@ -1613,6 +1612,8 @@ export class StocksInPlayEngine {
     }
     if (trN < 8) return null;
     const last = days.get(prior[prior.length - 1])!;
+    const prev2 = prior.length >= 2 ? days.get(prior[prior.length - 2])! : null;
+    const prevDayChgPct = prev2 && prev2.c > 0 ? ((last.c - prev2.c) / prev2.c) * 100 : undefined;
     const todayRow = days.get(today);
     const last5 = prior.slice(-RANGE_FB_SESSIONS).map((d) => days.get(d)!);
     const range5Low = Math.min(...last5.map((r) => r.l));
@@ -1635,6 +1636,7 @@ export class StocksInPlayEngine {
       range5High,
       range5Pct,
       avgDayVol,
+      ...(prevDayChgPct !== undefined ? { prevDayChgPct } : {}),
       ...(todayRow?.f ? { first: todayRow.f } : {}),
     };
   }
@@ -1722,6 +1724,7 @@ export class StocksInPlayEngine {
     const thinSkipped: string[] = [];
     const flatSkipped: string[] = [];
     const atrSkipped: string[] = [];
+    const prevDropSkipped: string[] = [];
     const longRvolSkipped: string[] = [];
     for (const [sym, b] of eligible) {
       const f = firsts.get(sym);
@@ -1765,6 +1768,10 @@ export class StocksInPlayEngine {
           gapSkipped.push(`${sym} (${signedGapPct >= 0 ? '+' : ''}${signedGapPct.toFixed(1)}%, ${rvol.toFixed(1)}x)`);
           continue;
         }
+        if (side === 'SHORT' && typeof b.prevDayChgPct === 'number' && b.prevDayChgPct <= FADE_MIN_PREV_DAY_CHG_PCT) {
+          prevDropSkipped.push(`${sym} (prev ${b.prevDayChgPct.toFixed(1)}%, ${rvol.toFixed(1)}x)`);
+          continue;
+        }
         list.push({ symbol: sym, side, level: side === 'SHORT' ? f.c : f.h, stopDist: 0, rvol, tick: b.tick || 0.05, first: f, ltp: null, ltpAt: 0, done: false, candles: histories.get(sym)?.candles ?? null, candlesAt: histories.get(sym)?.at ?? 0, checkedThrough: 0, armedUntil: 0, stopLevel: 0, crossSeen: new Set() });
         continue;
       }
@@ -1795,6 +1802,9 @@ export class StocksInPlayEngine {
     }
     if (atrSkipped.length > 0) {
       this.log(state, `⏭ Skipped (< ${cfg.minAtrPct}% 14D ATR): ${atrSkipped.slice(0, 8).join(', ')}${atrSkipped.length > 8 ? ` and ${atrSkipped.length - 8} more` : ''}`);
+    }
+    if (prevDropSkipped.length > 0) {
+      this.log(state, `⏭ Skipped (prev day <= ${FADE_MIN_PREV_DAY_CHG_PCT}% bounce): ${prevDropSkipped.slice(0, 8).join(', ')}${prevDropSkipped.length > 8 ? ` and ${prevDropSkipped.length - 8} more` : ''}`);
     }
     if (longRvolSkipped.length > 0) {
       this.log(state, `⏭ Skipped long (< ${FADE_LONG_MIN_RVOL}x RVOL): ${longRvolSkipped.slice(0, 8).join(', ')}${longRvolSkipped.length > 8 ? ` and ${longRvolSkipped.length - 8} more` : ''}`);
@@ -1993,22 +2003,14 @@ export class StocksInPlayEngine {
     const nowMs = now.getTime();
     const dayOpenMs = new Date(`${getIstDateStr(now)}T09:15:00.000+05:30`).getTime();
     const lastStart = dayOpenMs + (FADE_LAST_CANDLE_HHMM - FADE_FIRST_CANDLE_HHMM) * 60_000;
-    const delayLastStart = dayOpenMs + (FADE_SHORT_DELAY_LAST_CANDLE_HHMM - FADE_FIRST_CANDLE_HHMM) * 60_000;
-    // A side that used up its trades stops watching; armed longs wait in checkFadeLongBreaks; delayed shorts wait for red < VWAP up to 10:30.
+    // A side that used up its trades stops watching; armed longs wait in checkFadeLongBreaks.
     for (const c of state.candidates) if (!c.done && this.fadeSideTrades(state, c.side) >= cfg.perSideTrades) c.done = true;
 
     const hitCap = this.fadeTrades(state) >= cfg.maxPositions;
     const baseWindowExpired = nowMs > lastStart + FIVE_MIN_MS + FADE_CANDLE_WAIT_MS;
-    const delayWindowExpired = nowMs > delayLastStart + FIVE_MIN_MS + FADE_CANDLE_WAIT_MS;
     if (hitCap || baseWindowExpired) {
       for (const c of state.candidates) {
-        if (c.done || c.armedUntil) continue;
-        if (hitCap || !(c.shortDelayUntil && c.shortDelayUntil > 0) || delayWindowExpired || nowMs > c.shortDelayUntil) {
-          if (!hitCap && c.shortDelayUntil && c.shortDelayUntil > 0) {
-            this.log(state, `⏭ ${c.symbol} did not confirm a red close below VWAP and prior bar low by ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)} after the >${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}% drop — no short.`);
-          }
-          c.done = true;
-        }
+        if (!c.done && !c.armedUntil) c.done = true;
       }
     }
 
@@ -2029,11 +2031,10 @@ export class StocksInPlayEngine {
       return;
     }
 
-    // Start of the latest candle that closed at least FADE_SETTLE_MS ago, capped at 10:00 (or 10:30 when only delayed shorts remain).
+    // Start of the latest candle that closed at least FADE_SETTLE_MS ago, capped at 09:55 (10:00 close).
     const closedStart = Math.floor((nowMs - FADE_SETTLE_MS) / FIVE_MIN_MS) * FIVE_MIN_MS - FIVE_MIN_MS;
     if (closedStart < dayOpenMs) return;
-    const capStart = baseWindowExpired && live.every((c) => (c.shortDelayUntil ?? 0) > 0) ? delayLastStart : lastStart;
-    const target = Math.min(closedStart, capStart);
+    const target = Math.min(closedStart, lastStart);
     const closeMs = target + FIVE_MIN_MS;
     const pending = live.filter((c) => c.checkedThrough < target);
     if (pending.length === 0) return;
@@ -2055,7 +2056,7 @@ export class StocksInPlayEngine {
       return vv > 0 ? pv / vv : lastBar.c;
     };
 
-    const signals: { c: Candidate; trigger: FadeTrigger; idx: number; delayedConfirm?: { vwap: number; prevLow: number }; delayNeeded?: { reason: 'OVEREXTENDED' | 'MFI_BELOW_80_ABOVE_VWAP'; vwap?: number; dropPct: number; dayHigh: number; idx: number; trigger: FadeTrigger } }[] = [];
+    const signals: { c: Candidate; trigger: FadeTrigger; idx: number; blocked?: { reason: 'OVEREXTENDED' | 'MFI_BELOW_80_ABOVE_VWAP'; vwap?: number; dropPct: number; dayHigh: number } }[] = [];
     for (let i = 0; i < pending.length; i += 3) {
       await Promise.all(pending.slice(i, i + 3).map(async (c) => {
         // The 09:20 scan already read this candle after it settled: no second history call (saves seconds at 09:20).
@@ -2087,16 +2088,6 @@ export class StocksInPlayEngine {
           this.log(state, `⚠ ${c.symbol}: only ${idx} earlier 5m candles available (needs ${FADE_MIN_HISTORY}) — dropped.`);
           return;
         }
-        if (c.side === 'SHORT' && (c.shortDelayUntil ?? 0) > 0) {
-          const bar = c.candles[idx];
-          const prev = idx > 0 ? c.candles[idx - 1] : null;
-          if (bar.c < bar.o && prev && prev.t >= dayOpenMs && bar.c < prev.l) {
-            const vwap1m = await this.vwapFromMinutes(state, client, c.symbol, dayOpenMs, closeMs);
-            const vwap = vwap1m ?? sessionVwap5m(c.candles);
-            if (bar.c < vwap) signals.push({ c, trigger: c.delayedTrigger ?? 'CMF', idx, delayedConfirm: { vwap, prevLow: prev.l } });
-          }
-          return;
-        }
         const trigger = c.side === 'SHORT' ? fadeShortTrigger(c.candles, idx) : fadeLongTrigger(c.candles, idx);
         if (!trigger) return;
         if (c.side === 'SHORT') {
@@ -2115,16 +2106,15 @@ export class StocksInPlayEngine {
           const bar = c.candles[idx];
           const dropPct = dayHigh > 0 && bar.c > 0 ? ((dayHigh - bar.c) / bar.c) * 100 : 0;
           if (dropPct > FADE_SHORT_MAX_DROP_FROM_HIGH_PCT) {
-            signals.push({ c, trigger, idx, delayNeeded: { reason: 'OVEREXTENDED', dropPct, dayHigh, idx, trigger } });
+            signals.push({ c, trigger, idx, blocked: { reason: 'OVEREXTENDED', dropPct, dayHigh } });
             return;
           }
-          // Anti-spike guard: when MFI has not reached 80 today and price is still above session VWAP,
-          // wait for a red 5m close below VWAP & prior bar low instead of shorting into an unexhausted spike.
+          // Anti-spike guard: skip unexhausted spike shorts when MFI has not reached 80 today and price is still above session VWAP.
           if (!sawMfi80) {
             const vwap1m = await this.vwapFromMinutes(state, client, c.symbol, dayOpenMs, closeMs);
             const vwap = vwap1m ?? sessionVwap5m(c.candles);
             if (bar.c > vwap) {
-              signals.push({ c, trigger, idx, delayNeeded: { reason: 'MFI_BELOW_80_ABOVE_VWAP', vwap, dropPct, dayHigh, idx, trigger } });
+              signals.push({ c, trigger, idx, blocked: { reason: 'MFI_BELOW_80_ABOVE_VWAP', vwap, dropPct, dayHigh } });
               return;
             }
           }
@@ -2138,11 +2128,6 @@ export class StocksInPlayEngine {
     signals.sort((a, b) => b.c.rvol - a.c.rvol);
     for (const s of signals) {
       const k = s.c.candles![s.idx];
-      if (s.delayedConfirm) {
-        this.log(state, `📉 [FADE DELAYED SHORT CONFIRMED] ${s.c.symbol} ${hhmmOf(closeMs)} close ₹${k.c} — red candle below VWAP ₹${s.delayedConfirm.vwap.toFixed(2)} and prior low ₹${s.delayedConfirm.prevLow} | volume ${s.c.rvol.toFixed(1)}x`);
-        logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: 'FADE', event: 'SIGNAL_DELAYED_CONFIRM', symbol: s.c.symbol, side: 'SHORT', candle: k, vwap: s.delayedConfirm.vwap, prevLow: s.delayedConfirm.prevLow, rvol: s.c.rvol, isPaper: state.isPaperTrade });
-        continue;
-      }
       const r = fadeReadings(s.c.candles!, s.idx)!;
       const why: Record<FadeTrigger, string> = s.c.side === 'SHORT' ? {
         MFI: `MFI fell back to ${r.mfi.toFixed(1)} from above 80`,
@@ -2155,13 +2140,13 @@ export class StocksInPlayEngine {
         BB: `closed ₹${k.c} back over the lower Bollinger band ₹${r.bbLower.toFixed(2)}`,
         CMF: `CMF rose to ${r.cmf.toFixed(3)} (above +0.1)`,
       };
-      if (s.delayNeeded) {
-        const delayCause =
-          s.delayNeeded.reason === 'MFI_BELOW_80_ABOVE_VWAP'
-            ? `MFI never reached 80 today and close ₹${k.c} is above VWAP ₹${(s.delayNeeded.vwap ?? k.c).toFixed(2)}`
-            : `already ${s.delayNeeded.dropPct.toFixed(2)}% below day's high ₹${s.delayNeeded.dayHigh} (> ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}%)`;
-        this.log(state, `⏳ [FADE SHORT DELAYED] ${s.c.symbol} ${hhmmOf(closeMs)} close ₹${k.c} — ${why[s.trigger]}, but ${delayCause} | waiting for a red 5m close below VWAP & prior bar low up to ${hhmmText(FADE_SHORT_DELAY_LAST_CANDLE_HHMM + 5)}`);
-        logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: 'FADE', event: 'SIGNAL_DELAYED', reason: s.delayNeeded.reason, symbol: s.c.symbol, side: 'SHORT', trigger: s.trigger, vwap: s.delayNeeded.vwap, dropFromHighPct: s.delayNeeded.dropPct, dayHigh: s.delayNeeded.dayHigh, candle: k, readings: r, rvol: s.c.rvol, isPaper: state.isPaperTrade });
+      if (s.blocked) {
+        const blockCause =
+          s.blocked.reason === 'MFI_BELOW_80_ABOVE_VWAP'
+            ? `MFI never reached 80 today and close ₹${k.c} is above VWAP ₹${(s.blocked.vwap ?? k.c).toFixed(2)}`
+            : `already ${s.blocked.dropPct.toFixed(2)}% below day's high ₹${s.blocked.dayHigh} (> ${FADE_SHORT_MAX_DROP_FROM_HIGH_PCT}%)`;
+        this.log(state, `⏭ [FADE SHORT SKIPPED] ${s.c.symbol} ${hhmmOf(closeMs)} close ₹${k.c} — ${why[s.trigger]}, but ${blockCause} — dropped`);
+        logSignal('SETUP', state.strategyId, { engine: 'STOCKS_IN_PLAY', setup: 'FADE', event: 'SIGNAL_SKIPPED', reason: s.blocked.reason, symbol: s.c.symbol, side: 'SHORT', trigger: s.trigger, vwap: s.blocked.vwap, dropFromHighPct: s.blocked.dropPct, dayHigh: s.blocked.dayHigh, candle: k, readings: r, rvol: s.c.rvol, isPaper: state.isPaperTrade });
         continue;
       }
       this.log(state, s.c.side === 'SHORT'
@@ -2174,9 +2159,8 @@ export class StocksInPlayEngine {
         s.c.armedUntil = closeMs + FADE_LONG_BREAK_WINDOW_MS;
         continue;
       }
-      if (s.delayNeeded) {
-        s.c.delayedTrigger = s.trigger;
-        s.c.shortDelayUntil = delayLastStart + FIVE_MIN_MS + FADE_CANDLE_WAIT_MS;
+      if (s.blocked) {
+        s.c.done = true;
         continue;
       }
       s.c.level = s.c.candles![s.idx].c;
