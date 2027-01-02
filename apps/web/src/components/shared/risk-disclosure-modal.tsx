@@ -8,6 +8,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   ShieldAlert,
   TrendingDown,
@@ -232,11 +233,10 @@ export function RiskDisclosureModal() {
           {/* Consent Checkboxes */}
           <div className="pt-1 space-y-2">
             <label className="flex items-start gap-2.5 text-xs text-foreground/75 cursor-pointer select-none">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={agreeChecked}
-                onChange={(e) => setAgreeChecked(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-border text-accent-foreground focus:ring-primary cursor-pointer accent-primary"
+                onCheckedChange={(val) => setAgreeChecked(!!val)}
+                className="mt-0.5"
               />
               <span>
                 I have read and understood the <strong>SEBI risk disclosures on derivatives</strong> and agree that algorithmic trading involves financial market risks.
@@ -244,11 +244,9 @@ export function RiskDisclosureModal() {
             </label>
 
             <label className="flex items-center gap-2.5 text-xs text-muted-foreground cursor-pointer select-none">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={dontShowToday}
-                onChange={(e) => setDontShowToday(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-border text-accent-foreground focus:ring-primary cursor-pointer accent-primary"
+                onCheckedChange={(val) => setDontShowToday(!!val)}
               />
               <span>Don&apos;t show this popup again today (re-appears tomorrow or upon new session login)</span>
             </label>

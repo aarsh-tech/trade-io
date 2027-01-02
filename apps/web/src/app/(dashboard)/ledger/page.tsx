@@ -5,6 +5,13 @@ import { pressable } from "@/lib/a11y";
 import { QueryError } from "@/components/shared/query-state";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { orderApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -505,42 +512,54 @@ export default function MonthlyLedgerPage() {
               <ChevronLeft className="h-4 w-4" />
             </Button>
 
-            <div className="flex items-center justify-center flex-1 sm:flex-initial px-2 gap-1.5 border-x border-border min-w-0">
-              <select
-                value={selectedMonth}
-                aria-label="Select month"
-                onChange={(e) => {
+            <div className="flex items-center justify-center flex-1 sm:flex-initial px-1.5 gap-1 border-x border-border min-w-0">
+              <Select
+                value={String(selectedMonth)}
+                onValueChange={(v) => {
                   setFromDate("");
                   setToDate("");
-                  setSelectedMonth(Number(e.target.value));
+                  setSelectedMonth(Number(v));
                   setSelectedDateFilter(null);
                 }}
-                className="bg-transparent text-xs font-semibold text-foreground focus:outline-none cursor-pointer min-w-0"
               >
-                {MONTH_NAMES.map((name, idx) => (
-                  <option key={name} value={idx + 1} className="bg-popover text-foreground">
-                    {name}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  aria-label="Select month"
+                  className="h-7 border-0 bg-transparent px-1.5 py-0 text-xs font-semibold shadow-none focus:ring-0"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {MONTH_NAMES.map((name, idx) => (
+                    <SelectItem key={name} value={String(idx + 1)}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
 
-              <select
-                value={selectedYear}
-                aria-label="Select year"
-                onChange={(e) => {
+              <Select
+                value={String(selectedYear)}
+                onValueChange={(v) => {
                   setFromDate("");
                   setToDate("");
-                  setSelectedYear(Number(e.target.value));
+                  setSelectedYear(Number(v));
                   setSelectedDateFilter(null);
                 }}
-                className="bg-transparent text-xs font-semibold text-foreground focus:outline-none cursor-pointer min-w-0"
               >
-                {[2025, 2026, 2027].map((yr) => (
-                  <option key={yr} value={yr} className="bg-popover text-foreground">
-                    {yr}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  aria-label="Select year"
+                  className="h-7 border-0 bg-transparent px-1.5 py-0 text-xs font-semibold shadow-none focus:ring-0"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[2025, 2026, 2027].map((yr) => (
+                    <SelectItem key={yr} value={String(yr)}>
+                      {yr}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <Button

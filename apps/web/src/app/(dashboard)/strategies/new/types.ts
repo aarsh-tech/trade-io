@@ -41,6 +41,8 @@ export interface StrategyFormState {
   maxArmedSetups?: string;
   /** EMA-VWAP stocks: stop taking new entries after this IST time (default "09:45"). */
   entryCutoffTime?: string;
+  /** Intraday square-off IST time (default "15:05", max "15:15" before Zerodha's 15:20 MIS RMS). */
+  squareOffTime?: string;
   /** EMA-VWAP stocks, AUTO mode: min 10-session average daily traded value in ₹ Cr (default "10"). */
   minAvgValueCr?: string;
   /** EMA-VWAP stocks, AUTO mode: min stock price in ₹ (default "50"). */

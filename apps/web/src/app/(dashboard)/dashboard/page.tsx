@@ -4,9 +4,12 @@ import { OrderWindow } from "@/components/dashboard/OrderWindow";
 import { LiveAlgoPositionsCard } from "@/components/dashboard/LiveAlgoPositionsCard";
 import { MoversCard } from "@/components/dashboard/MoversCard";
 import { TodaySummary } from "@/components/dashboard/TodaySummary";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useBrokers } from "@/hooks/useBrokers";
 import { useDashboard } from "@/hooks/useDashboard";
 import { useLivePositions, type BrokerPosition } from "@/hooks/useLivePositions";
@@ -17,15 +20,19 @@ import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowRight,
   ExternalLink,
   Loader2,
+  PlayCircle,
+  Plug,
   RefreshCcw,
+  ShieldCheck,
   ShoppingCart,
   Sparkles,
   Zap
 } from "lucide-react";
+import Link from "next/link";
 import React, { useMemo, useState, useEffect } from "react";
-import { formatINR } from "@/lib/format";
 interface Holding {
   symbol: string;
   qty: number;
@@ -330,11 +337,23 @@ export default function DashboardPage() {
 
   if (isDashboardLoading && isPortfolioLoading) {
     return (
-      <div className="flex h-[60vh] items-center justify-center" role="status">
-        <div className="flex flex-col items-center gap-3">
-          <Loader2 className="h-6 w-6 animate-spin text-primary" aria-hidden />
-          <p className="text-xs text-muted-foreground">Loading dashboard…</p>
+      <div className="space-y-5 pb-8" role="status" aria-label="Loading dashboard">
+        <div className="rounded-xl border border-border bg-card px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-2">
+            <Skeleton className="h-6 w-48" />
+            <Skeleton className="h-3.5 w-72" />
+          </div>
+          <div className="flex gap-2">
+            <Skeleton className="h-9 w-28" />
+            <Skeleton className="h-9 w-24" />
+          </div>
         </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {[1, 2, 3, 4].map((i) => (
+            <Skeleton key={i} className="h-28 rounded-xl" />
+          ))}
+        </div>
+        <Skeleton className="h-64 rounded-xl" />
       </div>
     );
   }
@@ -412,6 +431,66 @@ export default function DashboardPage() {
           </Button>
         </div>
       </div>
+
+      {/* ── 1b. New Subscriber Onboarding Checklist (only when no broker connected yet) ── */}
+      {!activeBroker && (
+        <Card className="border-primary/30 bg-brand-subtle/20 p-4 sm:p-5">
+          <CardContent className="p-0 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Badge variant="default">Quick Start</Badge>
+                <h2 className="text-sm font-semibold text-foreground">
+                  Set up your automated trading desk in 3 steps
+                </h2>
+              </div>
+              <Link
+                href="/subscription"
+                className="text-xs font-semibold text-primary hover:underline inline-flex items-center gap-1"
+              >
+                View plan &amp; static IP <ArrowRight className="h-3 w-3" />
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <Link
+                href="/brokers"
+                className="rounded-lg border border-border bg-card p-3 hover:border-primary/50 transition-colors flex items-start gap-2.5"
+              >
+                <Plug className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-foreground">1. Connect Broker API</p>
+                  <p className="text-muted-foreground mt-0.5">
+                    Link your Zerodha Kite Connect key &amp; whitelist our static IP.
+                  </p>
+                </div>
+              </Link>
+              <Link
+                href="/strategies/new"
+                className="rounded-lg border border-border bg-card p-3 hover:border-primary/50 transition-colors flex items-start gap-2.5"
+              >
+                <PlayCircle className="h-4 w-4 text-profit shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-foreground">2. Create a Strategy</p>
+                  <p className="text-muted-foreground mt-0.5">
+                    Start in Paper mode or configure Live with rupee stop-loss &amp; square-off time.
+                  </p>
+                </div>
+              </Link>
+              <Link
+                href="/settings"
+                className="rounded-lg border border-border bg-card p-3 hover:border-primary/50 transition-colors flex items-start gap-2.5"
+              >
+                <ShieldCheck className="h-4 w-4 text-info shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-foreground">3. Enable 2FA &amp; Risk Limits</p>
+                  <p className="text-muted-foreground mt-0.5">
+                    Protect your account with TOTP 2FA and daily RMS loss limits.
+                  </p>
+                </div>
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* ── 2. Unified 4-Tile KPI Bar (Day P&L, Risk Guard, Equity Funds, Holdings) ── */}
       <TodaySummary

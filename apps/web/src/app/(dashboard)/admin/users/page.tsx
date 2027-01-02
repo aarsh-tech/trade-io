@@ -8,6 +8,14 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { AlertTriangle, RefreshCw, Search, ShieldCheck, UserPlus } from "lucide-react";
 import { toast } from "sonner";
@@ -247,33 +255,26 @@ export default function AdminUsersPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1 rounded-md bg-muted p-1 text-xs">
-                {(["ALL", "ADMIN", "USER"] as RoleFilter[]).map((rf) => (
-                  <button
-                    key={rf}
-                    type="button"
-                    onClick={() => setRoleFilter(rf)}
-                    className={`px-2.5 py-1 rounded font-medium transition-colors cursor-pointer ${
-                      roleFilter === rf ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {rf === "ALL" ? "All Roles" : rf === "ADMIN" ? "Admins" : "Traders"}
-                  </button>
-                ))}
-              </div>
+              <Tabs value={roleFilter} onValueChange={(v) => setRoleFilter(v as RoleFilter)}>
+                <TabsList className="h-8">
+                  <TabsTrigger value="ALL" className="px-2.5 py-1 text-xs">All Roles</TabsTrigger>
+                  <TabsTrigger value="ADMIN" className="px-2.5 py-1 text-xs">Admins</TabsTrigger>
+                  <TabsTrigger value="USER" className="px-2.5 py-1 text-xs">Traders</TabsTrigger>
+                </TabsList>
+              </Tabs>
 
-              <select
-                value={planFilter}
-                onChange={(e) => setPlanFilter(e.target.value as PlanFilter)}
-                className="h-8 px-2.5 rounded-md border border-input bg-background text-xs font-medium"
-                aria-label="Filter by subscription plan"
-              >
-                <option value="ALL">All Plans</option>
-                <option value="UNLIMITED">Owner / Unlimited</option>
-                <option value="LIVE">Paid Live Plans</option>
-                <option value="PAPER">Paper / Trial</option>
-                <option value="EXPIRED">Expired / Inactive</option>
-              </select>
+              <Select value={planFilter} onValueChange={(v) => setPlanFilter(v as PlanFilter)}>
+                <SelectTrigger className="h-8 w-[180px] bg-background text-xs font-medium" aria-label="Filter by subscription plan">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">All Plans</SelectItem>
+                  <SelectItem value="UNLIMITED">Owner / Unlimited</SelectItem>
+                  <SelectItem value="LIVE">Paid Live Plans</SelectItem>
+                  <SelectItem value="PAPER">Paper / Trial</SelectItem>
+                  <SelectItem value="EXPIRED">Expired / Inactive</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 

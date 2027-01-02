@@ -10,7 +10,16 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Check, Copy, KeyRound, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -161,15 +170,19 @@ export function ProvisionUserDialog({ open, onOpenChange, onProvision }: Provisi
                 />
               </div>
               <div className="space-y-1">
-                <label className="font-semibold text-foreground/85">Role</label>
-                <select
+                <Label className="font-semibold text-foreground/85">Role</Label>
+                <Select
                   value={draft.role}
-                  onChange={(e) => setDraft({ ...draft, role: e.target.value as "USER" | "ADMIN" })}
-                  className="w-full h-9 px-3 rounded-md border border-input bg-background text-xs"
+                  onValueChange={(v) => setDraft({ ...draft, role: v as "USER" | "ADMIN" })}
                 >
-                  <option value="USER">TRADER (Standard Client)</option>
-                  <option value="ADMIN">ADMIN (Full Platform Control)</option>
-                </select>
+                  <SelectTrigger className="h-9 bg-background text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="USER">TRADER (Standard Client)</SelectItem>
+                    <SelectItem value="ADMIN">ADMIN (Full Platform Control)</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
@@ -177,11 +190,11 @@ export function ProvisionUserDialog({ open, onOpenChange, onProvision }: Provisi
               <>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="font-semibold text-foreground/85">Subscription Plan</label>
-                    <select
+                    <Label className="font-semibold text-foreground/85">Subscription Plan</Label>
+                    <Select
                       value={draft.plan}
-                      onChange={(e) => {
-                        const next = e.target.value as PlanId;
+                      onValueChange={(v) => {
+                        const next = v as PlanId;
                         const preset = PLAN_PRESETS.find((p) => p.id === next);
                         setDraft({
                           ...draft,
@@ -190,14 +203,18 @@ export function ProvisionUserDialog({ open, onOpenChange, onProvision }: Provisi
                           allowedPages: preset ? [...preset.defaultPages] : draft.allowedPages,
                         });
                       }}
-                      className="w-full h-9 px-3 rounded-md border border-input bg-background text-xs"
                     >
-                      {PLAN_PRESETS.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.label} ({p.priceLabel})
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger className="h-9 bg-background text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PLAN_PRESETS.map((p) => (
+                          <SelectItem key={p.id} value={p.id}>
+                            {p.label} ({p.priceLabel})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                   <div className="space-y-1">
                     <label className="font-semibold text-foreground/85">Validity (Days)</label>
@@ -215,24 +232,22 @@ export function ProvisionUserDialog({ open, onOpenChange, onProvision }: Provisi
                 {draft.plan !== "UNLIMITED" && (
                   <>
                     <div className="space-y-1.5">
-                      <label className="font-semibold text-foreground/85">Visible Pages / Modules</label>
+                      <Label className="font-semibold text-foreground/85">Visible Pages / Modules</Label>
                       <div className="grid grid-cols-2 gap-1.5 rounded-md border border-border bg-muted/20 p-2.5">
                         {PAGE_MODULE_CHOICES.map((mod) => {
                           const checked = draft.allowedPages.includes(mod.id);
                           return (
                             <label key={mod.id} className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
+                              <Checkbox
                                 checked={checked}
-                                onChange={(e) =>
+                                onCheckedChange={(val) =>
                                   setDraft((prev) => ({
                                     ...prev,
-                                    allowedPages: e.target.checked
+                                    allowedPages: val
                                       ? [...prev.allowedPages, mod.id]
                                       : prev.allowedPages.filter((x) => x !== mod.id),
                                   }))
                                 }
-                                className="h-3.5 w-3.5 accent-primary"
                               />
                               <span>{mod.label}</span>
                             </label>
@@ -243,13 +258,13 @@ export function ProvisionUserDialog({ open, onOpenChange, onProvision }: Provisi
 
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between">
-                        <label className="font-semibold text-foreground/85">Permitted Strategies (Paper &amp; Live)</label>
+                        <Label className="font-semibold text-foreground/85">Permitted Strategies (Paper &amp; Live)</Label>
                         <label className="flex items-center gap-1.5 text-[11px] cursor-pointer">
-                          <input
-                            type="checkbox"
+                          <Checkbox
                             checked={draft.allowAllStrategies}
-                            onChange={(e) => setDraft((prev) => ({ ...prev, allowAllStrategies: e.target.checked }))}
-                            className="h-3.5 w-3.5 accent-primary"
+                            onCheckedChange={(val) =>
+                              setDraft((prev) => ({ ...prev, allowAllStrategies: !!val }))
+                            }
                           />
                           <span>All strategies</span>
                         </label>
@@ -260,18 +275,16 @@ export function ProvisionUserDialog({ open, onOpenChange, onProvision }: Provisi
                             const checked = draft.allowedStrategies.includes(st.id);
                             return (
                               <label key={st.id} className="flex items-center gap-2 cursor-pointer">
-                                <input
-                                  type="checkbox"
+                                <Checkbox
                                   checked={checked}
-                                  onChange={(e) =>
+                                  onCheckedChange={(val) =>
                                     setDraft((prev) => ({
                                       ...prev,
-                                      allowedStrategies: e.target.checked
+                                      allowedStrategies: val
                                         ? [...prev.allowedStrategies, st.id]
                                         : prev.allowedStrategies.filter((x) => x !== st.id),
                                     }))
                                   }
-                                  className="h-3.5 w-3.5 accent-primary"
                                 />
                                 <span>{st.label}</span>
                               </label>

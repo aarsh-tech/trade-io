@@ -14,6 +14,13 @@ import { useBrokers } from "@/hooks/useBrokers";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { toast } from "sonner";
 import { OrderWindow } from "@/components/dashboard/OrderWindow";
 import Link from "next/link";
@@ -292,23 +299,28 @@ export default function PortfolioPage() {
 
         <div className="flex items-center flex-wrap gap-2.5">
           {/* Broker Selector */}
-          <select
-            className="h-9 px-3 rounded-lg border border-border bg-card text-foreground text-xs font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-            value={activeBrokerId || ""}
-            onChange={(e) => setSelectedBroker(e.target.value)}
+          <Select
+            value={activeBrokerId || undefined}
+            onValueChange={(v) => setSelectedBroker(v)}
+            disabled={brokers?.length === 0 && !brokersLoading}
           >
-            <option value="" disabled>
-              Select Broker Account
-            </option>
-            {(brokers as any[])?.map((b: any) => (
-              <option key={b.id} value={b.id}>
-                {b.broker} ({b.clientId}) {b.isActive ? "● Active" : ""}
-              </option>
-            ))}
-            {brokers?.length === 0 && !brokersLoading && (
-              <option disabled>No brokers connected</option>
-            )}
-          </select>
+            <SelectTrigger className="h-9 w-auto min-w-[180px] bg-card text-xs font-medium">
+              <SelectValue
+                placeholder={
+                  brokers?.length === 0 && !brokersLoading
+                    ? "No brokers connected"
+                    : "Select Broker Account"
+                }
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {(brokers as any[])?.map((b: any) => (
+                <SelectItem key={b.id} value={b.id}>
+                  {b.broker} ({b.clientId}) {b.isActive ? "● Active" : ""}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
           {activeBrokerId && (
             <Button

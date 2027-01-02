@@ -5,6 +5,14 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { strategyApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { AlarmClock, ArrowLeft, Check, Copy, Loader2, Pencil, Play, Radio, RefreshCw, Send, Square, Trash2 } from "lucide-react";
@@ -220,31 +228,33 @@ export function HeaderBar({ ctx }: { ctx: DetailCtx }) {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <Label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                       Product
-                    </label>
-                    <select
-                      value={testProduct}
-                      onChange={(e) => setTestProduct(e.target.value)}
-                      className="flex h-9 w-full rounded-lg border border-border bg-secondary/30 px-3 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-warn"
-                    >
-                      <option value="MIS">MIS (Intraday)</option>
-                      <option value="NRML">NRML (Delivery)</option>
-                    </select>
+                    </Label>
+                    <Select value={testProduct} onValueChange={setTestProduct}>
+                      <SelectTrigger className="h-9 bg-secondary/30 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="MIS">MIS (Intraday)</SelectItem>
+                        <SelectItem value="NRML">NRML (Delivery)</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <Label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                       Order Type
-                    </label>
-                    <select
-                      value={testOrderType}
-                      onChange={(e) => setTestOrderType(e.target.value)}
-                      className="flex h-9 w-full rounded-lg border border-border bg-secondary/30 px-3 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-warn"
-                    >
-                      <option value="LIMIT">LIMIT Order</option>
-                      <option value="MARKET">MARKET Order</option>
-                    </select>
+                    </Label>
+                    <Select value={testOrderType} onValueChange={setTestOrderType}>
+                      <SelectTrigger className="h-9 bg-secondary/30 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="LIMIT">LIMIT Order</SelectItem>
+                        <SelectItem value="MARKET">MARKET Order</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
 

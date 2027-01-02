@@ -8,6 +8,15 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useOrderTicket } from "@/hooks/useOrderTicket";
@@ -648,53 +657,65 @@ export function OrderWindow({
               </div>
 
               {!isBracket && (
-                <div className="relative pr-2 shrink-0">
-                  <button type="button" onClick={() => setShowSettings(!showSettings)}
-                    className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground/75 transition-colors"
-                    title="Order Window Preferences"
-                  >
-                    <Settings className="h-4 w-4" />
-                  </button>
-
-                  <AnimatePresence>
-                    {showSettings && (
-                      <motion.div
-                        initial={{ opacity: 0, y: -5, scale: 0.95 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: -5, scale: 0.95 }}
-                        className="absolute right-0 top-8 z-50 w-56 bg-card border border-border rounded-xl shadow-xl p-3 text-xs space-y-2 text-foreground/75"
+                <div className="pr-2 shrink-0">
+                  <Popover open={showSettings} onOpenChange={setShowSettings}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                        title="Order Window Preferences"
                       >
-                        <div className="flex items-center justify-between font-semibold border-b pb-1 text-foreground">
-                          <span>Order Preferences</span>
-                          <X className="h-3.5 w-3.5 cursor-pointer text-muted-foreground hover:text-foreground/75" onClick={() => setShowSettings(false)} />
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">Default Product</span>
-                          <select
-                            value={product}
-                            onChange={(e) => setValue("product", e.target.value as ProductType)}
-                            className="w-full border rounded-lg px-2 py-1 bg-muted/50 text-xs"
-                          >
-                            <option value="MIS">Intraday (MIS)</option>
-                            <option value="NRML">Delivery (NRML)</option>
-                          </select>
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">Default Order Type</span>
-                          <select
-                            value={orderType}
-                            onChange={(e) => setValue("orderType", e.target.value as OrderType)}
-                            className="w-full border rounded-lg px-2 py-1 bg-muted/50 text-xs"
-                          >
-                            <option value="LIMIT">Limit</option>
-                            <option value="MARKET">Market</option>
-                            <option value="SL">SL</option>
-                            <option value="SL-M">SL-M</option>
-                          </select>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                        <Settings className="h-4 w-4" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="end" className="w-56 p-3 text-xs space-y-2.5">
+                      <div className="flex items-center justify-between font-semibold border-b border-border pb-1.5 text-foreground">
+                        <span>Order Preferences</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowSettings(false)}
+                          className="text-muted-foreground hover:text-foreground cursor-pointer"
+                          aria-label="Close preferences"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] font-medium text-muted-foreground">Default Product</Label>
+                        <Select
+                          value={product}
+                          onValueChange={(v) => setValue("product", v as ProductType)}
+                        >
+                          <SelectTrigger className="h-8 bg-muted/50 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="MIS">Intraday (MIS)</SelectItem>
+                            <SelectItem value="NRML">Delivery (NRML)</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] font-medium text-muted-foreground">Default Order Type</Label>
+                        <Select
+                          value={orderType}
+                          onValueChange={(v) => setValue("orderType", v as OrderType)}
+                        >
+                          <SelectTrigger className="h-8 bg-muted/50 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="LIMIT">Limit</SelectItem>
+                            <SelectItem value="MARKET">Market</SelectItem>
+                            <SelectItem value="SL">SL</SelectItem>
+                            <SelectItem value="SL-M">SL-M</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
                 </div>
               )}
             </div>
@@ -703,16 +724,21 @@ export function OrderWindow({
             <div className="p-3.5 sm:p-5 space-y-4 sm:space-y-5 overflow-y-auto flex-1 overscroll-contain">
               {showBrokerPicker && (
                 <div className="space-y-1.5">
-                  <label className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Broker Account</label>
-                  <select
-                    value={selectedBrokerId}
-                    onChange={(e) => setSelectedBrokerId(e.target.value)}
-                    className="w-full border border-border rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-foreground/75 focus:outline-none focus:border-primary bg-card"
-                  >
-                    {brokers.map((b: any) => (
-                      <option key={b.id} value={b.id}>{b.broker} — {b.clientId}</option>
-                    ))}
-                  </select>
+                  <Label className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">
+                    Broker Account
+                  </Label>
+                  <Select value={selectedBrokerId} onValueChange={setSelectedBrokerId}>
+                    <SelectTrigger className="h-10 rounded-xl bg-card text-xs sm:text-sm font-semibold text-foreground/85">
+                      <SelectValue placeholder="Select broker account" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {brokers.map((b: any) => (
+                        <SelectItem key={b.id} value={b.id}>
+                          {b.broker} — {b.clientId}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               )}
 

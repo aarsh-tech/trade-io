@@ -1,9 +1,16 @@
 "use client";
 
 import { Check, ShieldAlert } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { StrategyFormState } from "../types";
-import { Advanced, NumberField, Section } from "../../_components/form-ui";
+import { Advanced, Field, NumberField, Section } from "../../_components/form-ui";
 import { PRESET_LEVELS, activePreset, estimateRisk, getPresets, inr, type PresetLevel } from "../../_components/strategy-types";
 import { Step3RiskAdvanced } from "./Step3RiskAdvanced";
 
@@ -20,6 +27,28 @@ const PRESET_HINT: Record<PresetLevel, string> = {
   Aggressive: "Bigger swings, more trades",
 };
 
+const ENTRY_CUTOFF_OPTIONS: { value: string; label: string }[] = [
+  { value: "09:45", label: "09:45 IST (Opening momentum only)" },
+  { value: "10:30", label: "10:30 IST (Morning session)" },
+  { value: "11:30", label: "11:30 IST (Pre-midday)" },
+  { value: "12:30", label: "12:30 IST (Midday)" },
+  { value: "13:30", label: "13:30 IST (Early afternoon)" },
+  { value: "13:45", label: "13:45 IST (Scalper default)" },
+  { value: "14:00", label: "14:00 IST (Last 75 min excluded)" },
+  { value: "14:30", label: "14:30 IST (Stop 30 min early)" },
+  { value: "14:45", label: "14:45 IST (No trades after 2:45 PM)" },
+  { value: "15:00", label: "15:00 IST (No trades after 3:00 PM)" },
+  { value: "15:05", label: "15:05 IST (Only if square-off is 15:10+)" },
+];
+
+const SQUARE_OFF_OPTIONS: { value: string; label: string }[] = [
+  { value: "14:45", label: "14:45 IST (Early conservative exit)" },
+  { value: "15:00", label: "15:00 IST (3:00 PM candle close)" },
+  { value: "15:05", label: "15:05 IST (Standard safe buffer)" },
+  { value: "15:10", label: "15:10 IST (3:10 candle close — 10m before Kite RMS)" },
+  { value: "15:15", label: "15:15 IST (3:15 candle close — latest safe MIS)" },
+];
+
 /** First validator message that starts with any of the given labels. */
 const errorFor = (errors: string[], labels: string[]) => errors.find((e) => labels.some((l) => e.startsWith(l))) ?? null;
 
@@ -28,6 +57,26 @@ export function Step3RiskManagement({ form, set, errors }: Step3Props) {
   const current = activePreset(form);
   const risk = estimateRisk(form);
   const t = form.type;
+
+  const cutoffKey: keyof StrategyFormState =
+    t === "BREAKOUT_15MIN"
+      ? "b15PrimeWindowEndTime"
+      : t === "STOCKS_IN_PLAY"
+      ? "sipEntryCutoffTime"
+      : t === "NIFTY_OPTIONS_SCALPER"
+      ? "scalperEntryCutoffTime"
+      : "entryCutoffTime";
+  const cutoffDefault =
+    t === "EMA_VWAP_CROSSOVER" ? "09:45" : t === "NIFTY_OPTIONS_SCALPER" ? "13:45" : "15:00";
+  const cutoffValue = String(form[cutoffKey] || cutoffDefault);
+  const cutoffOptions = ENTRY_CUTOFF_OPTIONS.some((o) => o.value === cutoffValue)
+    ? ENTRY_CUTOFF_OPTIONS
+    : [{ value: cutoffValue, label: `${cutoffValue} IST (Custom)` }, ...ENTRY_CUTOFF_OPTIONS];
+
+  const squareOffValue = form.squareOffTime || "15:05";
+  const squareOffOptions = SQUARE_OFF_OPTIONS.some((o) => o.value === squareOffValue)
+    ? SQUARE_OFF_OPTIONS
+    : [...SQUARE_OFF_OPTIONS, { value: squareOffValue, label: `${squareOffValue} IST (Custom)` }];
 
   const applyPreset = (level: PresetLevel) => {
     if (!presets) return;
@@ -182,6 +231,58 @@ export function Step3RiskManagement({ form, set, errors }: Step3Props) {
           </div>
         )}
       </Section>
+
+      {/* Session & Exit Timing */}
+      {t !== "STOCK_IRON_CONDOR" && (
+        <Section
+          title="Session & exit timing"
+          description="Control when new trades stop and when open intraday positions force-exit before Zerodha Kite's 15:20 MIS auto-square-off."
+        >
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field
+              label="No new entries after"
+              hint="Stops opening fresh trades after this time; already-open positions keep trailing."
+              error={errorFor(errors, ["Entry cutoff", "Prime window"])}
+            >
+              {({ id }) => (
+                <Select value={cutoffValue} onValueChange={(v) => set(cutoffKey, v)}>
+                  <SelectTrigger id={id} className="h-11 md:h-9 bg-background text-xs font-medium">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {cutoffOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </Field>
+
+            <Field
+              label="Intraday square-off time"
+              hint="Hard-capped at 15:15 IST so positions close cleanly without Kite RMS penalty charges."
+              error={errorFor(errors, ["Square-off time"])}
+            >
+              {({ id }) => (
+                <Select value={squareOffValue} onValueChange={(v) => set("squareOffTime", v)}>
+                  <SelectTrigger id={id} className="h-11 md:h-9 bg-background text-xs font-medium">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {squareOffOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </Field>
+          </div>
+        </Section>
+      )}
 
       {/* Live worst-case summary */}
       <section aria-live="polite" className="rounded-lg border border-loss/30 bg-loss-subtle p-4 sm:p-5">

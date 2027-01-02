@@ -106,6 +106,7 @@ const TIME_FIELDS: [string, string][] = [
   ['middayDeadZoneEnd', 'Midday dead-zone end'],
   ['entryCutoffTime', 'Entry cutoff'],
   ['entryStartTime', 'Entry start'],
+  ['squareOffTime', 'Square-off time'],
 ];
 
 const REQUIRED_BY_TYPE: Record<string, string[]> = {
@@ -169,6 +170,14 @@ export function validateStrategyConfig(type: string, config: Cfg): string[] {
   }
   if (times.entryStartTime !== undefined && times.entryCutoffTime !== undefined && times.entryStartTime >= times.entryCutoffTime) {
     errors.push('Entry start must be before entry cutoff');
+  }
+  if (times.squareOffTime !== undefined) {
+    if (times.squareOffTime < 9 * 60 + 30 || times.squareOffTime > 15 * 60 + 15) {
+      errors.push('Square-off time must be between 09:30 and 15:15 IST (before Zerodha 15:20 MIS cutoff)');
+    }
+    if (type !== 'STOCK_IRON_CONDOR' && times.entryCutoffTime !== undefined && times.entryCutoffTime >= times.squareOffTime) {
+      errors.push('Entry cutoff must be before square-off time');
+    }
   }
 
   const pair = (lo: string, hi: string, label: string) => {

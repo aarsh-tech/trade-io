@@ -40,6 +40,13 @@ interface TradeSetup {
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { formatINR } from "@/lib/format";
 
 import { getDirection, patternMeta, resultKey, sizePosition, type ScanResult } from "@/features/swing-scanner/types";
@@ -621,15 +628,16 @@ export default function SwingScannerPage() {
                 </div>
               </div>
 
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as any)}
-                className="h-9 px-2.5 rounded-lg bg-card border border-border text-xs font-medium text-foreground/75 focus:outline-none focus:ring-1 focus:ring-primary"
-              >
-                <option value="score">Sort: Score</option>
-                <option value="riskPct">Sort: Lowest Risk</option>
-                <option value="riskReward">Sort: Best R:R</option>
-              </select>
+              <Select value={sortBy} onValueChange={(v) => setSortBy(v as any)}>
+                <SelectTrigger className="h-9 w-auto min-w-[145px] bg-card text-xs font-medium text-foreground/85">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="score">Sort: Score</SelectItem>
+                  <SelectItem value="riskPct">Sort: Lowest Risk</SelectItem>
+                  <SelectItem value="riskReward">Sort: Best R:R</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
         </CardContent>

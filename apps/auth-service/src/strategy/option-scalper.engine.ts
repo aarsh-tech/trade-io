@@ -12,6 +12,7 @@ import { legCharges, orderBrokerage, segmentOf } from '../orders/charges';
 import { PrismaService } from '../prisma/prisma.service';
 import { getCompletedBrokerExitDetails, isSafeToExit, safeCancelPendingOrders } from './broker-position-guard';
 import { OptionScalperConfig } from './dto/strategy.dto';
+import { formatHhmm, parseSquareOffHhmm } from './square-off-time';
 import { Candle, filterClosedCandles, getIstDateStr, getIstHhmm } from './emavwap-signals';
 import {
   ArmedXoverState,
@@ -234,6 +235,7 @@ export class OptionScalperEngine {
       middayDeadZoneEnd: rawCfg.middayDeadZoneEnd || '13:15',
       startTime: rawCfg.startTime || '09:45',
       entryCutoffTime: rawCfg.entryCutoffTime || '13:45',
+      squareOffTime: rawCfg.squareOffTime || '15:05',
     };
 
     const resumedLogs = await loadResumableLogs(this.prisma, strategyId);
@@ -606,12 +608,13 @@ export class OptionScalperEngine {
       const todayIst = getIstDateStr(now);
       const mins = getIstHhmm(now);
 
-      // Mandatory 15:05 IST square-off
-      if (mins >= 15 * 60 + 5) {
+      // Mandatory intraday square-off (per-strategy squareOffTime, default 15:05, max 15:15 IST)
+      const squareOffMin = parseSquareOffHhmm(state.config);
+      if (mins >= squareOffMin) {
         if (state.entryTriggered) {
-          await this.exitPosition(state, 'EOD_SQUAREOFF_1505', this.currentOptionLtp(state) || state.entryPrice || 0);
+          await this.exitPosition(state, `EOD_SQUAREOFF_${formatHhmm(squareOffMin).replace(':', '')}`, this.currentOptionLtp(state) || state.entryPrice || 0);
         }
-        this.log(state, '🕒 15:05 IST session ended cleanly.');
+        this.log(state, `🕒 ${formatHhmm(squareOffMin)} IST session ended cleanly.`);
         await this.stopWithStatus(strategyId, 'COMPLETED');
         return;
       }
@@ -701,7 +704,10 @@ export class OptionScalperEngine {
       if (Date.now() < state.cooldownUntilMs || state.isPlacingTrade) return;
 
       const startMin = parseHhmmToMinutes(state.config.startTime, 9 * 60 + 45);
-      const cutoffMin = parseHhmmToMinutes(state.config.entryCutoffTime, 13 * 60 + 45);
+      const cutoffMin = Math.min(
+        parseHhmmToMinutes(state.config.entryCutoffTime, 13 * 60 + 45),
+        parseSquareOffHhmm(state.config),
+      );
       if (mins < startMin || mins >= cutoffMin) return;
 
       if (state.config.enableMiddayChopFilter === true) {

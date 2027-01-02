@@ -84,6 +84,8 @@ export interface Breakout15MinConfig {
   adxMaxTrap?: number;                       // Max ADX(14) for trap reversal entries (default: 25)
   maxOrAtrRatio?: number;                    // Max 15m Opening Range / Daily ATR14 ratio (default: 0.55)
   stagnationMinutes?: number;                // Exit flat option trades stuck near entry after N min (default: 0 = off)
+  entryCutoffTime?: string;                  // Stop taking new entries after this IST time (HH:MM)
+  squareOffTime?: string;                    // Mandatory intraday square-off IST time (default '15:05', max '15:15')
 }
 
 export interface EmaVwapCrossoverConfig {
@@ -133,7 +135,8 @@ export interface EmaVwapCrossoverConfig {
   scanDepth?: number;                 // Auto mode: top-ranked stocks checked for a setup on every scan; the best-scoring setup is traded (default: 20, max 25)
   maxArmedSetups?: number;            // Auto mode: setups watched at once (tracked one included); the first to trigger is entered, ties by score (default 1 = only the tracked one, max 5)
   enableHybridTrailing?: boolean;     // Hybrid mode: In Exact Target mode, trail SL to 15-EMA & VWAP with 0.30% noise buffer once Break-Even is locked (default: true)
-  entryCutoffTime?: string;           // Optional user-set entry cutoff, IST (default: '09:45' for Stock Picker; hard stop at 15:00 because of the 15:05 square-off)
+  entryCutoffTime?: string;           // Optional user-set entry cutoff, IST (default: '09:45' for Stock Picker; capped before squareOffTime)
+  squareOffTime?: string;             // Optional user-set intraday square-off IST time (default: '15:05', max '15:15')
   disabledSetupTypes?: string[];      // Setup types to skip (default: ['TREND_BREAKOUT'] — negative expectancy in backtest)
 }
 
@@ -173,7 +176,8 @@ export interface StocksInPlayConfig {
   oiBoost?: boolean;                   // ORB: prioritize candidates confirmed by live Futures OI buildup
   leverage?: number;                   // intraday leverage used for sizing (default 4, max 5)
   // Capital is not configurable: sized on the free Zerodha funds at each entry (paper: the same, else ₹15,000).
-  entryCutoffTime?: string;            // no new entries from this IST time (default '15:00'; square-off is 15:05)
+  entryCutoffTime?: string;            // no new entries from this IST time (default '15:00')
+  squareOffTime?: string;              // intraday square-off IST time (default '15:05', max '15:15')
 }
 
 export interface OptionScalperConfig {
@@ -210,6 +214,7 @@ export interface OptionScalperConfig {
   middayDeadZoneEnd?: string;          // Default '13:15'
   startTime?: string;                  // Entry window start IST (default '09:45')
   entryCutoffTime?: string;            // Entry window end IST (default '13:45')
+  squareOffTime?: string;              // Intraday square-off IST time (default '15:05', max '15:15')
 }
 
 export interface StockIronCondorConfig {

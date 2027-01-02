@@ -254,7 +254,18 @@ export function ConfigTab({ ctx }: { ctx: DetailCtx }) {
     { label: "Slow trail", ...(isEmaVwap && !cfg.exitExactAtTarget && (cfg.targetMode ?? "EMA") === "EMA" ? toggle(cfg.slowTrail, "after +1.5R, exit on the 40-EMA") : { value: undefined }) },
     { label: "Min day move", value: isEmaVwap ? (cfg.minDayMovePct === undefined || cfg.minDayMovePct === null ? "1.5% past prev close" : Number(cfg.minDayMovePct) > 0 ? `${Number(cfg.minDayMovePct)}% past prev close` : "Off") : undefined },
     { label: "Max stop distance", value: isEmaVwap ? `${Number(cfg.maxStopPct) > 0 ? Number(cfg.maxStopPct) : 1.2}% of entry` : undefined },
-    { label: "Auto square-off", value: isEmaVwap || is15Min || strategy.type === "STOCKS_IN_PLAY" ? "15:05 IST" : "15:15 IST" },
+    {
+      label: "Entry cutoff",
+      value: strategy.type === "STOCK_IRON_CONDOR"
+        ? (cfg.entryCutoffTime ? `${cfg.entryCutoffTime} IST` : undefined)
+        : `${cfg.entryCutoffTime || cfg.primeWindowEndTime || (isEmaVwap ? "09:45" : strategy.type === "NIFTY_OPTIONS_SCALPER" ? "13:45" : "15:00")} IST`,
+    },
+    {
+      label: "Auto square-off",
+      value: strategy.type === "STOCK_IRON_CONDOR"
+        ? "Positional (NRML · T-5 DTE exit)"
+        : `${cfg.squareOffTime || "15:05"} IST`,
+    },
   ];
 
   return (

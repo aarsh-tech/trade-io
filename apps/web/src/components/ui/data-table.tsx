@@ -24,6 +24,22 @@ import {
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   ChevronLeft,
   ChevronRight,
@@ -35,7 +51,6 @@ import {
   Search,
   SlidersHorizontal,
   Inbox,
-  Check,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -169,7 +184,6 @@ export function DataTable<TData, TValue>({
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([]);
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
   const [globalFilter, setGlobalFilter] = React.useState<string>("");
-  const [showColumnMenu, setShowColumnMenu] = React.useState(false);
 
   const table = useReactTable({
     data,
@@ -194,28 +208,6 @@ export function DataTable<TData, TValue>({
     getSortedRowModel: getSortedRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
   });
-
-  const columnMenuRef = React.useRef<HTMLDivElement>(null);
-
-  // Close column dropdown on outside click or Escape
-  React.useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (columnMenuRef.current && !columnMenuRef.current.contains(event.target as Node)) {
-        setShowColumnMenu(false);
-      }
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setShowColumnMenu(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, []);
 
   return (
     <div className={cn("space-y-3", className)}>
@@ -250,70 +242,55 @@ export function DataTable<TData, TValue>({
 
         <div className="flex items-center gap-2 self-end sm:self-auto">
           {/* Column Visibility Toggle */}
-          <div className="relative" ref={columnMenuRef}>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowColumnMenu((prev) => !prev)}
-              className="h-9 gap-1.5 text-xs text-muted-foreground hover:text-foreground border-border bg-card"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Columns</span>
-            </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-9 gap-1.5 text-xs text-muted-foreground hover:text-foreground border-border bg-card"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Columns</span>
+              </Button>
+            </DropdownMenuTrigger>
 
-            {showColumnMenu && (
-              <div className="absolute right-0 top-full mt-1.5 w-52 rounded-lg border border-border bg-card p-2 shadow-2xl z-50 animate-in fade-in-50 zoom-in-95 space-y-1">
-                <div className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider border-b border-border">
-                  <span>Toggle Columns</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      table.getAllColumns().forEach((col) => {
-                        if (col.getCanHide()) col.toggleVisibility(true);
-                      });
-                    }}
-                    className="text-[10px] text-accent-foreground hover:underline font-semibold cursor-pointer lowercase first-letter:uppercase"
-                  >
-                    Reset
-                  </button>
-                </div>
-                <div className="max-h-56 overflow-y-auto pt-1 space-y-0.5 custom-scrollbar">
-                  {table
-                    .getAllColumns()
-                    .filter((column) => typeof column.accessorFn !== "undefined" && column.getCanHide())
-                    .map((column) => {
-                      const isVisible = column.getIsVisible();
-                      const title = getColumnTitle(column);
-                      return (
-                        <button
-                          key={column.id}
-                          type="button"
-                          onClick={() => column.toggleVisibility(!isVisible)}
-                          className={cn(
-                            "w-full flex items-center justify-between px-2.5 py-1.5 text-xs text-left rounded-md transition-colors cursor-pointer",
-                            isVisible
-                              ? "text-foreground font-medium hover:bg-muted"
-                              : "text-muted-foreground hover:bg-muted/50"
-                          )}
-                        >
-                          <span className="truncate pr-2">{title}</span>
-                          <div
-                            className={cn(
-                              "h-4 w-4 rounded border flex items-center justify-center shrink-0 transition-colors",
-                              isVisible
-                                ? "bg-primary border-primary text-primary-foreground"
-                                : "border-border bg-transparent"
-                            )}
-                          >
-                            {isVisible && <Check className="h-3 w-3 stroke-[3]" />}
-                          </div>
-                        </button>
-                      );
-                    })}
-                </div>
+            <DropdownMenuContent align="end" className="w-52">
+              <div className="flex items-center justify-between px-2 py-1">
+                <DropdownMenuLabel className="p-0">Toggle Columns</DropdownMenuLabel>
+                <button
+                  type="button"
+                  onClick={() => {
+                    table.getAllColumns().forEach((col) => {
+                      if (col.getCanHide()) col.toggleVisibility(true);
+                    });
+                  }}
+                  className="text-[10px] text-accent-foreground hover:underline font-semibold cursor-pointer"
+                >
+                  Reset
+                </button>
               </div>
-            )}
-          </div>
+              <DropdownMenuSeparator />
+              <div className="max-h-56 overflow-y-auto custom-scrollbar">
+                {table
+                  .getAllColumns()
+                  .filter((column) => typeof column.accessorFn !== "undefined" && column.getCanHide())
+                  .map((column) => {
+                    const isVisible = column.getIsVisible();
+                    const title = getColumnTitle(column);
+                    return (
+                      <DropdownMenuCheckboxItem
+                        key={column.id}
+                        checked={isVisible}
+                        onCheckedChange={(value) => column.toggleVisibility(!!value)}
+                        onSelect={(e) => e.preventDefault()}
+                      >
+                        <span className="truncate">{title}</span>
+                      </DropdownMenuCheckboxItem>
+                    );
+                  })}
+              </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           {actions}
         </div>
@@ -342,7 +319,7 @@ export function DataTable<TData, TValue>({
                 <TableRow key={i}>
                   {columns.map((_, colIdx) => (
                     <TableCell key={colIdx} className="py-3.5">
-                      <div className="h-4 w-full max-w-[120px] bg-muted/60 rounded animate-pulse" />
+                      <Skeleton className="h-4 w-full max-w-[120px]" />
                     </TableCell>
                   ))}
                 </TableRow>
@@ -383,17 +360,21 @@ export function DataTable<TData, TValue>({
       <div className="flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted-foreground px-1 py-1">
         <div className="flex items-center gap-2">
           <span>Rows per page</span>
-          <select
-            value={table.getState().pagination.pageSize}
-            onChange={(e) => table.setPageSize(Number(e.target.value))}
-            className="h-8 px-2 rounded-lg border border-border bg-background text-foreground text-xs font-medium focus:outline-none focus:ring-1 focus:ring-primary"
+          <Select
+            value={String(table.getState().pagination.pageSize)}
+            onValueChange={(value) => table.setPageSize(Number(value))}
           >
-            {[10, 20, 30, 50, 100].map((size) => (
-              <option key={size} value={size}>
-                {size}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger className="h-8 w-[70px] bg-background text-xs font-medium">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent side="top">
+              {[10, 20, 30, 50, 100].map((size) => (
+                <SelectItem key={size} value={String(size)}>
+                  {size}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <span className="hidden sm:inline">
             Showing{" "}
             <strong className="text-foreground font-mono">

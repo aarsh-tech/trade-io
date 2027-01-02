@@ -27,6 +27,7 @@ import { countTodaysTradesForEntry, findOpenPosition, istDayStart, mayHaveFilled
 import { getSurveillanceList, lastSurveillanceError, SurveillanceList } from './nse-surveillance';
 import { classifyMarginError, isTransientMarginError, leverageText, MARGIN_WAIT_MS, MarginInfo, marginInfoFromRow, marginRequest, MarginRequest, qtyByCapital } from './sip-margin';
 import { logSignal } from './signal-logger';
+import { formatHhmm, parseSquareOffHhmm } from './square-off-time';
 import { registerSymbolHolder, symbolHeldByOther, unregisterSymbolHolder } from './symbol-claims';
 
 /**
@@ -350,6 +351,7 @@ interface ResolvedConfig {
   oiBoost: boolean;
   leverage: number;
   entryCutoffTime: string;
+  squareOffHhmm: number;
   /** TREND: stocks watched from 09:20 (highest first-candle RVOL first). */
   watchCount: number;
   /** TREND: trade only with the gap (no short on a gap-up stock, no long on a gap-down one). */
@@ -1058,6 +1060,7 @@ export class StocksInPlayEngine {
       oiBoost: orb && raw.oiBoost === true,
       leverage: Math.min(5, num(raw.leverage, 4)),
       entryCutoffTime: /^\d{1,2}:\d{2}$/.test(raw.entryCutoffTime || '') ? raw.entryCutoffTime : DEFAULT_ENTRY_CUTOFF,
+      squareOffHhmm: parseSquareOffHhmm(raw, SQUARE_OFF_HHMM),
       watchCount: Math.min(10, Math.floor(num(raw.watchCount, 1))),
       withGapOnly: raw.withGapOnly !== false,
     };
@@ -1285,7 +1288,7 @@ export class StocksInPlayEngine {
         // Close to the open (or with a position open) a missing login costs the day's trade: tell the user.
         // OI sends its order from 09:00, so it is warned before that.
         const alertFrom = state.oi ? OI_ORDER_START_HHMM - 2 : NO_LOGIN_ALERT_HHMM;
-        if (!state.isPaperTrade && (hhmm >= alertFrom || state.positions.length > 0) && hhmm < SQUARE_OFF_HHMM) {
+        if (!state.isPaperTrade && (hhmm >= alertFrom || state.positions.length > 0) && hhmm < state.config.squareOffHhmm) {
           this.alertKey(state, 'no-session', `🚨 Not logged in to Zerodha${state.positions.length > 0 ? ` with ${state.positions.length} position(s) open (their broker stops stay at Zerodha)` : ''}. The engine cannot trade until you log in.`);
         }
         return;
@@ -1320,7 +1323,7 @@ export class StocksInPlayEngine {
       // No early `return` below: the completion check after the try block must still run.
       const fade = state.config.setup === 'FADE';
       const trend = state.config.setup === 'TREND';
-      const sessionOver = hhmm >= SQUARE_OFF_HHMM;
+      const sessionOver = hhmm >= state.config.squareOffHhmm;
       // FADE run-up short add-on: its own 09:30..10:15 closes, whether or not the fade has candidates or a trade.
       if (fade && state.run && !state.run.done && state.baselines && !sessionOver) await this.checkRunSignals(state, client, new Date());
       if (fade && state.orbWatch?.active && !state.orbWatch.done && state.baselines && !sessionOver) {
@@ -1332,7 +1335,7 @@ export class StocksInPlayEngine {
       // FADE only signals on the 09:20..11:00 closes, TREND on 09:25..14:30; started (or still without candidates) after that, nothing is left today.
       const windowOver = !state.candidates && ((fade && hhmm >= FADE_LAST_CANDLE_HHMM + 7) || (trend && hhmm >= TREND_LAST_CANDLE_HHMM + 7));
       if (sessionOver) {
-        if (state.positions.length === 0) state.completeReason = `🏁 Session over (15:05). Strategy completed for today.`;
+        if (state.positions.length === 0) state.completeReason = `🏁 Session over (${formatHhmm(state.config.squareOffHhmm)}). Strategy completed for today.`;
       } else if (windowOver) {
         if (state.positions.length === 0 && !state.completeReason) {
           if (fade && state.config.orbFallback && state.orbWatch && !state.orbWatch.done && state.baselines && state.orbWatch.candidates.length === 0) {
@@ -1381,7 +1384,7 @@ export class StocksInPlayEngine {
 
     // An entry of unknown outcome may still be a live position, so the day does not end until it is resolved.
     // A fade re-entry watch keeps the day going too (it ends itself after the 11:30 close or at 15:05).
-    if (state.reentry && getIstHhmm(new Date()) >= SQUARE_OFF_HHMM) state.reentry = null;
+    if (state.reentry && getIstHhmm(new Date()) >= state.config.squareOffHhmm) state.reentry = null;
     // The run-up add-on watches until the 10:15 close even when the fade is done for the day.
     if (state.completeReason && state.positions.length === 0 && !state.uncertainEntry && !state.reentry && state.run && this.runOpen(state, new Date())) {
       if (!state.run.loggedWaiting) {
@@ -1431,7 +1434,7 @@ export class StocksInPlayEngine {
     state.busy = true;
     (async () => {
       // FADE shorts and TREND enter only on 5m closes (tick loop); armed FADE longs, ORB breaks, and ORB fallback react to every tick.
-      if (getIstHhmm(now) < SQUARE_OFF_HHMM) {
+      if (getIstHhmm(now) < state.config.squareOffHhmm) {
         if (state.config.setup === 'FADE' && state.orbWatch?.active && !state.orbWatch.done) {
           await this.checkOrbFallbackBreaks(state, state.client, now);
         } else if (state.candidates) {
@@ -3459,7 +3462,7 @@ export class StocksInPlayEngine {
 
   private getEntryCutoffPassed(state: EngineState, now: Date): boolean {
     const [h, m] = state.config.entryCutoffTime.split(':').map(Number);
-    return getIstHhmm(now) >= Math.min(h * 60 + m, SQUARE_OFF_HHMM);
+    return getIstHhmm(now) >= Math.min(h * 60 + m, state.config.squareOffHhmm);
   }
 
   /** Current session VWAP for a symbol (prefers Kite quote average_price, falling back to 1m candle VWAP). */
@@ -4321,8 +4324,8 @@ export class StocksInPlayEngine {
     }
     // An exit is already waiting for its retry: every price tick must not start another round of broker calls.
     if (p.retryExit) return;
-    if (getIstHhmm(now) >= SQUARE_OFF_HHMM) {
-      this.log(state, `⏰ 15:05 square-off — exiting ${p.side} ${p.symbol}.`);
+    if (getIstHhmm(now) >= state.config.squareOffHhmm) {
+      this.log(state, `⏰ ${formatHhmm(state.config.squareOffHhmm)} square-off — exiting ${p.side} ${p.symbol}.`);
       await this.exitPosition(state, client, p, 'SQUARE_OFF', price ?? p.entryPrice);
       return;
     }
@@ -4734,7 +4737,7 @@ export class StocksInPlayEngine {
     // Open positions must keep getting prices, or the target, the lock and the 15:05 square-off are blind.
     const now = Date.now();
     const hhmm = getIstHhmm(new Date(now));
-    if (hhmm < MARKET_OPEN_HHMM || hhmm >= SQUARE_OFF_HHMM) return;
+    if (hhmm < MARKET_OPEN_HHMM || hhmm >= state.config.squareOffHhmm) return;
     for (const p of state.positions) {
       if (now - p.openedAt < NO_PRICE_ALERT_MS) continue;
       if (now - p.ltpAt > NO_PRICE_ALERT_MS) {

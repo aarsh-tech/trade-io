@@ -10,8 +10,10 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { adminApi } from "@/lib/api";
 import { toast } from "sonner";
 import {
@@ -138,33 +140,26 @@ export function UserAccessSheet({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1 mt-3 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setTab("access")}
-                  className={cn(
-                    "flex items-center justify-center gap-1.5 h-8 rounded font-semibold transition-colors cursor-pointer",
-                    tab === "access" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <CreditCard className="h-3.5 w-3.5" />
-                  Plan &amp; Permissions
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab("activity");
-                    void loadActivity(user.id);
-                  }}
-                  className={cn(
-                    "flex items-center justify-center gap-1.5 h-8 rounded font-semibold transition-colors cursor-pointer",
-                    tab === "activity" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  <Activity className="h-3.5 w-3.5" />
-                  Sessions &amp; Trace ({sessions.length})
-                </button>
-              </div>
+              <Tabs
+                value={tab}
+                onValueChange={(v) => {
+                  const next = v as "access" | "activity";
+                  setTab(next);
+                  if (next === "activity" && user) void loadActivity(user.id);
+                }}
+                className="mt-3"
+              >
+                <TabsList className="grid w-full grid-cols-2 h-9">
+                  <TabsTrigger value="access" className="gap-1.5 text-xs">
+                    <CreditCard className="h-3.5 w-3.5" />
+                    Plan &amp; Permissions
+                  </TabsTrigger>
+                  <TabsTrigger value="activity" className="gap-1.5 text-xs">
+                    <Activity className="h-3.5 w-3.5" />
+                    Sessions &amp; Trace ({sessions.length})
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
             </SheetHeader>
 
             {tab === "access" ? (
@@ -321,35 +316,31 @@ export function UserAccessSheet({
                   <div className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={draft.allowLiveTrading}
-                          onChange={(e) =>
-                            setDraft((p) => (p ? { ...p, allowLiveTrading: e.target.checked } : p))
+                          onCheckedChange={(val) =>
+                            setDraft((p) => (p ? { ...p, allowLiveTrading: !!val } : p))
                           }
-                          className="h-4 w-4 accent-primary"
                         />
                         <span className="font-semibold">Live Broker Orders</span>
                       </label>
 
                       <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={draft.allowScanners}
-                          onChange={(e) =>
+                          onCheckedChange={(val) =>
                             setDraft((p) =>
                               p
                                 ? {
                                     ...p,
-                                    allowScanners: e.target.checked,
-                                    allowedPages: e.target.checked
+                                    allowScanners: !!val,
+                                    allowedPages: val
                                       ? Array.from(new Set([...p.allowedPages, "SCANNERS"]))
                                       : p.allowedPages.filter((x) => x !== "SCANNERS"),
                                   }
                                 : p
                             )
                           }
-                          className="h-4 w-4 accent-primary"
                         />
                         <span className="font-semibold">Market Scanners</span>
                       </label>
@@ -381,28 +372,21 @@ export function UserAccessSheet({
                         <label className="font-semibold text-foreground/85">
                           Permitted Strategies (Paper &amp; Live)
                         </label>
-                        <div className="flex items-center gap-1 rounded-md bg-muted p-0.5 text-[11px]">
-                          <button
-                            type="button"
-                            onClick={() => setDraft((p) => (p ? { ...p, allowAllStrategies: false } : p))}
-                            className={cn(
-                              "px-2 py-0.5 rounded font-medium cursor-pointer",
-                              !draft.allowAllStrategies ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"
-                            )}
-                          >
-                            Only Selected
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDraft((p) => (p ? { ...p, allowAllStrategies: true } : p))}
-                            className={cn(
-                              "px-2 py-0.5 rounded font-medium cursor-pointer",
-                              draft.allowAllStrategies ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"
-                            )}
-                          >
-                            All Strategies
-                          </button>
-                        </div>
+                        <Tabs
+                          value={draft.allowAllStrategies ? "all" : "selected"}
+                          onValueChange={(v) =>
+                            setDraft((p) => (p ? { ...p, allowAllStrategies: v === "all" } : p))
+                          }
+                        >
+                          <TabsList className="h-7 p-0.5">
+                            <TabsTrigger value="selected" className="px-2 py-0.5 text-[11px]">
+                              Only Selected
+                            </TabsTrigger>
+                            <TabsTrigger value="all" className="px-2 py-0.5 text-[11px]">
+                              All Strategies
+                            </TabsTrigger>
+                          </TabsList>
+                        </Tabs>
                       </div>
 
                       {draft.allowAllStrategies ? (

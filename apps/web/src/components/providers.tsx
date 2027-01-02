@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ThemeProvider } from "next-themes";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { queryKeys } from "@/lib/query-keys";
 import { BROKER_SESSION_SYNC_KEY } from "@/lib/broker-sync";
 
@@ -36,9 +37,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     // Light by default; the user's last explicit choice is kept in localStorage ("theme") across sessions.
     <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} themes={["light", "dark"]} storageKey="theme" disableTransitionOnChange>
-    <QueryClientProvider client={queryClient}>
-      {children}
-    </QueryClientProvider>
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider delayDuration={200}>
+          {children}
+        </TooltipProvider>
+      </QueryClientProvider>
     </ThemeProvider>
   );
 }

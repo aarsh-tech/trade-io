@@ -1,6 +1,7 @@
 "use client";
 
 import { AlertTriangle, FlaskConical, Lock, Pencil, Zap } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store";
 import { canTradeLive } from "@/lib/entitlement";
@@ -119,11 +120,10 @@ export function Step4BrokerReview({ form, set, brokers, errors, liveAck, onLiveA
               </p>
             )}
             <label className="flex min-h-11 cursor-pointer items-start gap-2.5 text-xs text-foreground">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={liveAck}
-                onChange={(e) => onLiveAck(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-border accent-loss"
+                onCheckedChange={(val) => onLiveAck(!!val)}
+                className="mt-0.5 shrink-0 border-loss data-[state=checked]:bg-loss data-[state=checked]:border-loss"
               />
               <span>I understand this trades with real money and I have checked the limits below.</span>
             </label>
@@ -173,6 +173,21 @@ export function Step4BrokerReview({ form, set, brokers, errors, liveAck, onLiveA
               {form.type === "STOCK_IRON_CONDOR" ? (form.icMaxPositions || "2") : (form.maxTradesPerDay || "n/a")}
             </SummaryRow>
             {risk.targetPerTrade ? <SummaryRow label="Target per trade"><span className="text-profit">{inr(risk.targetPerTrade)}</span></SummaryRow> : null}
+            {form.type !== "STOCK_IRON_CONDOR" && (
+              <>
+                <SummaryRow label="No new entries after">
+                  {(form.type === "BREAKOUT_15MIN"
+                    ? form.b15PrimeWindowEndTime
+                    : form.type === "STOCKS_IN_PLAY"
+                    ? form.sipEntryCutoffTime
+                    : form.type === "NIFTY_OPTIONS_SCALPER"
+                    ? form.scalperEntryCutoffTime
+                    : form.entryCutoffTime) || (form.type === "EMA_VWAP_CROSSOVER" ? "09:45" : form.type === "NIFTY_OPTIONS_SCALPER" ? "13:45" : "15:00")}{" "}
+                  IST
+                </SummaryRow>
+                <SummaryRow label="Intraday square-off">{form.squareOffTime || "15:05"} IST</SummaryRow>
+              </>
+            )}
           </div>
         </div>
       </Section>

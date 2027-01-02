@@ -32,6 +32,7 @@ import {
   safeCancelPendingOrders,
 } from './broker-position-guard';
 import { Breakout15MinConfig } from './dto/strategy.dto';
+import { formatHhmm, parseSquareOffHhmm } from './square-off-time';
 import {
   PositionUnknownError,
   countTodaysTradesForEntry,
@@ -641,8 +642,9 @@ export class Breakout15MinEngine implements OnModuleDestroy {
       const { config } = state;
       const todayStr = getIstDateStr(now);
 
-      // 1. EOD 3:05 PM mandatory square-off
-      if (hhmm >= 15 * 60 + 5) {
+      // 1. EOD mandatory square-off (per-strategy squareOffTime, default 15:05, max 15:15 IST)
+      const squareOffHhmm = parseSquareOffHhmm(config);
+      if (hhmm >= squareOffHhmm) {
         if (state.entryTriggered) {
           const sym = state.optionSymbol || state.futureSymbol || config.symbol;
           const exch = this.activeExchange(state, sym);
@@ -651,11 +653,11 @@ export class Breakout15MinEngine implements OnModuleDestroy {
             const q = await withKiteRetry(() => kite.getLTP([`${exch}:${sym}`]), 2).catch(() => ({} as Record<string, any>));
             ltp = q[`${exch}:${sym}`]?.last_price || ltp;
           }
-          this.log(state, `⏰ 3:05 PM Intraday EOD cutoff reached — squaring off ${sym} @ ₹${ltp.toFixed(2)}`);
+          this.log(state, `⏰ ${formatHhmm(squareOffHhmm)} IST Intraday EOD cutoff reached — squaring off ${sym} @ ₹${ltp.toFixed(2)}`);
           await this.exitPosition(state, client, ltp, 'EOD');
         }
         await this.persistLogs(state, true);
-        await this.stopWithStatus(strategyId, 'COMPLETED', '🕒 15:05 IST session ended cleanly.');
+        await this.stopWithStatus(strategyId, 'COMPLETED', `🕒 ${formatHhmm(squareOffHhmm)} IST session ended cleanly.`);
         return;
       }
 
@@ -734,8 +736,16 @@ export class Breakout15MinEngine implements OnModuleDestroy {
       const deadEnd = config.enableMiddayChopFilter !== false ? parseHhmmMinutes(config.middayDeadZoneEnd, 13 * 60) : null;
       const primeCutoff =
         config.primeWindowEndTime && config.primeWindowEndTime !== 'ALL_DAY'
-          ? parseHhmmMinutes(config.primeWindowEndTime, 15 * 60)
-          : 15 * 60;
+          ? parseHhmmMinutes(config.primeWindowEndTime, squareOffHhmm)
+          : squareOffHhmm;
+      const entryCutoff = config.entryCutoffTime
+        ? parseHhmmMinutes(config.entryCutoffTime, squareOffHhmm)
+        : squareOffHhmm;
+      const effectiveCutoff = Math.min(primeCutoff, entryCutoff, squareOffHhmm);
+      if (hhmm >= effectiveCutoff) {
+        await this.persistLogs(state);
+        return;
+      }
       const isIdx = this.isIndexConfig(config);
 
       const or: OpeningRange = {
@@ -767,8 +777,8 @@ export class Breakout15MinEngine implements OnModuleDestroy {
         maxOrAtrRatio: config.maxOrAtrRatio ?? 0.55,
         maxOpeningRangePts: config.maxOpeningRangePts,
         trapSlBufferPts: config.trapSlBufferPts,
-        orbCutoffHhmm: Math.min(primeCutoff, 12 * 60),
-        trapCutoffHhmm: Math.min(primeCutoff, 13 * 60 + 30),
+        orbCutoffHhmm: Math.min(effectiveCutoff, 12 * 60),
+        trapCutoffHhmm: Math.min(effectiveCutoff, 13 * 60 + 30),
         deadZoneStartHhmm: deadStart,
         deadZoneEndHhmm: deadEnd,
       });
@@ -995,7 +1005,7 @@ export class Breakout15MinEngine implements OnModuleDestroy {
     else state.lowestPriceReached = Math.min(state.lowestPriceReached || currentPrice, currentPrice);
 
     // 1. EOD cutoff
-    if (getIstHhmm(new Date(nowMs)) >= 15 * 60 + 5) {
+    if (getIstHhmm(new Date(nowMs)) >= parseSquareOffHhmm(state.config)) {
       await this.exitPosition(state, client, currentPrice, 'EOD');
       return;
     }

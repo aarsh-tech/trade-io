@@ -1,7 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { MoreVertical } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { Strategy } from "./types";
 
@@ -68,9 +76,7 @@ export function ModeBadge({ paper, className }: { paper: boolean; className?: st
 
 // ─── Layout bits ─────────────────────────────────────────────────────────────
 
-export function Skeleton({ className }: { className?: string }) {
-  return <div className={cn("animate-pulse rounded-md bg-muted", className)} aria-hidden />;
-}
+export { Skeleton };
 
 export function SectionCard({
   title,
@@ -110,44 +116,28 @@ export function EmptyState({ icon, title, hint, action }: { icon: ReactNode; tit
   );
 }
 
-// ─── Overflow menu (no dropdown primitive in the project) ────────────────────
+// ─── Overflow menu (shadcn DropdownMenu) ────────────────────────────────────
+
+const noopClose = () => {};
 
 export function OverflowMenu({ label = "More actions", children }: { label?: string; children: (close: () => void) => ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
   return (
-    <div ref={ref} className="relative">
-      <button
-        type="button"
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="inline-flex h-11 w-11 items-center justify-center rounded-md border border-input text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-10 md:w-10"
-      >
-        <MoreVertical className="h-4 w-4" aria-hidden />
-      </button>
-      {open && (
-        <div role="menu" className="absolute right-0 top-full z-40 mt-1 min-w-[210px] rounded-lg border border-border bg-popover p-1 shadow-lg">
-          {children(() => setOpen(false))}
-        </div>
-      )}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label={label}
+          className="h-11 w-11 md:h-10 md:w-10"
+        >
+          <MoreVertical className="h-4 w-4" aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-[210px]">
+        {children(noopClose)}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -165,18 +155,16 @@ export function MenuItem({
   disabled?: boolean;
 }) {
   return (
-    <button
-      type="button"
-      role="menuitem"
+    <DropdownMenuItem
       disabled={disabled}
-      onClick={onClick}
+      onSelect={onClick}
       className={cn(
-        "flex min-h-11 w-full items-center gap-2.5 rounded-md px-3 text-left text-[13px] font-medium transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none disabled:opacity-50 md:min-h-9",
-        danger ? "text-loss hover:bg-loss-subtle" : "text-foreground",
+        "min-h-11 gap-2.5 px-3 text-[13px] font-medium md:min-h-9",
+        danger && "text-loss focus:bg-loss-subtle focus:text-loss",
       )}
     >
       {icon}
       {children}
-    </button>
+    </DropdownMenuItem>
   );
 }

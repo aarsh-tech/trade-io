@@ -5,6 +5,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Activity, TrendingUp, RefreshCcw, Zap, ArrowUpRight, ArrowDownRight, Layers, ShieldAlert, Loader2
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -275,17 +282,21 @@ export default function PositionsPage() {
         <div className="flex items-center gap-3">
           {/* Broker Selector if multiple */}
           {brokers.length > 1 && (
-            <select
-              value={activeBrokerId || ""}
-              onChange={(e) => setSelectedBroker(e.target.value)}
-              className="bg-card border border-border text-foreground text-xs rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-primary"
+            <Select
+              value={activeBrokerId || undefined}
+              onValueChange={(v) => setSelectedBroker(v)}
             >
-              {(brokers as any[]).map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.broker} ({b.clientId})
-                </option>
-              ))}
-            </select>
+              <SelectTrigger className="h-9 w-auto min-w-[160px] bg-card text-xs font-medium">
+                <SelectValue placeholder="Select broker" />
+              </SelectTrigger>
+              <SelectContent>
+                {(brokers as any[]).map((b) => (
+                  <SelectItem key={b.id} value={b.id}>
+                    {b.broker} ({b.clientId})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           )}
 
           <Button

@@ -3,6 +3,14 @@
 import React from "react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { StrategyFormState, getLotSize } from "../types";
@@ -425,15 +433,16 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
               </p>
             </div>
             <div>
-              <label className="text-xs sm:text-sm font-semibold text-foreground mb-2 block">Product Type</label>
-              <select
-                value={form.product}
-                onChange={(e) => set("product", e.target.value)}
-                className="flex h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 font-semibold"
-              >
-                <option value="MIS">MIS (Intraday)</option>
-                <option value="NRML">NRML (Overnight)</option>
-              </select>
+              <Label className="text-xs sm:text-sm font-semibold text-foreground mb-2 block">Product Type</Label>
+              <Select value={form.product} onValueChange={(v) => set("product", v)}>
+                <SelectTrigger className="h-10 bg-background text-xs font-semibold">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="MIS">MIS (Intraday)</SelectItem>
+                  <SelectItem value="NRML">NRML (Overnight)</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
         </>

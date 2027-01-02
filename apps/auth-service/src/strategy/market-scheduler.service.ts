@@ -13,6 +13,7 @@ import { buildDailySummary, readSignalRows } from './daily-summary';
 import { getIstDateStr } from './emavwap-signals';
 import { istDayStart } from './position-recovery';
 import { SubscriptionService } from '../subscription/subscription.service';
+import { DEFAULT_SQUARE_OFF_HHMM, MAX_INTRADAY_SQUARE_OFF_HHMM, formatHhmm, parseSquareOffHhmm } from './square-off-time';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -216,11 +217,14 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    // ── 3:05 PM – 3:25 PM IST Mandatory Safety Square-Off Window (Runs once per minute) ───
-    if (hhmm >= 15 * 60 + 5 && hhmm <= 15 * 60 + 25) {
+    // ── 14:30 – 15:25 IST Intraday Square-Off & Safety Net Window (Runs once per minute) ───
+    // Each strategy respects its own squareOffTime (default 15:05, max 15:15); the global broker
+    // flattener waits if any active strategy on that account has a later squareOffTime (up to 15:15),
+    // and enforces a hard sweep from 15:16 onward so Zerodha's 15:20 MIS RMS never triggers.
+    if (hhmm >= 14 * 60 + 30 && hhmm <= 15 * 60 + 25) {
       if (this.lastEodMinute !== hhmm) {
         this.lastEodMinute = hhmm;
-        await this.enforceEodSquareOff();
+        await this.enforceEodSquareOff(hhmm);
       }
     }
 
@@ -480,15 +484,32 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
 
   // ── Auto-stop all running strategies at market close ─────────────────────────
 
-  private async enforceEodSquareOff() {
+  private async enforceEodSquareOff(hhmm: number) {
     try {
-      // 1. Enforce squareOff on all active running strategy engines
+      // 1. Enforce squareOff on active running strategy engines whose squareOffTime has arrived
       const strategies = await this.prisma.strategy.findMany({
         where: { isActive: true } as any,
       });
 
+      const pendingAccounts = new Set<string>();
+      const squaredOffAccounts = new Set<string>();
+
       for (const strategy of strategies) {
         if (strategy.type === 'STOCK_IRON_CONDOR') continue; // Positional NRML condors hold overnight; T-5/SL/TP handled by engine.
+        let cfg: Record<string, any> = {};
+        try {
+          cfg = JSON.parse(strategy.config || '{}');
+        } catch { /* ignore malformed */ }
+        const strategySqOff = parseSquareOffHhmm(cfg);
+
+        if (hhmm < strategySqOff) {
+          if (strategy.brokerAccountId && hhmm <= MAX_INTRADAY_SQUARE_OFF_HHMM) {
+            pendingAccounts.add(strategy.brokerAccountId);
+          }
+          continue;
+        }
+
+        if (strategy.brokerAccountId) squaredOffAccounts.add(strategy.brokerAccountId);
         const engine = this.getEngine(strategy.type as string);
         if (!engine) continue;
         if (!engine.isRunning(strategy.id)) continue;
@@ -496,8 +517,13 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
         try {
           if ((engine as any).squareOff) {
             const state = (engine as any).getState ? (engine as any).getState(strategy.id) : null;
-            if (state && (state.entryTriggered || state.stateType === 'ACTIVE_POSITION')) {
-              this.logger.warn(`⏰ Scheduler enforcing 3:05 PM EOD Square Off for "${strategy.name}"...`);
+            const hasOpen =
+              state &&
+              (state.entryTriggered ||
+                state.stateType === 'ACTIVE_POSITION' ||
+                (Array.isArray(state.positions) && state.positions.length > 0));
+            if (hasOpen) {
+              this.logger.warn(`⏰ Scheduler enforcing ${formatHhmm(strategySqOff)} IST EOD Square Off for "${strategy.name}"...`);
               await (engine as any).squareOff(strategy.id);
             }
           }
@@ -507,12 +533,15 @@ export class MarketSchedulerService implements OnModuleInit, OnModuleDestroy {
       }
 
       // 2. Broker safety net via the OrderGateway: cancel stray algo orders and flatten any
-      //    algo MIS position still open (MARKET, market_protection -1, retried, alerts on failure).
+      //    algo MIS position still open once all active strategies on that account have reached
+      //    their squareOffTime (or unconditionally from 15:16 onward as a hard MIS backstop).
       const activeAccounts = await this.prisma.brokerAccount.findMany({
         where: { isActive: true, accessToken: { not: null } },
       });
 
       for (const account of activeAccounts) {
+        if (pendingAccounts.has(account.id) && hhmm <= MAX_INTRADAY_SQUARE_OFF_HHMM) continue;
+        if (hhmm < DEFAULT_SQUARE_OFF_HHMM && !squaredOffAccounts.has(account.id)) continue;
         try {
           const res = await this.flattener.flattenAlgoPositions(account, 'EOD SQUARE-OFF');
           if (res.cancelled || res.closed.length || res.failed.length) {

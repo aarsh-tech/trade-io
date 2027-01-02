@@ -88,6 +88,7 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
       allowLongs: trend || (!fade && !oi && form.sipAllowLongs === true),
       leverage: Number(form.sipLeverage || 4),
       entryCutoffTime: form.sipEntryCutoffTime || "15:00",
+      squareOffTime: form.squareOffTime || "15:05",
     };
   } else if (form.type === "BREAKOUT_15MIN") {
     config = {
@@ -110,6 +111,8 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
       useStructuralCandleSl: form.b15UseStructuralCandleSl,
       maxOpeningRangePts: Number(form.b15MaxOpeningRangePts || 300),
       primeWindowEndTime: form.b15PrimeWindowEndTime || "15:00",
+      entryCutoffTime: form.b15PrimeWindowEndTime || "15:00",
+      squareOffTime: form.squareOffTime || "15:05",
       enableRsiFilter: form.b15EnableRsiFilter,
       breakevenTriggerR: Number(form.b15BreakevenTriggerR || 1.2),
       enableTrapReversal: form.b15EnableTrapReversal,
@@ -170,6 +173,7 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
       middayDeadZoneEnd: form.b15MiddayDeadZoneEnd || "13:15",
       startTime: form.scalperStartTime || "09:45",
       entryCutoffTime: form.scalperEntryCutoffTime || "13:45",
+      squareOffTime: form.squareOffTime || "15:05",
     };
   } else if (form.type === "STOCK_IRON_CONDOR") {
     config = {
@@ -244,6 +248,7 @@ export function buildStrategyConfig(form: StrategyFormState): Record<string, any
       minVolumeZ: form.volumeStrictness === "STRICT" ? 2 : form.volumeStrictness === "RELAXED" ? 1 : 1.5,
       minRvolFloor: 1.5,
       profitFloorBufferRs: Number(form.profitFloorBufferRs || 100),
+      squareOffTime: form.squareOffTime || "15:05",
       ...(optionMode && {
         minPremium: Number(form.minPremium),
         maxPremium: Number(form.maxPremium),

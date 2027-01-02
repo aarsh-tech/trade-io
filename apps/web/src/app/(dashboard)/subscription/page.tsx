@@ -5,6 +5,8 @@ import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
 import { subscriptionApi } from "@/lib/api";
 import { useAuthStore, type UserEntitlement } from "@/store";
 import { openRiskDisclosure } from "@/components/shared/risk-disclosure-modal";
@@ -146,41 +148,53 @@ export default function SubscriptionPage() {
           </div>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <div className="rounded-lg border border-border bg-card p-3">
-              <p className="text-muted-foreground font-medium">Live Execution Slots</p>
-              <p className="text-base font-semibold mt-1">
-                {entitlement?.maxLiveStrategies === -1
-                  ? `${usage.liveStrategiesUsed} / Unlimited`
-                  : `${usage.liveStrategiesUsed} / ${entitlement?.maxLiveStrategies ?? 0}`}
-              </p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                {entitlement?.allowLiveTrading ? "Live broker orders enabled" : "Paper trading mode only"}
-              </p>
+          {loading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="rounded-lg border border-border bg-card p-3 space-y-2">
+                  <Skeleton className="h-3.5 w-28" />
+                  <Skeleton className="h-5 w-24" />
+                  <Skeleton className="h-3 w-40" />
+                </div>
+              ))}
             </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="rounded-lg border border-border bg-card p-3">
+                <p className="text-muted-foreground font-medium">Live Execution Slots</p>
+                <p className="text-base font-semibold mt-1 tabular-nums">
+                  {entitlement?.maxLiveStrategies === -1
+                    ? `${usage.liveStrategiesUsed} / Unlimited`
+                    : `${usage.liveStrategiesUsed} / ${entitlement?.maxLiveStrategies ?? 0}`}
+                </p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {entitlement?.allowLiveTrading ? "Live broker orders enabled" : "Paper trading mode only"}
+                </p>
+              </div>
 
-            <div className="rounded-lg border border-border bg-card p-3">
-              <p className="text-muted-foreground font-medium">Allowed Live Strategies</p>
-              <p className="text-sm font-semibold mt-1 leading-snug">
-                {entitlement?.isOwnerBypass || entitlement?.plan === "UNLIMITED" || !entitlement?.allowedStrategies?.length
-                  ? "All Supported Strategies"
-                  : entitlement.allowedStrategies.map((s) => STRATEGY_LABELS[s] || s).join(", ")}
-              </p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                Paper trading remains enabled for testing
-              </p>
-            </div>
+              <div className="rounded-lg border border-border bg-card p-3">
+                <p className="text-muted-foreground font-medium">Allowed Live Strategies</p>
+                <p className="text-sm font-semibold mt-1 leading-snug">
+                  {entitlement?.isOwnerBypass || entitlement?.plan === "UNLIMITED" || !entitlement?.allowedStrategies?.length
+                    ? "All Supported Strategies"
+                    : entitlement.allowedStrategies.map((s) => STRATEGY_LABELS[s] || s).join(", ")}
+                </p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Paper trading remains enabled for testing
+                </p>
+              </div>
 
-            <div className="rounded-lg border border-border bg-card p-3">
-              <p className="text-muted-foreground font-medium">Market Scanners &amp; Radar</p>
-              <p className="text-base font-semibold mt-1">
-                {entitlement?.allowScanners ? "Unlocked" : "Locked on Current Plan"}
-              </p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                OHL, In-Play Radar, OI Build-up, Order Blocks, Swing VCP
-              </p>
+              <div className="rounded-lg border border-border bg-card p-3">
+                <p className="text-muted-foreground font-medium">Market Scanners &amp; Radar</p>
+                <p className="text-base font-semibold mt-1">
+                  {entitlement?.allowScanners ? "Unlocked" : "Locked on Current Plan"}
+                </p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  OHL, In-Play Radar, OI Build-up, Order Blocks, Swing VCP
+                </p>
+              </div>
             </div>
-          </div>
+          )}
         </CardContent>
       </Card>
 
@@ -242,7 +256,24 @@ export default function SubscriptionPage() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-          {plans.map((p) => {
+          {loading ? (
+            [1, 2, 3, 4, 5].map((i) => (
+              <Card key={i} className="border-border">
+                <CardHeader className="pb-3 space-y-2">
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="h-7 w-20" />
+                  <Skeleton className="h-8 w-full" />
+                </CardHeader>
+                <CardContent className="space-y-2.5">
+                  <Skeleton className="h-3.5 w-full" />
+                  <Skeleton className="h-3.5 w-5/6" />
+                  <Skeleton className="h-3.5 w-4/5" />
+                  <Separator className="my-2" />
+                  <Skeleton className="h-4 w-24" />
+                </CardContent>
+              </Card>
+            ))
+          ) : plans.map((p) => {
             const isCurrent = entitlement?.plan === p.plan;
             return (
               <Card
@@ -285,10 +316,12 @@ export default function SubscriptionPage() {
                       </li>
                     ))}
                   </ul>
-                  <div className="pt-2 border-t border-border/60 text-[11px] font-medium text-muted-foreground">
-                    {isCurrent
-                      ? "Current active plan"
-                      : "Contact admin to activate or switch plan"}
+                  <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2 text-[11px] font-medium">
+                    {isCurrent ? (
+                      <Badge variant="running" dot>Active Plan</Badge>
+                    ) : (
+                      <span className="text-muted-foreground">Contact admin to activate</span>
+                    )}
                   </div>
                 </CardContent>
               </Card>

@@ -2,6 +2,15 @@
 
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Shield, Target, Zap, TrendingUp, Info, Activity, Timer } from "lucide-react";
 import { StrategyFormState } from "../types";
 import { NumberField } from "../../_components/form-ui";
@@ -256,39 +265,46 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                     </p>
                   </div>
                 </div>
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.b15EnableEmaVwapTrailing ?? true}
-                  onChange={(e) => set("b15EnableEmaVwapTrailing", e.target.checked)}
-                  className="h-4 w-4 rounded border-profit text-profit focus:ring-profit cursor-pointer shrink-0 ml-3"
+                  onCheckedChange={(val) => set("b15EnableEmaVwapTrailing", !!val)}
+                  className="shrink-0 ml-3 border-profit data-[state=checked]:bg-profit data-[state=checked]:border-profit"
                 />
               </label>
 
               {(form.b15EnableEmaVwapTrailing ?? true) && (
                 <div className="grid grid-cols-2 gap-3 pt-2 border-t border-profit/30">
                   <div>
-                    <label className="text-xs font-semibold block mb-1 text-foreground">Trailing EMA Period</label>
-                    <select
+                    <Label className="text-xs font-semibold block mb-1 text-foreground">Trailing EMA Period</Label>
+                    <Select
                       value={form.b15TrailingEmaPeriod || "15"}
-                      onChange={(e) => set("b15TrailingEmaPeriod", e.target.value)}
-                      className="flex h-9 w-full rounded-lg border border-border bg-background px-3 py-1 text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-profit/30"
+                      onValueChange={(v) => set("b15TrailingEmaPeriod", v)}
                     >
-                      <option value="9">9 EMA (Fast Dynamic Trailing)</option>
-                      <option value="15">15 EMA (Smooth Trend Rider — Chart Match)</option>
-                      <option value="21">21 EMA (Macro Trend Baseline)</option>
-                    </select>
+                      <SelectTrigger className="h-9 bg-background text-xs font-semibold">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="9">9 EMA (Fast Dynamic Trailing)</SelectItem>
+                        <SelectItem value="15">15 EMA (Smooth Trend Rider — Chart Match)</SelectItem>
+                        <SelectItem value="21">21 EMA (Macro Trend Baseline)</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                   <div>
-                    <label className="text-xs font-semibold block mb-1 text-foreground">Trailing Baseline</label>
-                    <select
+                    <Label className="text-xs font-semibold block mb-1 text-foreground">Trailing Baseline</Label>
+                    <Select
                       value={form.b15TrailingVwapSource || "both"}
-                      onChange={(e) => set("b15TrailingVwapSource", e.target.value)}
-                      className="flex h-9 w-full rounded-lg border border-border bg-background px-3 py-1 text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-profit/30"
+                      onValueChange={(v) => set("b15TrailingVwapSource", v)}
                     >
-                      <option value="both">Both (Max of EMA &amp; VWAP for Longs)</option>
-                      <option value="ema">EMA Only</option>
-                      <option value="vwap">VWAP Only</option>
-                    </select>
+                      <SelectTrigger className="h-9 bg-background text-xs font-semibold">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="both">Both (Max of EMA &amp; VWAP for Longs)</SelectItem>
+                        <SelectItem value="ema">EMA Only</SelectItem>
+                        <SelectItem value="vwap">VWAP Only</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
               )}

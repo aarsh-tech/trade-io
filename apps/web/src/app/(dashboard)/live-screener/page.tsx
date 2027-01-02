@@ -8,6 +8,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { useMarketData } from '@/hooks/use-market-data';
 import { pressable } from '@/lib/a11y';
 import { marketApi } from '@/lib/api';
@@ -1194,17 +1201,22 @@ export default function LiveOhlScreenerPage() {
             <div className="flex items-center gap-3">
               <div className="flex items-center gap-1.5">
                 <span>Per page:</span>
-                <select
-                  value={pageSize}
-                  onChange={(e) => {
-                    setPageSize(Number(e.target.value));
+                <Select
+                  value={String(pageSize)}
+                  onValueChange={(v) => {
+                    setPageSize(Number(v));
                     setPage(1);
                   }}
-                  className="bg-card border border-border rounded px-2 py-1 text-xs text-foreground">
-                  <option value={25}>25</option>
-                  <option value={50}>50</option>
-                  <option value={100}>100</option>
-                </select>
+                >
+                  <SelectTrigger className="h-7 w-[68px] bg-card text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent side="top">
+                    <SelectItem value="25">25</SelectItem>
+                    <SelectItem value="50">50</SelectItem>
+                    <SelectItem value="100">100</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               <div className="flex items-center gap-1">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,7 @@ const LAST = STEPS.length - 1;
 
 /** Which step a validator message belongs to, so it can be shown and fixed where it originates. */
 function stepOfError(message: string): number {
-  return /^(Lots|Quantity|Symbol|Product|Max lots|EMA period|Fast EMA|Slow EMA|RSI period|Start time|End time|Entry cutoff|Prime window|symbol is required|Min .*premium|Max premium)/i.test(
+  return /^(Lots|Quantity|Symbol|Product|Max lots|EMA period|Fast EMA|Slow EMA|RSI period|symbol is required|Min .*premium|Max premium)/i.test(
     message,
   )
     ? 1
@@ -66,7 +66,7 @@ export function StrategyWizard({
   const [step, setStep] = useState(0);
   const [maxStep, setMaxStep] = useState(isEdit ? LAST : 0);
   const [liveAck, setLiveAck] = useState(false);
-  const baseline = useRef(JSON.stringify(initialForm));
+  const [baseline, setBaseline] = useState(() => JSON.stringify(initialForm));
 
   const set = useCallback((k: keyof StrategyFormState, v: any) => setForm((f) => ({ ...f, [k]: v })), []);
 
@@ -74,11 +74,11 @@ export function StrategyWizard({
   useEffect(() => {
     if (isEdit || form.brokerAccountId || brokers.length === 0) return;
     const pick = brokers.find((b) => b.isActive) ?? brokers[0];
-    baseline.current = JSON.stringify({ ...JSON.parse(baseline.current), brokerAccountId: pick.id });
+    setBaseline((prev) => JSON.stringify({ ...JSON.parse(prev), brokerAccountId: pick.id }));
     setForm((f) => ({ ...f, brokerAccountId: pick.id }));
   }, [brokers, isEdit, form.brokerAccountId]);
 
-  const dirty = JSON.stringify(form) !== baseline.current;
+  const dirty = JSON.stringify(form) !== baseline;
 
   // Warn before a full page unload with unsaved work.
   useEffect(() => {
@@ -152,7 +152,7 @@ export function StrategyWizard({
   const submit = async () => {
     if (reason || submitting) return;
     const ok = await onSubmit(form);
-    if (ok) baseline.current = JSON.stringify(form);
+    if (ok) setBaseline(JSON.stringify(form));
   };
 
   // Enter in a text/number field moves to the next step (never submits on the last step).

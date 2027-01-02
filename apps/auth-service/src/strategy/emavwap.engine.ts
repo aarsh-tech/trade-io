@@ -13,6 +13,7 @@ import { OrderGateway } from '../order-gateway/order-gateway.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { getCompletedBrokerExitDetails, getLiveBrokerPosition, isSafeToExit, normalizeSymbol, safeCancelPendingOrders } from './broker-position-guard';
 import { EmaVwapCrossoverConfig } from './dto/strategy.dto';
+import { formatHhmm, parseSquareOffHhmm } from './square-off-time';
 import { countTodaysTradesForEntry, findOpenPosition, PositionUnknownError, protectionNotice, recoverTodaysTrades } from './position-recovery';
 import { logSignal } from './signal-logger';
 import { getSurveillanceList, lastSurveillanceError, SurveillanceList } from './nse-surveillance';
@@ -998,12 +999,13 @@ export class EmaVwapCrossoverEngine {
             }
           }
 
-          // 4. 3:05 PM EOD Mandatory Square Off (Intraday RMS Safe Exit)
+          // 4. EOD Mandatory Square Off (per-strategy squareOffTime, default 15:05, max 15:15 IST)
           const candleHhmm = getIstHhmm(currentCandle.date);
-          if (candleHhmm >= 15 * 60 + 5) {
+          const sqOffHhmm = parseSquareOffHhmm(state.config);
+          if (candleHhmm >= sqOffHhmm) {
             const exitPrice = currentCandle.close;
             const finalPnl = (isLong ? (exitPrice - state.entryPrice!) : (state.entryPrice! - exitPrice)) * state.config.qty;
-            this.log(state, `⏰ (Catch-up) 3:05 PM EOD Cutoff reached on ${this.formatTime(currentCandle.date)}! Position squared off at ₹${exitPrice.toFixed(2)} | Final Realized P&L: ₹${finalPnl.toFixed(2)}`);
+            this.log(state, `⏰ (Catch-up) ${formatHhmm(sqOffHhmm)} IST EOD Cutoff reached on ${this.formatTime(currentCandle.date)}! Position squared off at ₹${exitPrice.toFixed(2)} | Final Realized P&L: ₹${finalPnl.toFixed(2)}`);
             await this.exitPositionHistorical(state, exitPrice, currentCandle.date);
             continue;
           }
@@ -1803,17 +1805,18 @@ export class EmaVwapCrossoverEngine {
       }
     }
     // Setups may trigger at ANY time of the session. The only limits: an optional user-set entryCutoffTime, and a hard
-    // technical stop at 15:00 IST because every position is force-squared-off at 15:05 (an entry after 15:00 could only pay costs).
+    // technical stop capped before the strategy's square-off time (default 15:00 IST for 15:05 square-off).
     if (!triggerTime) {
       const nowHhmm = getIstHhmm(new Date());
-      let cutoffHhmm = 15 * 60;
+      const sqOff = parseSquareOffHhmm(config);
+      let cutoffHhmm = Math.min(15 * 60, sqOff);
       const userCutoff = (config as any).entryCutoffTime;
       if (userCutoff) {
         const [cH, cM] = String(userCutoff).split(':').map((v: string) => parseInt(v, 10));
-        if (Number.isFinite(cH)) cutoffHhmm = Math.min(cutoffHhmm, cH * 60 + (Number.isFinite(cM) ? cM : 0));
+        if (Number.isFinite(cH)) cutoffHhmm = Math.min(sqOff, cH * 60 + (Number.isFinite(cM) ? cM : 0));
       }
       if (nowHhmm >= cutoffHhmm) {
-        this.log(state, `⏱ Entry window closed (${Math.floor(cutoffHhmm / 60)}:${String(cutoffHhmm % 60).padStart(2, '0')} IST). Skipping ${side} signal.`);
+        this.log(state, `⏱ Entry window closed (${formatHhmm(cutoffHhmm)} IST). Skipping ${side} signal.`);
         return;
       }
     }
@@ -2445,14 +2448,15 @@ export class EmaVwapCrossoverEngine {
       state.currentPnlPct = pnlPct;
       state.peakPnlRs = Math.max(state.peakPnlRs || 0, pnlRs);
 
-      // ── 1. 3:05 PM IST Mandatory EOD Cutoff (Exits safely before Zerodha 3:12 PM RMS) ──
+      // ── 1. Mandatory EOD Cutoff (per-strategy squareOffTime, default 15:05, max 15:15 IST) ──
       // Only the listener's own flag is set here: exitPosition() takes state.isExiting itself and ignores the call
       // when it is already set, which would leave the position open with the lock stuck.
       const currentHhmm = getIstHhmm(new Date());
-      if (currentHhmm >= 15 * 60 + 5 && state.entryTriggered) {
+      const sqOffHhmm = parseSquareOffHhmm(state.config);
+      if (currentHhmm >= sqOffHhmm && state.entryTriggered) {
         if (isExiting || state.isExiting) return;
         isExiting = true;
-        this.log(state, `⏰ 3:05 PM Intraday EOD Cutoff reached! Auto-squaring off position (Current P&L: ₹${pnlRs.toFixed(2)}) to avoid Zerodha RMS penalty charges...`);
+        this.log(state, `⏰ ${formatHhmm(sqOffHhmm)} IST Intraday EOD Cutoff reached! Auto-squaring off position (Current P&L: ₹${pnlRs.toFixed(2)}) to avoid Zerodha RMS penalty charges...`);
         this.stopRealtimeMonitor(state);
         await this.exitPosition(state, client, currentPrice, 'FORCE_CLOSE');
         await this.persistLogs(state);
@@ -2827,7 +2831,7 @@ export class EmaVwapCrossoverEngine {
     if (!raw) return null;
     const [h, m] = String(raw).split(':').map((x) => parseInt(x, 10));
     if (!Number.isFinite(h)) return null;
-    return Math.min(15 * 60, h * 60 + (Number.isFinite(m) ? m : 0));
+    return Math.min(parseSquareOffHhmm(config), h * 60 + (Number.isFinite(m) ? m : 0));
   }
 
   /** Loads today's NSE ASM/GSM surveillance list once per day (500ms budget; non-fatal on failure). */
@@ -3673,9 +3677,10 @@ export class EmaVwapCrossoverEngine {
       }
     }
 
-    // ── 1. 3:05 PM Mandatory EOD Cutoff ──────────────────────────────────────
+    // ── 1. Mandatory EOD Cutoff (per-strategy squareOffTime, default 15:05, max 15:15 IST) ──
     const currentHhmm = getIstHhmm(new Date());
-    if (currentHhmm >= 15 * 60 + 5 && state.entryTriggered) {
+    const sqOffHhmm = parseSquareOffHhmm(state.config);
+    if (currentHhmm >= sqOffHhmm && state.entryTriggered) {
       let exitPrice = state.currentLtp || state.entryPrice || 0;
       try {
         const ltpData = await kite.getLTP([key]);
@@ -3686,7 +3691,7 @@ export class EmaVwapCrossoverEngine {
       const activeQty = state.executedQty || state.config.qty;
       const finalPnl = (isLong ? (exitPrice - state.entryPrice!) : (state.entryPrice! - exitPrice)) * activeQty;
 
-      this.log(state, `⏰ 3:05 PM Mandatory Intraday EOD Cutoff reached! Auto-squaring off position (Current P&L: ₹${finalPnl.toFixed(2)}) to avoid Zerodha RMS charges...`);
+      this.log(state, `⏰ ${formatHhmm(sqOffHhmm)} IST Mandatory Intraday EOD Cutoff reached! Auto-squaring off position (Current P&L: ₹${finalPnl.toFixed(2)}) to avoid Zerodha RMS charges...`);
       this.stopRealtimeMonitor(state);
       await this.exitPosition(state, client, exitPrice, 'FORCE_CLOSE');
       await this.persistLogs(state);

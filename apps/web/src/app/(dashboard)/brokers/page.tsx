@@ -4,8 +4,20 @@ import { useEffect, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
+import * as z from "zod";
 import { Plug, Plus, X, CheckCircle2, RefreshCcw, Trash2, Server, Copy, Check, ExternalLink } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -19,15 +31,29 @@ const BROKERS_CONFIG = [
   { key: "ZERODHA", name: "Zerodha", logo: "Z", color: "hsl(var(--primary))", desc: "Kite Connect API" },
 ];
 
+const brokerConnectSchema = z.object({
+  clientId: z.string().trim().min(2, "Client ID is required"),
+  apiKey: z.string().trim().min(4, "API Key is required"),
+  apiSecret: z.string().trim().min(4, "API Secret is required"),
+  password: z.string().optional(),
+  totpSecret: z.string().optional(),
+});
+
+type BrokerConnectValues = z.infer<typeof brokerConnectSchema>;
+
 export default function BrokersPage() {
   const { brokers, isLoading, connect, isConnecting, disconnect } = useBrokers();
   const [showModal, setShowModal] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [selectedBroker, setSelectedBroker] = useState<typeof BROKERS_CONFIG[0] | null>(null);
-  const [form, setForm] = useState({ apiKey: "", apiSecret: "", clientId: "", password: "", totpSecret: "" });
   const [serverStaticIp, setServerStaticIp] = useState("15.135.45.92");
   const [copiedIp, setCopiedIp] = useState(false);
+
+  const brokerForm = useForm<BrokerConnectValues>({
+    resolver: zodResolver(brokerConnectSchema),
+    defaultValues: { apiKey: "", apiSecret: "", clientId: "", password: "", totpSecret: "" },
+  });
 
   useEffect(() => {
     subscriptionApi
@@ -40,23 +66,25 @@ export default function BrokersPage() {
 
   function openConnect(broker: typeof BROKERS_CONFIG[0]) {
     setSelectedBroker(broker);
-    setForm({ apiKey: "", apiSecret: "", clientId: "", password: "", totpSecret: "" });
+    brokerForm.reset({ apiKey: "", apiSecret: "", clientId: "", password: "", totpSecret: "" });
     setShowModal(true);
   }
 
-  async function handleConnect(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleConnect(values: BrokerConnectValues) {
     if (!selectedBroker) return;
 
     try {
       await connect({
         broker: selectedBroker.key as any,
-        ...form,
+        apiKey: values.apiKey,
+        apiSecret: values.apiSecret,
+        clientId: values.clientId,
+        password: values.password ?? "",
+        totpSecret: values.totpSecret ?? "",
       });
       setShowModal(false);
     } catch {
       // toast in hook
-      
     }
   }
 
@@ -85,7 +113,7 @@ export default function BrokersPage() {
       {/* Connected accounts */}
       {isLoading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {[1, 2].map(i => <div key={i} className="h-40 rounded-lg bg-muted animate-pulse" />)}
+          {[1, 2].map((i) => <Skeleton key={i} className="h-40 rounded-lg" />)}
         </div>
       ) : brokers.length > 0 ? (
         <div>
@@ -271,143 +299,197 @@ export default function BrokersPage() {
 
               {/* Content */}
               <div className="p-7">
-                <form onSubmit={handleConnect} className="space-y-5">
-                  <div className="space-y-4 pt-1">
-                    <div>
-                      <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-2 block">Client ID</label>
-                      <Input
-                        className="border-border bg-muted/50 hover:bg-card focus:bg-card h-11 text-foreground placeholder:text-muted-foreground transition-all rounded-lg focus:ring-2 focus:ring-offset-0 focus:border-transparent"
-                        style={{ '--tw-ring-color': selectedBroker.color } as React.CSSProperties}
-                        placeholder="e.g. AB1234"
-                        value={form.clientId}
-                        onChange={(e) => setForm({ ...form, clientId: e.target.value })}
-                        required
+                <Form {...brokerForm}>
+                  <form onSubmit={brokerForm.handleSubmit(handleConnect)} className="space-y-5">
+                    <div className="space-y-4 pt-1">
+                      <FormField
+                        control={brokerForm.control}
+                        name="clientId"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                              Client ID
+                            </FormLabel>
+                            <FormControl>
+                              <Input
+                                className="border-border bg-muted/50 hover:bg-card focus:bg-card h-11 text-foreground placeholder:text-muted-foreground rounded-lg"
+                                placeholder="e.g. AB1234"
+                                {...field}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
                       />
-                    </div>
-                    <div>
-                      <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-2 block">API Key</label>
-                      <Input
-                        className="border-border bg-muted/50 hover:bg-card focus:bg-card h-11 text-foreground placeholder:text-muted-foreground transition-all rounded-lg focus:ring-2 focus:ring-offset-0 focus:border-transparent"
-                        style={{ '--tw-ring-color': selectedBroker.color } as React.CSSProperties}
-                        placeholder="Your App API Key"
-                        value={form.apiKey}
-                        onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
-                        required
+
+                      <FormField
+                        control={brokerForm.control}
+                        name="apiKey"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                              API Key
+                            </FormLabel>
+                            <FormControl>
+                              <Input
+                                className="border-border bg-muted/50 hover:bg-card focus:bg-card h-11 text-foreground placeholder:text-muted-foreground rounded-lg"
+                                placeholder="Your App API Key"
+                                {...field}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
                       />
-                    </div>
-                    <div>
-                      <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-2 block">API Secret</label>
-                      <Input
-                        className="border-border bg-muted/50 hover:bg-card focus:bg-card h-11 text-foreground placeholder:text-muted-foreground transition-all rounded-lg focus:ring-2 focus:ring-offset-0 focus:border-transparent"
-                        style={{ '--tw-ring-color': selectedBroker.color } as React.CSSProperties}
-                        type="password"
-                        placeholder="••••••••••••••••"
-                        value={form.apiSecret}
-                        onChange={(e) => setForm({ ...form, apiSecret: e.target.value })}
-                        required
+
+                      <FormField
+                        control={brokerForm.control}
+                        name="apiSecret"
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                              API Secret
+                            </FormLabel>
+                            <FormControl>
+                              <Input
+                                type="password"
+                                className="border-border bg-muted/50 hover:bg-card focus:bg-card h-11 text-foreground placeholder:text-muted-foreground rounded-lg"
+                                placeholder="••••••••••••••••"
+                                {...field}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
                       />
-                    </div>
-                    {selectedBroker.key === 'ANGEL' && (
-                      <>
-                        <div>
-                          <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-2 block">Trading Password</label>
-                          <Input
-                            className="border-border bg-muted/50 hover:bg-card focus:bg-card h-11 text-foreground placeholder:text-muted-foreground transition-all rounded-lg focus:ring-2 focus:ring-offset-0 focus:border-transparent"
-                            style={{ '--tw-ring-color': selectedBroker.color } as React.CSSProperties}
-                            type="password"
-                            placeholder="Your Angel Login Password"
-                            value={form.password}
-                            onChange={(e) => setForm({ ...form, password: e.target.value })}
-                            required
+
+                      {selectedBroker.key === "ANGEL" && (
+                        <>
+                          <FormField
+                            control={brokerForm.control}
+                            name="password"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                                  Trading Password
+                                </FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type="password"
+                                    className="border-border bg-muted/50 hover:bg-card focus:bg-card h-11 text-foreground placeholder:text-muted-foreground rounded-lg"
+                                    placeholder="Your Angel Login Password"
+                                    {...field}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
                           />
-                        </div>
-                        <div>
-                          <label className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-2 block">TOTP Secret Key</label>
-                          <Input
-                            className="border-border bg-muted/50 hover:bg-card focus:bg-card h-11 text-foreground placeholder:text-muted-foreground transition-all rounded-lg focus:ring-2 focus:ring-offset-0 focus:border-transparent"
-                            style={{ '--tw-ring-color': selectedBroker.color } as React.CSSProperties}
-                            placeholder="The secret key from QR code"
-                            value={form.totpSecret}
-                            onChange={(e) => setForm({ ...form, totpSecret: e.target.value })}
-                            required
+                          <FormField
+                            control={brokerForm.control}
+                            name="totpSecret"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                                  TOTP Secret Key
+                                </FormLabel>
+                                <FormControl>
+                                  <Input
+                                    className="border-border bg-muted/50 hover:bg-card focus:bg-card h-11 text-foreground placeholder:text-muted-foreground rounded-lg"
+                                    placeholder="The secret key from QR code"
+                                    {...field}
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
                           />
-                        </div>
-                      </>
-                    )}
-                  </div>
-
-                  {selectedBroker.key === 'ZERODHA' && (
-                    <div className="p-3.5 rounded-lg bg-brand-subtle/70 border border-primary/80 text-xs space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-accent-foreground">Kite Developer App Settings:</span>
-                        <a
-                          href="https://developers.kite.trade/apps"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-[11px] font-semibold text-accent-foreground hover:underline inline-flex items-center gap-1"
-                        >
-                          <span>Open Console</span>
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      </div>
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[11px] text-foreground/75 font-medium">
-                          <span>Redirect URL:</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText("https://api.tradeio.site/v1/brokers/callback/zerodha");
-                              toast.success("Copied Redirect URL!");
-                            }}
-                            className="text-accent-foreground hover:underline font-semibold text-[11px] cursor-pointer"
-                          >
-                            Copy
-                          </button>
-                        </div>
-                        <p className="font-mono text-[11px] bg-card p-2 rounded-lg border border-border truncate select-all text-foreground">
-                          https://api.tradeio.site/v1/brokers/callback/zerodha
-                        </p>
-                      </div>
-                      <div className="rounded-lg border border-primary/30 bg-brand-subtle/70 p-3 space-y-1">
-                        <div className="flex items-center justify-between text-[11px] font-semibold text-accent-foreground">
-                          <span>Static IP in Kite Developer Console:</span>
-                          <span className="text-[10px] text-accent-foreground font-medium">Mandatory by Zerodha</span>
-                        </div>
-                        <p className="text-[11.5px] leading-relaxed text-accent-foreground/85">
-                          Zerodha requires each developer app to have a unique IP. Enter your designated / assigned <strong>Static IP</strong> in your Kite Connect App settings.
-                        </p>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex items-start gap-3 p-4 rounded-lg bg-muted/50 border border-border">
-                    <div className="pt-0.5 text-muted-foreground">🔒</div>
-                    <p className="text-[11.5px] leading-relaxed text-foreground/75 font-medium">
-                      Credentials are encrypted with bank-grade AES-256-GCM. We never store them in plain text or share them with third parties.
-                    </p>
-                  </div>
-
-                  <div className="flex gap-3 pt-3">
-                    <Button
-                      variant="outline"
-                      className="flex-1 h-12 rounded-lg border-border text-foreground/75 font-semibold hover:bg-muted/50"
-                      onClick={() => setShowModal(false)}
-                      type="button"
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      className="flex-1 h-12 rounded-lg text-primary-foreground font-semibold transition-all hover:opacity-90 shadow-md"
-                      style={{ backgroundColor: selectedBroker.color }}
-                      disabled={isConnecting}
-                      type="submit"
-                    >
-                      {isConnecting ? "Connecting..." : (
-                        <><CheckCircle2 className="h-5 w-5 mr-2" /> Connect Account</>
+                        </>
                       )}
-                    </Button>
-                  </div>
-                </form>
+                    </div>
+
+                    {selectedBroker.key === "ZERODHA" && (
+                      <div className="p-3.5 rounded-lg bg-brand-subtle/70 border border-primary/80 text-xs space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-accent-foreground">Kite Developer App Settings:</span>
+                          <a
+                            href="https://developers.kite.trade/apps"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[11px] font-semibold text-accent-foreground hover:underline inline-flex items-center gap-1"
+                          >
+                            <span>Open Console</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-foreground/75 font-medium">
+                            <span>Redirect URL:</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText("https://api.tradeio.site/v1/brokers/callback/zerodha");
+                                toast.success("Copied Redirect URL!");
+                              }}
+                              className="text-accent-foreground hover:underline font-semibold text-[11px] cursor-pointer"
+                            >
+                              Copy
+                            </button>
+                          </div>
+                          <p className="font-mono text-[11px] bg-card p-2 rounded-lg border border-border truncate select-all text-foreground">
+                            https://api.tradeio.site/v1/brokers/callback/zerodha
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-primary/30 bg-card/70 p-2.5 space-y-1">
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-accent-foreground">
+                            <span>Primary Static IP:</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText(serverStaticIp);
+                                toast.success("Copied Static IP!");
+                              }}
+                              className="text-accent-foreground hover:underline font-semibold cursor-pointer"
+                            >
+                              Copy {serverStaticIp}
+                            </button>
+                          </div>
+                          <p className="text-[11px] leading-relaxed text-muted-foreground">
+                            Whitelist <strong className="font-mono text-foreground">{serverStaticIp}</strong> in your Kite Connect App settings.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-start gap-3 p-4 rounded-lg bg-muted/50 border border-border">
+                      <div className="pt-0.5 text-muted-foreground">🔒</div>
+                      <p className="text-[11.5px] leading-relaxed text-foreground/75 font-medium">
+                        Credentials are encrypted with bank-grade AES-256-GCM. We never store them in plain text or share them with third parties.
+                      </p>
+                    </div>
+
+                    <div className="flex gap-3 pt-3">
+                      <Button
+                        variant="outline"
+                        className="flex-1 h-12 rounded-lg border-border text-foreground/75 font-semibold hover:bg-muted/50"
+                        onClick={() => setShowModal(false)}
+                        type="button"
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        className="flex-1 h-12 rounded-lg text-primary-foreground font-semibold transition-all hover:opacity-90 shadow-md"
+                        style={{ backgroundColor: selectedBroker.color }}
+                        disabled={isConnecting}
+                        type="submit"
+                      >
+                        {isConnecting ? "Connecting..." : (
+                          <><CheckCircle2 className="h-5 w-5 mr-2" /> Connect Account</>
+                        )}
+                      </Button>
+                    </div>
+                  </form>
+                </Form>
               </div>
             </>
           )}
