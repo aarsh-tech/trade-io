@@ -171,7 +171,7 @@ export class SubscriptionService {
 
     if (!isPaperTrade && (!entitlement.allowLiveTrading || entitlement.maxLiveStrategies === 0)) {
       throw new ForbiddenException(
-        `Live strategy creation requires an active Single Strategy (₹1,199/mo), Pro, or Elite plan (current: ${entitlement.planName}). Switch to Paper Mode or upgrade your subscription.`,
+        `Live strategy creation requires an active Single Strategy (₹1,500/mo), Pro, or Elite plan (current: ${entitlement.planName}).`,
       );
     }
 
@@ -226,7 +226,7 @@ export class SubscriptionService {
 
     if (!entitlement.allowLiveTrading || entitlement.maxLiveStrategies === 0) {
       throw new ForbiddenException(
-        `Live automated execution is locked on ${entitlement.planName}. Upgrade to Single Strategy (₹1,199/mo incl. Static IP) or Pro to trade live.`,
+        `Live automated execution is locked on ${entitlement.planName}. Activate Single Strategy (₹1,500/mo incl. Static IP) or higher to trade live.`,
       );
     }
 
@@ -296,7 +296,7 @@ export class SubscriptionService {
     });
     if (!user) throw new NotFoundException('User not found');
 
-    const def = PLAN_BY_ID.get(dto.plan) ?? PLAN_BY_ID.get(SubscriptionPlan.PAPER)!;
+    const def = PLAN_BY_ID.get(dto.plan) ?? PLAN_BY_ID.get(SubscriptionPlan.SINGLE_STRATEGY)!;
     const billingCycle = dto.billingCycle ?? user.billingCycle ?? BillingCycle.MONTHLY;
     const now = new Date();
 

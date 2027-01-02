@@ -29,24 +29,23 @@ test('maskProxyUrl hides credentials while preserving protocol, host, and port',
   assert.equal(relay.maskProxyUrl(null), null);
 });
 
-test('Live plans include Quarterly & Annual pricing and Static IP inclusion', () => {
+test('Public plans start at minimum Rs 1500/mo with Quarterly & Annual pricing and Static IP inclusion (no FREE/PAPER)', () => {
   const publicPlans = plans.SUBSCRIPTION_PLANS.filter((p) => !p.hiddenFromPublic);
+  assert.equal(publicPlans.length, 3);
+  assert.equal(publicPlans.some((p) => p.plan === 'FREE' || p.plan === 'PAPER'), false);
+
+  for (const p of publicPlans) {
+    assert.ok(p.priceMonthlyInr >= 1500, `${p.plan} must be >= 1500/mo`);
+    assert.equal(p.includesStaticIp, true);
+    assert.ok(p.priceQuarterlyInr < p.priceMonthlyInr * 3);
+    assert.ok(p.priceAnnualInr < p.priceMonthlyInr * 12);
+  }
+
   const single = publicPlans.find((p) => p.plan === 'SINGLE_STRATEGY');
-  const paper = publicPlans.find((p) => p.plan === 'PAPER');
-
   assert.ok(single);
-  assert.equal(single.includesStaticIp, true);
-  assert.equal(single.priceMonthlyInr, 1199);
-  assert.equal(single.priceQuarterlyInr, 3299);
-  assert.equal(single.priceAnnualInr, 11999);
-  assert.ok(single.priceQuarterlyInr < single.priceMonthlyInr * 3);
-  assert.ok(single.priceAnnualInr < single.priceMonthlyInr * 12);
-
-  assert.ok(paper);
-  assert.equal(paper.includesStaticIp, false);
-  assert.equal(paper.priceMonthlyInr, 499);
-  assert.ok(paper.priceQuarterlyInr < paper.priceMonthlyInr * 3);
-  assert.ok(paper.priceAnnualInr < paper.priceMonthlyInr * 12);
+  assert.equal(single.priceMonthlyInr, 1500);
+  assert.equal(single.priceQuarterlyInr, 4099);
+  assert.equal(single.priceAnnualInr, 14999);
 });
 
 test('resolveEffectiveEntitlement computes Static IP readiness per user role and mode', () => {

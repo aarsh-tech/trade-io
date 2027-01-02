@@ -61,8 +61,8 @@ model User {
   updatedAt    DateTime @updatedAt
 
   // Subscription & Per-Strategy Entitlements
-  subscriptionPlan       SubscriptionPlan   @default(PAPER)
-  subscriptionStatus     SubscriptionStatus @default(ACTIVE)
+  subscriptionPlan       SubscriptionPlan   @default(SINGLE_STRATEGY)
+  subscriptionStatus     SubscriptionStatus @default(EXPIRED)
   subscriptionStartsAt   DateTime?
   subscriptionExpiresAt  DateTime?
   maxLiveStrategies      Int                @default(0)

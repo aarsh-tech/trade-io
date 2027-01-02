@@ -124,27 +124,12 @@ export const STATIC_IP_MODE_CHOICES: {
 
 export const PLAN_PRESETS: PlanPreset[] = [
   {
-    id: "PAPER",
-    label: "Starter Paper",
-    priceLabel: "₹499/mo",
-    priceMonthly: 499,
-    priceQuarterly: 1349,
-    priceAnnual: 4799,
-    includesStaticIp: false,
-    shortDesc: "Paper + Scanners",
-    maxLive: 0,
-    live: false,
-    scanners: true,
-    allStrategies: false,
-    defaultPages: ["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "SCANNERS"],
-  },
-  {
     id: "SINGLE_STRATEGY",
     label: "Single Strategy",
-    priceLabel: "₹1,199/mo",
-    priceMonthly: 1199,
-    priceQuarterly: 3299,
-    priceAnnual: 11999,
+    priceLabel: "₹1,500/mo",
+    priceMonthly: 1500,
+    priceQuarterly: 4099,
+    priceAnnual: 14999,
     includesStaticIp: true,
     shortDesc: "1 Live + Static IP",
     maxLive: 1,
@@ -156,10 +141,10 @@ export const PLAN_PRESETS: PlanPreset[] = [
   {
     id: "PRO",
     label: "Pro Multi",
-    priceLabel: "₹1,699/mo",
-    priceMonthly: 1699,
-    priceQuarterly: 4599,
-    priceAnnual: 16799,
+    priceLabel: "₹2,499/mo",
+    priceMonthly: 2499,
+    priceQuarterly: 6799,
+    priceAnnual: 23999,
     includesStaticIp: true,
     shortDesc: "2 Live + Static IP",
     maxLive: 2,
@@ -171,10 +156,10 @@ export const PLAN_PRESETS: PlanPreset[] = [
   {
     id: "ELITE",
     label: "Elite Scale",
-    priceLabel: "₹2,699/mo",
-    priceMonthly: 2699,
-    priceQuarterly: 7299,
-    priceAnnual: 26399,
+    priceLabel: "₹3,999/mo",
+    priceMonthly: 3999,
+    priceQuarterly: 10799,
+    priceAnnual: 38399,
     includesStaticIp: true,
     shortDesc: "5 Live + Static IP",
     maxLive: 5,
@@ -198,21 +183,6 @@ export const PLAN_PRESETS: PlanPreset[] = [
     allStrategies: true,
     defaultPages: ["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "BROKERS", "SCANNERS"],
   },
-  {
-    id: "FREE",
-    label: "Free Trial",
-    priceLabel: "₹0",
-    priceMonthly: 0,
-    priceQuarterly: 0,
-    priceAnnual: 0,
-    includesStaticIp: false,
-    shortDesc: "Paper Preview",
-    maxLive: 0,
-    live: false,
-    scanners: false,
-    allStrategies: false,
-    defaultPages: ["DASHBOARD", "PAPER_TRADES"],
-  },
 ];
 
 export const PAGE_MODULE_CHOICES: { id: AppPageModule; label: string; hint: string }[] = [
@@ -232,19 +202,22 @@ export const STRATEGY_CHOICES = [
 
 export function draftFromUser(user: AdminUser): SubscriptionDraft {
   const ent = user.entitlement;
+  const rawPlan = ent?.plan as PlanId | undefined;
+  const normalizedPlan: PlanId =
+    rawPlan && rawPlan !== "FREE" && rawPlan !== "PAPER" ? rawPlan : "SINGLE_STRATEGY";
   return {
-    plan: (ent?.plan as PlanId) ?? "PAPER",
-    status: (ent?.status as SubStatus) ?? "ACTIVE",
+    plan: normalizedPlan,
+    status: (ent?.status as SubStatus) ?? "EXPIRED",
     billingCycle: ent?.billingCycle ?? "MONTHLY",
     durationDays: ent?.daysRemaining && ent.daysRemaining > 0 ? String(ent.daysRemaining) : "30",
-    maxLiveStrategies: String(ent?.maxLiveStrategies ?? 0),
+    maxLiveStrategies: String(ent?.maxLiveStrategies ?? 1),
     allowAllStrategies: ent?.allowAllStrategies ?? false,
     allowedStrategies: ent?.allowedStrategies ? [...ent.allowedStrategies] : [],
-    allowedPages: ent?.allowedPages ? [...ent.allowedPages] : ["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "SCANNERS"],
-    allowLiveTrading: ent?.allowLiveTrading ?? false,
+    allowedPages: ent?.allowedPages ? [...ent.allowedPages] : ["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "BROKERS", "SCANNERS"],
+    allowLiveTrading: ent?.allowLiveTrading ?? true,
     allowScanners: ent?.allowScanners ?? true,
     notes: ent?.notes ?? "",
-    staticIpMode: ent?.staticIp?.mode ?? "NONE",
+    staticIpMode: ent?.staticIp?.mode ?? "DEDICATED_MANAGED",
     assignedStaticIp: ent?.staticIp?.assignedIp ?? "",
     proxyUrl: "",
     clearProxy: false,

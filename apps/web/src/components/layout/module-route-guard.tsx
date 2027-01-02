@@ -20,7 +20,7 @@ export function ModuleRouteGuard({ children }: { children: React.ReactNode }) {
         </div>
         <h1 className="text-lg font-semibold text-foreground">Module Not Included in Your Plan</h1>
         <p className="text-sm text-muted-foreground max-w-md mt-1 mb-5">
-          Your current subscription ({user?.entitlement?.planName || "Free Trial"}) does not grant access to this page.
+          Your current subscription ({user?.entitlement?.planName || "No Active Plan"}) does not grant access to this page.
         </p>
         <div className="flex items-center gap-2.5">
           <Button asChild variant="outline">

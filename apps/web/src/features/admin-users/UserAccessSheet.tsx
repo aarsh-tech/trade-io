@@ -208,7 +208,7 @@ export function UserAccessSheet({
                       </label>
                       <span className="text-[11px] text-muted-foreground">Auto-fills defaults</span>
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 gap-2">
                       {PLAN_PRESETS.map((p) => {
                         const selected = draft.plan === p.id;
                         return (

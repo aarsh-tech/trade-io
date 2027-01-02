@@ -186,7 +186,7 @@ export default function SubscriptionPage() {
             </Badge>
           </div>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Transparent Monthly, Quarterly, and Annual software pricing in INR — dedicated Zerodha Static IP included on every Live tier.
+            Plans start at ₹1,500/month with Dedicated Static IP included — Kite Connect API &amp; Static IP are required for live data and execution (no free trial).
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -220,14 +220,14 @@ export default function SubscriptionPage() {
               </div>
               <div>
                 <CardTitle className="text-base flex flex-wrap items-center gap-2">
-                  <span>{loading ? "Loading plan..." : entitlement?.planName || "Free Trial"}</span>
+                  <span>{loading ? "Loading plan..." : entitlement?.planName || "No Active Plan"}</span>
                   {entitlement?.isOwnerBypass && <Badge variant="running" dot>Owner Full Access</Badge>}
                   {!entitlement?.isOwnerBypass && entitlement && (
                     <Badge variant={entitlement.isActive ? "running" : "secondary"}>
                       {entitlement.status}
                     </Badge>
                   )}
-                  {entitlement && !entitlement.isOwnerBypass && entitlement.plan !== "FREE" && (
+                  {entitlement && !entitlement.isOwnerBypass && entitlement.isActive && (
                     <Badge variant="outline" className="text-[10px] font-medium">
                       {CYCLE_META[entitlement.billingCycle ?? "MONTHLY"]?.label ?? "Monthly"} Billing
                     </Badge>
@@ -358,7 +358,7 @@ export default function SubscriptionPage() {
               Choose Your Billing Cycle &amp; Execution Tier
             </h2>
             <p className="text-xs text-muted-foreground max-w-2xl">
-              Every Live plan <strong className="text-foreground">includes your own Dedicated Static IP proxy</strong> inside the subscription price (₹0 extra IP fee). Quarterly and Annual plans save up to 20% and prevent mid-month IP churn.
+              Every plan <strong className="text-foreground">includes your own Dedicated Static IP proxy</strong> inside the subscription price (₹0 extra IP fee). Because Kite Connect API and a unique Static IP are mandatory, all plans start at ₹1,500/month with Quarterly &amp; Annual discounts up to 20%.
             </p>
           </div>
 
@@ -388,9 +388,9 @@ export default function SubscriptionPage() {
         </div>
 
         {/* Plans Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           {loading ? (
-            [1, 2, 3, 4, 5].map((i) => (
+            [1, 2, 3].map((i) => (
               <Card key={i} className="border-border">
                 <CardHeader className="pb-3 space-y-2">
                   <Skeleton className="h-4 w-28" />
