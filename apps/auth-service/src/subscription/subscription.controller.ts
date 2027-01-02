@@ -12,14 +12,13 @@ export class SubscriptionController {
 
   @Get('plans')
   @Public()
-  @ApiOperation({ summary: 'List public subscription plans, pricing, and no-guaranteed-returns policy' })
+  @ApiOperation({ summary: 'List public subscription plans, pricing cycles, and no-guaranteed-returns policy' })
   getPlans() {
     return {
       success: true,
       data: {
         plans: this.subscriptionService.getPublicPlans(),
         policy: this.subscriptionService.getPolicy(),
-        serverStaticIp: (process.env.PUBLIC_STATIC_IP || '15.135.45.92').trim(),
       },
     };
   }

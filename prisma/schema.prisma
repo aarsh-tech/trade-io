@@ -33,6 +33,19 @@ enum SubscriptionStatus {
   CANCELLED
 }
 
+enum BillingCycle {
+  MONTHLY
+  QUARTERLY
+  ANNUAL
+}
+
+enum StaticIpMode {
+  NONE
+  DEDICATED_MANAGED
+  BYO_PROXY
+  SERVER_DIRECT
+}
+
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
@@ -60,6 +73,11 @@ model User {
   allowScanners          Boolean            @default(true)
   subscriptionNotes      String?
   riskAcceptedAt         DateTime?
+  billingCycle           BillingCycle       @default(MONTHLY)
+  staticIpMode           StaticIpMode       @default(NONE)
+  assignedStaticIp       String?
+  proxyUrlEnc            String?
+  staticIpLabel          String?
 
   // RMS & Trading Safety Settings
   maxDailyLoss          Float?    @default(5000)
@@ -125,6 +143,10 @@ model BrokerAccount {
   tokenExpiry  DateTime?
   tokenHealth  String     @default("UNKNOWN") // "HEALTHY" | "EXPIRED" | "UNKNOWN"
   lastHealthCheckAt DateTime?
+  staticIpMode StaticIpMode @default(NONE)
+  assignedStaticIp String?
+  proxyUrlEnc  String?
+  staticIpLabel String?
   isActive     Boolean    @default(true)
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt

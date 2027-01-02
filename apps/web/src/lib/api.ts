@@ -219,6 +219,12 @@ export const brokerApi = {
   cancelOrder: (id: string, orderId: string) => api.delete(`/brokers/${id}/orders/${orderId}`),
   tickSize: (id: string, symbol: string, exchange: string) =>
     api.get(`/brokers/${id}/tick-size`, { params: { symbol, exchange } }),
+  updateStaticIp: (
+    id: string,
+    data: { assignedStaticIp?: string; proxyUrl?: string; staticIpLabel?: string; clear?: boolean }
+  ) => api.patch(`/brokers/${id}/static-ip`, data),
+  testStaticIp: (id: string, proxyUrl?: string) =>
+    api.post(`/brokers/${id}/test-static-ip`, { proxyUrl }),
 };
 
 // ─── Market Data ──────────────────────────────────────────────────────────────
@@ -309,6 +315,7 @@ export const adminApi = {
     data: {
       plan: "FREE" | "PAPER" | "SINGLE_STRATEGY" | "PRO" | "ELITE" | "UNLIMITED";
       status?: "ACTIVE" | "TRIAL" | "EXPIRED" | "CANCELLED";
+      billingCycle?: "MONTHLY" | "QUARTERLY" | "ANNUAL";
       durationDays?: number;
       expiresAt?: string | null;
       maxLiveStrategies?: number;
@@ -318,8 +325,14 @@ export const adminApi = {
       allowLiveTrading?: boolean;
       allowScanners?: boolean;
       notes?: string | null;
+      staticIpMode?: "NONE" | "DEDICATED_MANAGED" | "BYO_PROXY" | "SERVER_DIRECT";
+      assignedStaticIp?: string | null;
+      proxyUrl?: string | null;
+      staticIpLabel?: string | null;
     }
   ) => api.patch(`/admin/users/${userId}/subscription`, data),
+  testProxy: (data: { proxyUrl?: string; userId?: string }) =>
+    api.post("/admin/proxy/test", data),
   getUserActivity: (userId: string) => api.get(`/admin/users/${userId}/activity`),
   revokeSingleSession: (sessionId: string) => api.delete(`/admin/sessions/${sessionId}`),
   resetPassword: (userId: string, newPassword?: string) =>

@@ -66,6 +66,7 @@ export class UsersService {
         createdAt: true,
         subscriptionPlan: true,
         subscriptionStatus: true,
+        billingCycle: true,
         subscriptionStartsAt: true,
         subscriptionExpiresAt: true,
         maxLiveStrategies: true,
@@ -76,11 +77,16 @@ export class UsersService {
         allowScanners: true,
         subscriptionNotes: true,
         riskAcceptedAt: true,
+        staticIpMode: true,
+        assignedStaticIp: true,
+        proxyUrlEnc: true,
+        staticIpLabel: true,
       },
     });
     if (!user) throw new NotFoundException('User not found');
+    const { proxyUrlEnc: _omitProxy, ...safeUser } = user;
     const enriched = {
-      ...user,
+      ...safeUser,
       entitlement: resolveEffectiveEntitlement(user),
     };
     if (UsersService.authCache.size >= AUTH_USER_CACHE_MAX) {

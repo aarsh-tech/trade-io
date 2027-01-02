@@ -12,6 +12,8 @@ import { randomBytes } from 'crypto';
 import { UsersService } from '../users/users.service';
 import { AuditService } from '../audit/audit.service';
 import { resolveEffectiveEntitlement } from '../subscription/subscription.plans';
+import { decrypt } from '../common/utils/crypto';
+import { maskProxyUrl, testKiteProxy } from '../brokers/kite-relay';
 
 @Injectable()
 export class AdminService {
@@ -33,6 +35,7 @@ export class AdminService {
         updatedAt: true,
         subscriptionPlan: true,
         subscriptionStatus: true,
+        billingCycle: true,
         subscriptionStartsAt: true,
         subscriptionExpiresAt: true,
         maxLiveStrategies: true,
@@ -43,6 +46,10 @@ export class AdminService {
         allowScanners: true,
         subscriptionNotes: true,
         riskAcceptedAt: true,
+        staticIpMode: true,
+        assignedStaticIp: true,
+        proxyUrlEnc: true,
+        staticIpLabel: true,
         _count: {
           select: {
             refreshTokens: true,
@@ -66,6 +73,14 @@ export class AdminService {
     const formatted = users.map((u) => {
       const latestToken = u.refreshTokens[0];
       const hasActiveSession = Boolean(latestToken && latestToken.expiresAt > now);
+      let maskedProxy: string | null = null;
+      if (u.proxyUrlEnc) {
+        try {
+          maskedProxy = maskProxyUrl(decrypt(u.proxyUrlEnc));
+        } catch {
+          maskedProxy = '***';
+        }
+      }
       return {
         id: u.id,
         name: u.name,
@@ -80,6 +95,7 @@ export class AdminService {
         strategiesCount: u._count.strategies,
         hasActiveSession,
         lastActiveAt: latestToken ? latestToken.createdAt : null,
+        maskedProxy,
         entitlement: resolveEffectiveEntitlement(u, now),
       };
     });
@@ -240,6 +256,28 @@ export class AdminService {
     return {
       success: true,
       message: 'All active sessions for this user have been terminated.',
+    };
+  }
+
+  async testUserProxy(proxyUrl?: string, userId?: string) {
+    let targetUrl = (proxyUrl || '').trim();
+    if (!targetUrl && userId) {
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { proxyUrlEnc: true, assignedStaticIp: true },
+      });
+      if (!user) throw new NotFoundException('User not found');
+      if (!user.proxyUrlEnc) {
+        throw new BadRequestException('No proxy URL is configured for this user yet.');
+      }
+      targetUrl = decrypt(user.proxyUrlEnc);
+    }
+    if (!targetUrl) {
+      throw new BadRequestException('Enter a proxy URL or test an already configured user proxy.');
+    }
+    return {
+      ...(await testKiteProxy(targetUrl)),
+      maskedProxy: maskProxyUrl(targetUrl),
     };
   }
 

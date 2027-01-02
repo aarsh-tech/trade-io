@@ -8,10 +8,28 @@ export type AppPageModule =
   | "BROKERS"
   | "SCANNERS";
 
+export type BillingCycle = "MONTHLY" | "QUARTERLY" | "ANNUAL";
+
+export type StaticIpMode =
+  | "NONE"
+  | "DEDICATED_MANAGED"
+  | "BYO_PROXY"
+  | "SERVER_DIRECT";
+
+export interface StaticIpEntitlement {
+  mode: StaticIpMode;
+  assignedIp: string | null;
+  label: string | null;
+  hasProxyConfigured: boolean;
+  effectiveIp: string | null;
+  readyForLive: boolean;
+}
+
 export interface UserEntitlement {
   plan: "FREE" | "PAPER" | "SINGLE_STRATEGY" | "PRO" | "ELITE" | "UNLIMITED";
   planName: string;
   status: "ACTIVE" | "TRIAL" | "EXPIRED" | "CANCELLED";
+  billingCycle: BillingCycle;
   isActive: boolean;
   isOwnerBypass: boolean;
   allowLiveTrading: boolean;
@@ -25,6 +43,7 @@ export interface UserEntitlement {
   daysRemaining: number | null;
   riskAcceptedAt: string | null;
   notes: string | null;
+  staticIp: StaticIpEntitlement;
 }
 
 export interface User {

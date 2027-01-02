@@ -119,6 +119,14 @@ export class AdminController {
     return { success: true, data };
   }
 
+  @Post('proxy/test')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Test a dedicated Static IP proxy tunnel against api.kite.trade:443 (Admin only)' })
+  async testProxy(@Body() body: { proxyUrl?: string; userId?: string }) {
+    const data = await this.adminService.testUserProxy(body?.proxyUrl, body?.userId);
+    return { success: true, data };
+  }
+
   @Delete('users/:id')
   @ApiOperation({ summary: 'Delete a user account (Admin only)' })
   async deleteUser(@Request() req, @Param('id') id: string) {

@@ -51,6 +51,7 @@ export function useAdminUsers() {
     await adminApi.updateSubscription(userId, {
       plan: draft.plan,
       status: draft.status,
+      billingCycle: draft.billingCycle,
       durationDays:
         draft.plan === "UNLIMITED" || draft.plan === "FREE"
           ? undefined
@@ -64,6 +65,10 @@ export function useAdminUsers() {
       allowLiveTrading: draft.allowLiveTrading,
       allowScanners: draft.allowScanners,
       notes: draft.notes.trim() || null,
+      staticIpMode: draft.staticIpMode,
+      assignedStaticIp: draft.assignedStaticIp.trim() || null,
+      proxyUrl: draft.clearProxy ? "" : draft.proxyUrl.trim() || undefined,
+      staticIpLabel: draft.staticIpLabel.trim() || null,
     });
     toast.success(`Updated plan & access for ${name}`);
     await fetchUsers();
@@ -87,6 +92,7 @@ export function useAdminUsers() {
       await adminApi.updateSubscription(newUserId, {
         plan: effectivePlan,
         status: "ACTIVE",
+        billingCycle: draft.role === "ADMIN" ? "ANNUAL" : draft.billingCycle,
         durationDays:
           effectivePlan === "UNLIMITED" || effectivePlan === "FREE"
             ? undefined
@@ -99,6 +105,10 @@ export function useAdminUsers() {
         allowedPages: effectivePlan === "UNLIMITED" ? preset.defaultPages : Array.from(new Set(["DASHBOARD", ...draft.allowedPages])),
         allowLiveTrading: preset.live,
         allowScanners: preset.scanners,
+        staticIpMode: draft.role === "ADMIN" ? "SERVER_DIRECT" : draft.staticIpMode,
+        assignedStaticIp: draft.assignedStaticIp.trim() || null,
+        proxyUrl: draft.proxyUrl.trim() || undefined,
+        staticIpLabel: draft.staticIpLabel.trim() || null,
       });
     }
 

@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import { BrokerType, BrokerAccount } from '@prisma/client';
+import { Injectable, Logger } from '@nestjs/common';
+import { BrokerType, BrokerAccount, StaticIpMode } from '@prisma/client';
 import { IBrokerClient, OrderParams, OrderChargeParams, OrderMarginParams, Holding, Position, Order as IOrder, Trade as ITrade } from './interfaces/broker-client.interface';
 import { decrypt } from '../common/utils/crypto';
 import * as https from 'https';
@@ -10,6 +10,7 @@ import { KiteRateLimiter } from './kite-rate-limiter';
 import { toKiteError } from './kite-errors';
 import { getSharedInstruments, InstrumentStore, resolveIndex } from './instrument-store';
 import { appliesQtyLimits } from '../order-gateway/order-rules';
+import { createProxyAgent, kiteRelayAgentFor, routeKiteWritesVia } from './kite-relay';
 
 // Persistent HTTP/HTTPS connection agents to reuse open sockets and eliminate TCP/TLS latency
 export const keepAliveHttpsAgent = new https.Agent({
@@ -34,21 +35,33 @@ axios.defaults.httpAgent = keepAliveHttpAgent;
 
 @Injectable()
 export class BrokerClientFactory {
+  private readonly logger = new Logger(BrokerClientFactory.name);
   private clientCache = new Map<
     string,
-    { client: IBrokerClient; accessTokenEnc: string | null; keyEnc: string; broker: BrokerType }
+    {
+      client: IBrokerClient;
+      accessTokenEnc: string | null;
+      keyEnc: string;
+      broker: BrokerType;
+      proxyUrlEnc: string | null;
+      staticIpMode: StaticIpMode;
+    }
   >();
 
   createClient(account: BrokerAccount): IBrokerClient {
     const cacheKey = account.id;
     const cached = this.clientCache.get(cacheKey);
     const accessTokenEnc = account.accessToken ?? null;
+    const proxyUrlEnc = account.proxyUrlEnc ?? null;
+    const staticIpMode = account.staticIpMode ?? StaticIpMode.NONE;
 
     if (
       cached &&
       cached.accessTokenEnc === accessTokenEnc &&
       cached.keyEnc === account.apiKeyEnc &&
-      cached.broker === account.broker
+      cached.broker === account.broker &&
+      cached.proxyUrlEnc === proxyUrlEnc &&
+      cached.staticIpMode === staticIpMode
     ) {
       return cached.client;
     }
@@ -56,10 +69,28 @@ export class BrokerClientFactory {
     const apiKey = decrypt(account.apiKeyEnc);
     const accessToken = accessTokenEnc ? decrypt(accessTokenEnc) : null;
 
+    let relayAgent: https.Agent | null = null;
+    if (proxyUrlEnc && staticIpMode !== StaticIpMode.SERVER_DIRECT) {
+      try {
+        const proxyUrl = decrypt(proxyUrlEnc);
+        if (proxyUrl.trim()) {
+          relayAgent = createProxyAgent(proxyUrl);
+        }
+      } catch (err: any) {
+        this.logger.error(
+          `Failed to configure static IP proxy for broker ${account.id} (${account.clientId || 'unknown'}): ${err?.message || err}`,
+        );
+      }
+    } else if (staticIpMode !== StaticIpMode.SERVER_DIRECT) {
+      relayAgent = kiteRelayAgentFor(apiKey, account.clientId);
+    }
+
+    const label = `${account.clientId || account.id}${account.assignedStaticIp ? ` [${account.assignedStaticIp}]` : ''}`;
+
     let client: IBrokerClient;
     switch (account.broker) {
       case BrokerType.ZERODHA:
-        client = new ZerodhaClient(apiKey, accessToken);
+        client = new ZerodhaClient(apiKey, accessToken, relayAgent, label);
         break;
       default:
         throw new Error('Broker not supported yet');
@@ -70,6 +101,8 @@ export class BrokerClientFactory {
       accessTokenEnc,
       keyEnc: account.apiKeyEnc,
       broker: account.broker,
+      proxyUrlEnc,
+      staticIpMode,
     });
 
     return client;
@@ -91,7 +124,12 @@ class ZerodhaClient implements IBrokerClient {
   private positionsCache: { data: Position[]; expiresAt: number } | null = null;
   private positionsInflight: Promise<Position[]> | null = null;
 
-  constructor(apiKey: string, accessToken: string | null) {
+  constructor(
+    apiKey: string,
+    accessToken: string | null,
+    relayAgent: https.Agent | null = null,
+    relayLabel = 'zerodha',
+  ) {
     this.apiKey = apiKey;
     this.accessToken = accessToken;
     this.limiter = KiteRateLimiter.forKey(apiKey);
@@ -100,6 +138,9 @@ class ZerodhaClient implements IBrokerClient {
     if (this.kite.requestInstance?.defaults) {
       this.kite.requestInstance.defaults.httpsAgent = keepAliveHttpsAgent;
       this.kite.requestInstance.defaults.httpAgent = keepAliveHttpAgent;
+    }
+    if (relayAgent) {
+      routeKiteWritesVia(this.kite, relayAgent, relayLabel);
     }
     // Engines and market services reach the raw client via client['kite'], so the limiter is
     // installed on the KiteConnect instance itself rather than on ZerodhaClient's methods.

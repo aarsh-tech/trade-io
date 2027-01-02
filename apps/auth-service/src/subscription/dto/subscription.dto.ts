@@ -9,7 +9,13 @@ import {
   Max,
   Min,
 } from 'class-validator';
-import { StrategyType, SubscriptionPlan, SubscriptionStatus } from '@prisma/client';
+import {
+  BillingCycle,
+  StaticIpMode,
+  StrategyType,
+  SubscriptionPlan,
+  SubscriptionStatus,
+} from '@prisma/client';
 
 export class UpdateUserSubscriptionDto {
   @IsEnum(SubscriptionPlan)
@@ -18,6 +24,10 @@ export class UpdateUserSubscriptionDto {
   @IsEnum(SubscriptionStatus)
   @IsOptional()
   status?: SubscriptionStatus;
+
+  @IsEnum(BillingCycle)
+  @IsOptional()
+  billingCycle?: BillingCycle;
 
   /** Optional quick extension in days (e.g. 30, 90, 365). Ignored if expiresAt is explicitly supplied. */
   @IsInt()
@@ -61,4 +71,21 @@ export class UpdateUserSubscriptionDto {
   @IsString()
   @IsOptional()
   notes?: string | null;
+
+  @IsEnum(StaticIpMode)
+  @IsOptional()
+  staticIpMode?: StaticIpMode;
+
+  @IsString()
+  @IsOptional()
+  assignedStaticIp?: string | null;
+
+  /** Plaintext proxy URL (`http://user:pass@ip:port` or `socks5://...`). Empty/null clears; undefined leaves unchanged. */
+  @IsString()
+  @IsOptional()
+  proxyUrl?: string | null;
+
+  @IsString()
+  @IsOptional()
+  staticIpLabel?: string | null;
 }

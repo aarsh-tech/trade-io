@@ -83,12 +83,22 @@ export function buildUserColumns(h: ColumnHandlers): ColumnDef<AdminUser>[] {
             ? ent.allowedStrategies.join(", ")
             : "0 strategies";
         const modeText = ent.allowLiveTrading ? "Live + Paper" : "Paper only";
+        const cycleLabel =
+          ent.billingCycle === "ANNUAL" ? "Annual" : ent.billingCycle === "QUARTERLY" ? "Quarterly" : "Monthly";
+        const ipText =
+          ent.staticIp?.mode === "SERVER_DIRECT"
+            ? "Server IP"
+            : ent.staticIp?.effectiveIp
+              ? `IP ${ent.staticIp.effectiveIp}`
+              : ent.allowLiveTrading
+                ? "IP Pending"
+                : null;
         const strategySummary = isUnlimited
           ? "All pages · All strategies · Never expires"
-          : `${stratText} (${modeText}) · ${ent.expiresAt ? `${ent.daysRemaining ?? 0}d left` : ent.status}`;
+          : `${stratText} (${modeText}) · ${cycleLabel} · ${ent.expiresAt ? `${ent.daysRemaining ?? 0}d left` : ent.status}`;
         return (
           <div className="space-y-0.5 min-w-[180px]">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <span
                 className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
                   isUnlimited
@@ -100,6 +110,17 @@ export function buildUserColumns(h: ColumnHandlers): ColumnDef<AdminUser>[] {
               >
                 {ent.planName}
               </span>
+              {ipText && (
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                    ent.staticIp?.readyForLive
+                      ? "bg-muted/60 text-foreground border-border"
+                      : "bg-warn-subtle text-warn border-warn/40"
+                  }`}
+                >
+                  {ipText}
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-muted-foreground truncate max-w-[240px]" title={strategySummary}>
               {strategySummary}

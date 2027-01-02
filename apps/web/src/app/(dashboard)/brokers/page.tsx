@@ -18,13 +18,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
-import { Plug, Plus, X, CheckCircle2, RefreshCcw, Trash2, Server, Copy, Check, ExternalLink } from "lucide-react";
+import { Plug, Plus, X, CheckCircle2, RefreshCcw, Trash2, Server, Copy, Check, ExternalLink, Activity, AlertTriangle, Settings2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import Link from "next/link";
 
 import { useBrokers } from "@/hooks/useBrokers";
-import { subscriptionApi } from "@/lib/api";
+import { useAuthStore, type StaticIpEntitlement } from "@/store";
+import { brokerApi, subscriptionApi } from "@/lib/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { BROKER_KEYS } from "@/hooks/useBrokers";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 
 const BROKERS_CONFIG = [
@@ -39,30 +42,110 @@ const brokerConnectSchema = z.object({
   totpSecret: z.string().optional(),
 });
 
+const byoProxySchema = z.object({
+  assignedStaticIp: z.string().trim().min(7, "Enter a valid IPv4/IPv6 static IP"),
+  proxyUrl: z.string().trim().optional(),
+  staticIpLabel: z.string().trim().optional(),
+});
+
 type BrokerConnectValues = z.infer<typeof brokerConnectSchema>;
+type ByoProxyValues = z.infer<typeof byoProxySchema>;
 
 export default function BrokersPage() {
+  const queryClient = useQueryClient();
+  const { user, updateUser } = useAuthStore();
   const { brokers, isLoading, connect, isConnecting, disconnect } = useBrokers();
   const [showModal, setShowModal] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [selectedBroker, setSelectedBroker] = useState<typeof BROKERS_CONFIG[0] | null>(null);
-  const [serverStaticIp, setServerStaticIp] = useState("15.135.45.92");
+  const [staticIpInfo, setStaticIpInfo] = useState<StaticIpEntitlement | null>(
+    user?.entitlement?.staticIp ?? null
+  );
   const [copiedIp, setCopiedIp] = useState(false);
+  const [testingAccountId, setTestingAccountId] = useState<string | null>(null);
+  const [byoAccount, setByoAccount] = useState<any | null>(null);
+  const [savingByo, setSavingByo] = useState(false);
 
   const brokerForm = useForm<BrokerConnectValues>({
     resolver: zodResolver(brokerConnectSchema),
     defaultValues: { apiKey: "", apiSecret: "", clientId: "", password: "", totpSecret: "" },
   });
 
+  const byoForm = useForm<ByoProxyValues>({
+    resolver: zodResolver(byoProxySchema),
+    defaultValues: { assignedStaticIp: "", proxyUrl: "", staticIpLabel: "" },
+  });
+
   useEffect(() => {
     subscriptionApi
-      .plans()
+      .me()
       .then((res) => {
-        if (res.data?.data?.serverStaticIp) setServerStaticIp(res.data.data.serverStaticIp);
+        const d = res.data?.data;
+        if (d?.entitlement) {
+          updateUser({ entitlement: d.entitlement });
+          if (d.entitlement.staticIp) setStaticIpInfo(d.entitlement.staticIp);
+        }
       })
       .catch(() => {});
-  }, []);
+  }, [updateUser]);
+
+  const effectiveStaticIp = staticIpInfo?.effectiveIp ?? null;
+  const isServerDirect = staticIpInfo?.mode === "SERVER_DIRECT";
+
+  async function handleTestStaticIp(accountId: string) {
+    setTestingAccountId(accountId);
+    try {
+      const res = await brokerApi.testStaticIp(accountId);
+      const r = res.data?.data;
+      if (r?.ok) {
+        toast.success(`Static IP reachable (${r.latencyMs}ms via ${r.protocol})`);
+      } else {
+        toast.error(r?.error || "Static IP proxy test failed");
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || "Could not test static IP tunnel");
+    } finally {
+      setTestingAccountId(null);
+    }
+  }
+
+  function openByoModal(acc: any) {
+    setByoAccount(acc);
+    byoForm.reset({
+      assignedStaticIp: acc.assignedStaticIp || "",
+      proxyUrl: "",
+      staticIpLabel: acc.staticIpLabel || "BYO Static IP Proxy",
+    });
+  }
+
+  async function handleSaveByo(values: ByoProxyValues) {
+    if (!byoAccount) return;
+    if (!values.proxyUrl?.trim() && !byoAccount.hasProxyConfigured) {
+      byoForm.setError("proxyUrl", { message: "Proxy URL is required" });
+      return;
+    }
+    setSavingByo(true);
+    try {
+      await brokerApi.updateStaticIp(byoAccount.id, {
+        assignedStaticIp: values.assignedStaticIp,
+        proxyUrl: values.proxyUrl?.trim() || undefined,
+        staticIpLabel: values.staticIpLabel?.trim() || undefined,
+      });
+      toast.success("Updated BYO Static IP proxy");
+      await queryClient.invalidateQueries({ queryKey: BROKER_KEYS.list() });
+      const subRes = await subscriptionApi.me().catch(() => null);
+      if (subRes?.data?.data?.entitlement) {
+        updateUser({ entitlement: subRes.data.data.entitlement });
+        setStaticIpInfo(subRes.data.data.entitlement.staticIp);
+      }
+      setByoAccount(null);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || "Failed to update BYO static IP");
+    } finally {
+      setSavingByo(false);
+    }
+  }
 
   function openConnect(broker: typeof BROKERS_CONFIG[0]) {
     setSelectedBroker(broker);
@@ -144,7 +227,7 @@ export default function BrokersPage() {
                       </div>
                       <Badge variant="running" dot>Active</Badge>
                     </div>
-                    <div className="text-xs font-medium mb-4">
+                    <div className="text-xs font-medium mb-3">
                       {acc.tokenExpiry ? (
                         new Date(acc.tokenExpiry) < new Date() ? (
                           <span className="text-loss flex items-center gap-1">
@@ -164,6 +247,48 @@ export default function BrokersPage() {
                         <span className="text-warn font-semibold italic">Not logged in today</span>
                       )}
                     </div>
+
+                    {/* Account Static IP Routing Status */}
+                    <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 mb-3 flex items-center justify-between gap-2 text-[11px]">
+                      <div className="min-w-0">
+                        <p className="text-muted-foreground font-medium">Static IP Routing</p>
+                        <p className="font-mono font-semibold text-foreground truncate">
+                          {acc.staticIpMode === "SERVER_DIRECT"
+                            ? `${effectiveStaticIp || "Server Direct"} (Direct)`
+                            : acc.assignedStaticIp
+                              ? acc.assignedStaticIp
+                              : "Pending Assignment"}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {(acc.hasProxyConfigured || acc.staticIpMode === "SERVER_DIRECT") && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={testingAccountId === acc.id}
+                            onClick={() => handleTestStaticIp(acc.id)}
+                            className="h-7 px-2 text-[11px] gap-1"
+                          >
+                            <Activity className={cn("h-3 w-3", testingAccountId === acc.id && "animate-pulse")} />
+                            Test IP
+                          </Button>
+                        )}
+                        {acc.staticIpMode !== "DEDICATED_MANAGED" && acc.staticIpMode !== "SERVER_DIRECT" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            aria-label="Configure BYO static IP"
+                            onClick={() => openByoModal(acc)}
+                            className="h-7 w-7 p-0"
+                          >
+                            <Settings2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
                     <div className="flex gap-2 items-center">
                       <Button
                         variant="outline"
@@ -241,36 +366,59 @@ export default function BrokersPage() {
       </div>
 
       {/* Static IP Onboarding Box */}
-      <Card className="border-primary/30 bg-brand-subtle/20">
+      <Card className={cn("border", effectiveStaticIp ? "border-primary/30 bg-brand-subtle/20" : "border-warn/50 bg-warn-subtle/25")}>
         <CardContent className="py-4 px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-              <Server className="h-4 w-4 text-primary" />
-              Kite Connect Static IP (Client Setup)
+              {effectiveStaticIp ? (
+                <Server className="h-4 w-4 text-primary" />
+              ) : (
+                <AlertTriangle className="h-4 w-4 text-warn" />
+              )}
+              {isServerDirect
+                ? "Kite Connect Static IP (Owner Server Direct)"
+                : effectiveStaticIp
+                  ? "Your Dedicated Kite Connect Static IP"
+                  : "Dedicated Static IP Required for Live Orders"}
             </div>
             <p className="text-xs text-muted-foreground leading-relaxed max-w-2xl">
-              Zerodha restricts each Kite Connect App to 1 Primary Static IP. Multiple users can all whitelist our cloud execution IP below in{" "}
-              <strong className="text-foreground">developers.kite.trade &rarr; App Settings &rarr; IP Whitelist</strong> — you do not need a home static IP.
+              {effectiveStaticIp ? (
+                <>
+                  Zerodha requires 1 unique Static IP per developer account. Whitelist <strong className="text-foreground">only your assigned IP</strong> below inside{" "}
+                  <strong className="text-foreground">developers.kite.trade &rarr; App Settings &rarr; IP Whitelist</strong>.
+                </>
+              ) : (
+                <>
+                  Zerodha rejects duplicate IPs across users. Every Live plan includes a dedicated Static IP proxy — contact Admin after activation to provision yours, or configure a BYO proxy on a connected Zerodha card.
+                </>
+              )}
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0 bg-card border border-border rounded-lg px-3 py-2">
-            <code className="font-mono text-xs sm:text-sm font-semibold text-foreground">{serverStaticIp}</code>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                navigator.clipboard.writeText(serverStaticIp);
-                setCopiedIp(true);
-                toast.success("Static IP copied");
-                setTimeout(() => setCopiedIp(false), 2000);
-              }}
-              className="h-7 px-2.5 gap-1 text-xs"
-            >
-              {copiedIp ? <Check className="h-3.5 w-3.5 text-profit" /> : <Copy className="h-3.5 w-3.5" />}
-              {copiedIp ? "Copied" : "Copy IP"}
+
+          {effectiveStaticIp ? (
+            <div className="flex items-center gap-2 shrink-0 bg-card border border-border rounded-lg px-3 py-2">
+              <code className="font-mono text-xs sm:text-sm font-semibold text-foreground">{effectiveStaticIp}</code>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  navigator.clipboard.writeText(effectiveStaticIp);
+                  setCopiedIp(true);
+                  toast.success("Static IP copied");
+                  setTimeout(() => setCopiedIp(false), 2000);
+                }}
+                className="h-7 px-2.5 gap-1 text-xs"
+              >
+                {copiedIp ? <Check className="h-3.5 w-3.5 text-profit" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedIp ? "Copied" : "Copy IP"}
+              </Button>
+            </div>
+          ) : (
+            <Button size="sm" variant="outline" asChild className="shrink-0">
+              <Link href="/subscription">View Plans &amp; Static IP</Link>
             </Button>
-          </div>
+          )}
         </CardContent>
       </Card>
 
@@ -443,19 +591,31 @@ export default function BrokersPage() {
                         <div className="rounded-lg border border-primary/30 bg-card/70 p-2.5 space-y-1">
                           <div className="flex items-center justify-between text-[11px] font-semibold text-accent-foreground">
                             <span>Primary Static IP:</span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard.writeText(serverStaticIp);
-                                toast.success("Copied Static IP!");
-                              }}
-                              className="text-accent-foreground hover:underline font-semibold cursor-pointer"
-                            >
-                              Copy {serverStaticIp}
-                            </button>
+                            {effectiveStaticIp ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(effectiveStaticIp);
+                                  toast.success("Copied Static IP!");
+                                }}
+                                className="text-accent-foreground hover:underline font-semibold cursor-pointer"
+                              >
+                                Copy {effectiveStaticIp}
+                              </button>
+                            ) : (
+                              <span className="text-warn">Pending Assignment</span>
+                            )}
                           </div>
                           <p className="text-[11px] leading-relaxed text-muted-foreground">
-                            Whitelist <strong className="font-mono text-foreground">{serverStaticIp}</strong> in your Kite Connect App settings.
+                            {effectiveStaticIp ? (
+                              <>
+                                Whitelist <strong className="font-mono text-foreground">{effectiveStaticIp}</strong> in your Kite Connect App settings.
+                              </>
+                            ) : (
+                              <>
+                                Your dedicated Static IP will appear here once provisioned on your Live plan (or enter a BYO proxy after connecting).
+                              </>
+                            )}
                           </p>
                         </div>
                       </div>
@@ -505,6 +665,78 @@ export default function BrokersPage() {
         confirmText="Disconnect"
         variant="destructive"
       />
+
+      {/* BYO Static IP Proxy Dialog */}
+      <Dialog open={Boolean(byoAccount)} onOpenChange={(open) => !open && setByoAccount(null)}>
+        <DialogContent className="sm:max-w-md p-6">
+          <DialogTitle className="text-base font-semibold">
+            Configure BYO Static IP Proxy
+          </DialogTitle>
+          <DialogDescription className="text-xs">
+            Enter the static IP whitelisted in your Kite Connect App and your HTTP CONNECT or SOCKS5 proxy URL.
+          </DialogDescription>
+          <Form {...byoForm}>
+            <form onSubmit={byoForm.handleSubmit(handleSaveByo)} className="space-y-4 pt-2">
+              <FormField
+                control={byoForm.control}
+                name="assignedStaticIp"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="text-xs">Whitelisted Static IP</FormLabel>
+                    <FormControl>
+                      <Input placeholder="e.g. 103.xx.xx.xx" className="font-mono text-xs" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={byoForm.control}
+                name="proxyUrl"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="text-xs">Proxy URL (Encrypted)</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="password"
+                        placeholder={
+                          byoAccount?.hasProxyConfigured
+                            ? "Leave blank to keep existing proxy URL"
+                            : "http://user:pass@ip:port or socks5://user:pass@ip:port"
+                        }
+                        className="font-mono text-xs"
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={byoForm.control}
+                name="staticIpLabel"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="text-xs">Label (Optional)</FormLabel>
+                    <FormControl>
+                      <Input placeholder="e.g. Home Relay / StaticIP.in" className="text-xs" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setByoAccount(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" size="sm" disabled={savingByo}>
+                  {savingByo ? "Saving..." : "Save Proxy"}
+                </Button>
+              </div>
+            </form>
+          </Form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

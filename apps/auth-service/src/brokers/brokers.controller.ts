@@ -1,10 +1,10 @@
 import {
-  Controller, Get, Post, Delete, Body, Param, Query, UseGuards, Request, Headers,
+  Controller, Get, Post, Patch, Delete, Body, Param, Query, UseGuards, Request, Headers,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { BrokersService } from './brokers.service';
-import { ConnectBrokerDto } from './dto/broker.dto';
+import { ConnectBrokerDto, UpdateBrokerStaticIpDto } from './dto/broker.dto';
 import { sanitizeIdempotencyKey } from './idempotency.store';
 import { SubscriptionService } from '../subscription/subscription.service';
 import { AuditService, extractReqMeta } from '../audit/audit.service';
@@ -150,6 +150,37 @@ export class BrokersController {
     return { success: true, data: { tickSize } };
   }
 
+
+  @Patch(':id/static-ip')
+  @ApiOperation({ summary: 'Configure BYO static IP & proxy tunnel for a broker account' })
+  async updateStaticIp(
+    @Request() req,
+    @Param('id') id: string,
+    @Body() dto: UpdateBrokerStaticIpDto,
+  ) {
+    await this.subscriptionService.assertCanAccessBrokers(req.user.id);
+    const result = await this.brokersService.updateStaticIp(req.user.id, id, dto);
+    void this.auditService.log({
+      userId: req.user.id,
+      action: 'BROKER_STATIC_IP_UPDATED',
+      target: id,
+      details: { mode: result.staticIpMode, assignedStaticIp: result.assignedStaticIp },
+      ...extractReqMeta(req),
+    });
+    return { success: true, data: result };
+  }
+
+  @Post(':id/test-static-ip')
+  @ApiOperation({ summary: 'Test static IP proxy tunnel connectivity to api.kite.trade:443' })
+  async testStaticIp(
+    @Request() req,
+    @Param('id') id: string,
+    @Body() body?: { proxyUrl?: string },
+  ) {
+    await this.subscriptionService.assertCanAccessBrokers(req.user.id);
+    const result = await this.brokersService.testStaticIp(req.user.id, id, body?.proxyUrl);
+    return { success: true, data: result };
+  }
 
   @Delete(':id')
 

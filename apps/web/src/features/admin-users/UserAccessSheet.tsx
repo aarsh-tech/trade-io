@@ -25,13 +25,16 @@ import {
   Lock,
   LogOut,
   RefreshCw,
+  Server,
   Shield,
   Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
+  BILLING_CYCLE_OPTIONS,
   PAGE_MODULE_CHOICES,
   PLAN_PRESETS,
+  STATIC_IP_MODE_CHOICES,
   STRATEGY_CHOICES,
   draftFromUser,
   type AdminUser,
@@ -65,6 +68,13 @@ export function UserAccessSheet({
   const [tab, setTab] = useState<"access" | "activity">("access");
   const [draft, setDraft] = useState<SubscriptionDraft | null>(null);
   const [saving, setSaving] = useState(false);
+  const [testingProxy, setTestingProxy] = useState(false);
+  const [proxyTestResult, setProxyTestResult] = useState<{
+    ok: boolean;
+    latencyMs: number;
+    protocol: string;
+    error?: string;
+  } | null>(null);
 
   const [activityLoading, setActivityLoading] = useState(false);
   const [sessions, setSessions] = useState<UserSessionRow[]>([]);
@@ -88,6 +98,7 @@ export function UserAccessSheet({
   useEffect(() => {
     setTab("access");
     setDraft(user ? draftFromUser(user) : null);
+    setProxyTestResult(null);
     if (user) {
       void loadActivity(user.id);
     } else {
@@ -95,6 +106,29 @@ export function UserAccessSheet({
       setLogs([]);
     }
   }, [user, loadActivity]);
+
+  async function handleTestProxy() {
+    if (!user || !draft) return;
+    setTestingProxy(true);
+    setProxyTestResult(null);
+    try {
+      const res = await adminApi.testProxy({
+        proxyUrl: draft.proxyUrl.trim() || undefined,
+        userId: user.id,
+      });
+      const r = res.data?.data;
+      setProxyTestResult(r);
+      if (r?.ok) {
+        toast.success(`Proxy reached api.kite.trade in ${r.latencyMs}ms (${r.protocol})`);
+      } else {
+        toast.error(r?.error || "Proxy connection failed");
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || "Failed to test proxy");
+    } finally {
+      setTestingProxy(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -193,6 +227,14 @@ export function UserAccessSheet({
                                       allowAllStrategies: p.allStrategies,
                                       allowedPages: [...p.defaultPages],
                                       allowedStrategies: p.id === "UNLIMITED" ? [] : prev.allowedStrategies,
+                                      staticIpMode:
+                                        p.id === "UNLIMITED"
+                                          ? "SERVER_DIRECT"
+                                          : !p.live
+                                            ? "NONE"
+                                            : prev.staticIpMode === "NONE"
+                                              ? "DEDICATED_MANAGED"
+                                              : prev.staticIpMode,
                                     }
                                   : prev
                               )
@@ -215,6 +257,57 @@ export function UserAccessSheet({
                       })}
                     </div>
                   </div>
+
+                  {/* Billing Cycle & Validity */}
+                  {draft.plan !== "UNLIMITED" && (
+                    <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-foreground/85">Billing Cycle (Static IP Included on Live)</span>
+                        {(() => {
+                          const preset = PLAN_PRESETS.find((x) => x.id === draft.plan);
+                          if (!preset || preset.priceMonthly === 0) return null;
+                          const price =
+                            draft.billingCycle === "ANNUAL"
+                              ? preset.priceAnnual
+                              : draft.billingCycle === "QUARTERLY"
+                                ? preset.priceQuarterly
+                                : preset.priceMonthly;
+                          const unit =
+                            draft.billingCycle === "ANNUAL" ? "/yr" : draft.billingCycle === "QUARTERLY" ? "/qtr" : "/mo";
+                          return (
+                            <span className="font-mono font-semibold text-primary">
+                              ₹{price.toLocaleString("en-IN")}
+                              {unit}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {BILLING_CYCLE_OPTIONS.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() =>
+                              setDraft((p) =>
+                                p ? { ...p, billingCycle: c.id, durationDays: c.days } : p
+                              )
+                            }
+                            className={cn(
+                              "px-2 py-1.5 rounded-md border text-[11px] font-semibold transition-colors cursor-pointer text-center",
+                              draft.billingCycle === c.id
+                                ? "bg-primary text-primary-foreground border-primary"
+                                : "bg-card text-muted-foreground border-border hover:text-foreground"
+                            )}
+                          >
+                            <div>{c.label}</div>
+                            {c.badge && (
+                              <div className="text-[9px] opacity-80 font-normal">{c.badge}</div>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Status & Validity */}
                   <div className="grid grid-cols-2 gap-3">
@@ -434,6 +527,138 @@ export function UserAccessSheet({
                       )}
                     </div>
                   )}
+
+                  {/* Dedicated Static IP & Proxy Tunnel */}
+                  <div className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="font-semibold text-foreground flex items-center gap-1.5">
+                        <Server className="h-3.5 w-3.5 text-primary" />
+                        Dedicated Static IP &amp; Proxy
+                      </label>
+                      {user.entitlement?.staticIp?.readyForLive ? (
+                        <Badge variant="running" className="text-[10px]">Ready</Badge>
+                      ) : draft.allowLiveTrading ? (
+                        <Badge variant="secondary" className="text-[10px] text-warn">Needs IP/Proxy</Badge>
+                      ) : null}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {STATIC_IP_MODE_CHOICES.map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() =>
+                            setDraft((p) => (p ? { ...p, staticIpMode: m.id } : p))
+                          }
+                          className={cn(
+                            "rounded-md border px-2.5 py-2 text-left transition-colors cursor-pointer",
+                            draft.staticIpMode === m.id
+                              ? "border-primary bg-brand-subtle/30 text-foreground font-semibold"
+                              : "border-border bg-card text-muted-foreground hover:text-foreground"
+                          )}
+                        >
+                          <div className="text-[11px]">{m.label}</div>
+                          <div className="text-[9.5px] opacity-75 font-normal">{m.hint}</div>
+                        </button>
+                      ))}
+                    </div>
+
+                    {(draft.staticIpMode === "DEDICATED_MANAGED" || draft.staticIpMode === "BYO_PROXY") && (
+                      <div className="space-y-2.5 pt-1">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-semibold text-foreground/85">
+                              Assigned Static IP (Shown to Client)
+                            </label>
+                            <Input
+                              value={draft.assignedStaticIp}
+                              placeholder="e.g. 103.xx.xx.xx"
+                              onChange={(e) =>
+                                setDraft((p) => (p ? { ...p, assignedStaticIp: e.target.value } : p))
+                              }
+                              className="h-8 text-xs font-mono"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-semibold text-foreground/85">
+                              Provider Label (Optional)
+                            </label>
+                            <Input
+                              value={draft.staticIpLabel}
+                              placeholder="e.g. StaticIP.in Mumbai #12"
+                              onChange={(e) =>
+                                setDraft((p) => (p ? { ...p, staticIpLabel: e.target.value } : p))
+                              }
+                              className="h-8 text-xs"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-[11px] font-semibold text-foreground/85">
+                              Proxy URL (Encrypted in DB)
+                            </label>
+                            {user.entitlement?.staticIp?.hasProxyConfigured && !draft.clearProxy && (
+                              <span className="text-[10px] font-mono text-profit">
+                                Configured ({user.maskedProxy || "***"})
+                              </span>
+                            )}
+                          </div>
+                          <Input
+                            type="password"
+                            value={draft.proxyUrl}
+                            disabled={draft.clearProxy}
+                            placeholder={
+                              user.entitlement?.staticIp?.hasProxyConfigured
+                                ? "Leave blank to keep existing proxy URL"
+                                : "http://user:pass@ip:port or socks5://user:pass@ip:port"
+                            }
+                            onChange={(e) =>
+                              setDraft((p) => (p ? { ...p, proxyUrl: e.target.value } : p))
+                            }
+                            className="h-8 text-xs font-mono"
+                          />
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={testingProxy || (!draft.proxyUrl.trim() && !user.entitlement?.staticIp?.hasProxyConfigured)}
+                              onClick={handleTestProxy}
+                              className="h-7 px-2.5 text-[11px] gap-1"
+                            >
+                              <RefreshCw className={cn("h-3 w-3", testingProxy && "animate-spin")} />
+                              {testingProxy ? "Testing..." : "Test Proxy → Kite"}
+                            </Button>
+
+                            {user.entitlement?.staticIp?.hasProxyConfigured && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={draft.clearProxy ? "destructive" : "ghost"}
+                                onClick={() =>
+                                  setDraft((p) =>
+                                    p ? { ...p, clearProxy: !p.clearProxy, proxyUrl: "" } : p
+                                  )
+                                }
+                                className="h-7 px-2 text-[11px]"
+                              >
+                                {draft.clearProxy ? "Undo Clear Proxy" : "Clear Saved Proxy"}
+                              </Button>
+                            )}
+                          </div>
+                          {proxyTestResult && (
+                            <p className={cn("text-[11px] font-medium", proxyTestResult.ok ? "text-profit" : "text-loss")}>
+                              {proxyTestResult.ok
+                                ? `Reachable via ${proxyTestResult.protocol} (${proxyTestResult.latencyMs}ms)`
+                                : `Failed: ${proxyTestResult.error || "Unknown error"}`}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
 
                   {/* Notes */}
                   <div className="space-y-1.5">

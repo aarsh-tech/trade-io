@@ -1,4 +1,4 @@
-import type { AppPageModule, UserEntitlement } from "@/store";
+import type { AppPageModule, BillingCycle, StaticIpMode, UserEntitlement } from "@/store";
 
 export type PlanId = "FREE" | "PAPER" | "SINGLE_STRATEGY" | "PRO" | "ELITE" | "UNLIMITED";
 export type SubStatus = "ACTIVE" | "TRIAL" | "EXPIRED" | "CANCELLED";
@@ -17,6 +17,7 @@ export interface AdminUser {
   strategiesCount: number;
   hasActiveSession: boolean;
   lastActiveAt: string | null;
+  maskedProxy?: string | null;
   entitlement?: UserEntitlement;
 }
 
@@ -50,6 +51,7 @@ export interface AuditLogRow {
 export interface SubscriptionDraft {
   plan: PlanId;
   status: SubStatus;
+  billingCycle: BillingCycle;
   durationDays: string;
   maxLiveStrategies: string;
   allowAllStrategies: boolean;
@@ -58,6 +60,11 @@ export interface SubscriptionDraft {
   allowLiveTrading: boolean;
   allowScanners: boolean;
   notes: string;
+  staticIpMode: StaticIpMode;
+  assignedStaticIp: string;
+  proxyUrl: string;
+  clearProxy: boolean;
+  staticIpLabel: string;
 }
 
 export interface CreateUserDraft {
@@ -66,16 +73,25 @@ export interface CreateUserDraft {
   password: string;
   role: "USER" | "ADMIN";
   plan: PlanId;
+  billingCycle: BillingCycle;
   durationDays: string;
   allowAllStrategies: boolean;
   allowedStrategies: string[];
   allowedPages: AppPageModule[];
+  staticIpMode: StaticIpMode;
+  assignedStaticIp: string;
+  proxyUrl: string;
+  staticIpLabel: string;
 }
 
 export interface PlanPreset {
   id: PlanId;
   label: string;
   priceLabel: string;
+  priceMonthly: number;
+  priceQuarterly: number;
+  priceAnnual: number;
+  includesStaticIp: boolean;
   shortDesc: string;
   maxLive: number;
   live: boolean;
@@ -84,11 +100,37 @@ export interface PlanPreset {
   defaultPages: AppPageModule[];
 }
 
+export const BILLING_CYCLE_OPTIONS: {
+  id: BillingCycle;
+  label: string;
+  days: string;
+  badge?: string;
+}[] = [
+  { id: "MONTHLY", label: "Monthly", days: "30" },
+  { id: "QUARTERLY", label: "Quarterly", days: "90", badge: "Save ~10%" },
+  { id: "ANNUAL", label: "Annual", days: "365", badge: "Save ~20%" },
+];
+
+export const STATIC_IP_MODE_CHOICES: {
+  id: StaticIpMode;
+  label: string;
+  hint: string;
+}[] = [
+  { id: "NONE", label: "None (Paper Only)", hint: "No Live Static IP needed" },
+  { id: "DEDICATED_MANAGED", label: "Managed Static IP", hint: "StaticIP.in included in Live plan" },
+  { id: "BYO_PROXY", label: "BYO Static Proxy", hint: "Client's own relay/VPS proxy" },
+  { id: "SERVER_DIRECT", label: "Server Direct IP", hint: "Uses cloud host IP (Owner only)" },
+];
+
 export const PLAN_PRESETS: PlanPreset[] = [
   {
     id: "PAPER",
     label: "Starter Paper",
     priceLabel: "₹499/mo",
+    priceMonthly: 499,
+    priceQuarterly: 1349,
+    priceAnnual: 4799,
+    includesStaticIp: false,
     shortDesc: "Paper + Scanners",
     maxLive: 0,
     live: false,
@@ -99,8 +141,12 @@ export const PLAN_PRESETS: PlanPreset[] = [
   {
     id: "SINGLE_STRATEGY",
     label: "Single Strategy",
-    priceLabel: "₹999/mo",
-    shortDesc: "1 Live Slot",
+    priceLabel: "₹1,199/mo",
+    priceMonthly: 1199,
+    priceQuarterly: 3299,
+    priceAnnual: 11999,
+    includesStaticIp: true,
+    shortDesc: "1 Live + Static IP",
     maxLive: 1,
     live: true,
     scanners: true,
@@ -110,8 +156,12 @@ export const PLAN_PRESETS: PlanPreset[] = [
   {
     id: "PRO",
     label: "Pro Multi",
-    priceLabel: "₹1,499/mo",
-    shortDesc: "2 Live Slots",
+    priceLabel: "₹1,699/mo",
+    priceMonthly: 1699,
+    priceQuarterly: 4599,
+    priceAnnual: 16799,
+    includesStaticIp: true,
+    shortDesc: "2 Live + Static IP",
     maxLive: 2,
     live: true,
     scanners: true,
@@ -121,8 +171,12 @@ export const PLAN_PRESETS: PlanPreset[] = [
   {
     id: "ELITE",
     label: "Elite Scale",
-    priceLabel: "₹2,499/mo",
-    shortDesc: "5 Live Slots",
+    priceLabel: "₹2,699/mo",
+    priceMonthly: 2699,
+    priceQuarterly: 7299,
+    priceAnnual: 26399,
+    includesStaticIp: true,
+    shortDesc: "5 Live + Static IP",
     maxLive: 5,
     live: true,
     scanners: true,
@@ -133,6 +187,10 @@ export const PLAN_PRESETS: PlanPreset[] = [
     id: "UNLIMITED",
     label: "Owner Unlimited",
     priceLabel: "Full Access",
+    priceMonthly: 0,
+    priceQuarterly: 0,
+    priceAnnual: 0,
+    includesStaticIp: true,
     shortDesc: "No Limits",
     maxLive: -1,
     live: true,
@@ -144,6 +202,10 @@ export const PLAN_PRESETS: PlanPreset[] = [
     id: "FREE",
     label: "Free Trial",
     priceLabel: "₹0",
+    priceMonthly: 0,
+    priceQuarterly: 0,
+    priceAnnual: 0,
+    includesStaticIp: false,
     shortDesc: "Paper Preview",
     maxLive: 0,
     live: false,
@@ -173,6 +235,7 @@ export function draftFromUser(user: AdminUser): SubscriptionDraft {
   return {
     plan: (ent?.plan as PlanId) ?? "PAPER",
     status: (ent?.status as SubStatus) ?? "ACTIVE",
+    billingCycle: ent?.billingCycle ?? "MONTHLY",
     durationDays: ent?.daysRemaining && ent.daysRemaining > 0 ? String(ent.daysRemaining) : "30",
     maxLiveStrategies: String(ent?.maxLiveStrategies ?? 0),
     allowAllStrategies: ent?.allowAllStrategies ?? false,
@@ -181,5 +244,10 @@ export function draftFromUser(user: AdminUser): SubscriptionDraft {
     allowLiveTrading: ent?.allowLiveTrading ?? false,
     allowScanners: ent?.allowScanners ?? true,
     notes: ent?.notes ?? "",
+    staticIpMode: ent?.staticIp?.mode ?? "NONE",
+    assignedStaticIp: ent?.staticIp?.assignedIp ?? "",
+    proxyUrl: "",
+    clearProxy: false,
+    staticIpLabel: ent?.staticIp?.label ?? "",
   };
 }

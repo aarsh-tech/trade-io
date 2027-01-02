@@ -1,4 +1,11 @@
-import { Role, StrategyType, SubscriptionPlan, SubscriptionStatus } from '@prisma/client';
+import {
+  BillingCycle,
+  Role,
+  StaticIpMode,
+  StrategyType,
+  SubscriptionPlan,
+  SubscriptionStatus,
+} from '@prisma/client';
 
 export const ACTIVE_STRATEGY_TYPES: StrategyType[] = [
   StrategyType.BREAKOUT_15MIN,
@@ -23,6 +30,10 @@ export interface PlanDefinition {
   name: string;
   tagline: string;
   priceMonthlyInr: number;
+  priceQuarterlyInr: number;
+  priceAnnualInr: number;
+  includesStaticIp: boolean;
+  staticIpNote: string;
   maxLiveStrategies: number; // -1 = unlimited
   allowLiveTrading: boolean;
   allowScanners: boolean;
@@ -39,6 +50,10 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     name: 'Free Trial',
     tagline: 'Evaluate platform workspace in paper mode.',
     priceMonthlyInr: 0,
+    priceQuarterlyInr: 0,
+    priceAnnualInr: 0,
+    includesStaticIp: false,
+    staticIpNote: 'Paper workspace only — no Static IP required',
     maxLiveStrategies: 0,
     allowLiveTrading: false,
     allowScanners: false,
@@ -56,6 +71,10 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     name: 'Starter Paper & Scanners',
     tagline: 'Full market scanners and paper execution before going live.',
     priceMonthlyInr: 499,
+    priceQuarterlyInr: 1349,
+    priceAnnualInr: 4799,
+    includesStaticIp: false,
+    staticIpNote: 'Paper & Scanners only — no Static IP required',
     maxLiveStrategies: 0,
     allowLiveTrading: false,
     allowScanners: true,
@@ -65,14 +84,18 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
       'All live scanners (OHL, In-Play Radar, OI Build-up, Order Blocks, Swing VCP)',
       'Paper trading on admin-enabled strategies',
       'P&L Ledger & contract-note charge simulation',
-      'Zero live broker execution',
+      'Zero live broker execution (no Static IP needed)',
     ],
   },
   {
     plan: SubscriptionPlan.SINGLE_STRATEGY,
     name: 'Single Strategy Live',
-    tagline: 'Run 1 dedicated automated strategy live on your Zerodha account.',
-    priceMonthlyInr: 999,
+    tagline: 'Run 1 automated strategy live with your own dedicated Static IP included.',
+    priceMonthlyInr: 1199,
+    priceQuarterlyInr: 3299,
+    priceAnnualInr: 11999,
+    includesStaticIp: true,
+    staticIpNote: '1 Dedicated Static IP proxy included (Zero extra IP fee)',
     maxLiveStrategies: 1,
     allowLiveTrading: true,
     allowScanners: true,
@@ -81,16 +104,20 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     highlighted: true,
     features: [
       '1 live automated strategy slot (e.g. 15-Min Index Breakout or In-Play Fade)',
-      '09:15 IST Auto-Start + 15:05 IST Mandatory EOD Square-Off',
-      'Server Static IP routing via your own Kite Connect App',
+      '1 Dedicated Static IP proxy included for your Zerodha Kite Connect App',
+      '09:15 IST Auto-Start + custom EOD Square-Off & Cutoff controls',
       'Full market scanners, RMS Daily Loss Shield & Telegram alerts',
     ],
   },
   {
     plan: SubscriptionPlan.PRO,
     name: 'Pro Multi-Strategy',
-    tagline: 'Combine Index & Equity intraday engines with full scanner suite.',
-    priceMonthlyInr: 1499,
+    tagline: 'Combine Index & Equity intraday engines with Dedicated Static IP included.',
+    priceMonthlyInr: 1699,
+    priceQuarterlyInr: 4599,
+    priceAnnualInr: 16799,
+    includesStaticIp: true,
+    staticIpNote: '1 Dedicated Static IP proxy included (Zero extra IP fee)',
     maxLiveStrategies: 2,
     allowLiveTrading: true,
     allowScanners: true,
@@ -98,16 +125,20 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     defaultAllowedPages: ['DASHBOARD', 'STRATEGIES', 'PAPER_TRADES', 'BROKERS', 'SCANNERS'],
     features: [
       'Up to 2 live automated strategies simultaneously',
+      '1 Dedicated Static IP proxy included for live Kite order routing',
       'Access to all supported intraday & options strategies',
-      'All live scanners + 1-Click Radar bracket execution',
-      'RMS Kill Switch, Daily Loss Shield & Telegram alerts',
+      'All live scanners + RMS Kill Switch & Daily Loss Shield',
     ],
   },
   {
     plan: SubscriptionPlan.ELITE,
     name: 'Elite Scale',
-    tagline: 'Full multi-engine portfolio execution for active F&O desks.',
-    priceMonthlyInr: 2499,
+    tagline: 'Full multi-engine portfolio execution with Dedicated Static IP included.',
+    priceMonthlyInr: 2699,
+    priceQuarterlyInr: 7299,
+    priceAnnualInr: 26399,
+    includesStaticIp: true,
+    staticIpNote: '1 Dedicated Static IP proxy included + priority provisioning',
     maxLiveStrategies: 5,
     allowLiveTrading: true,
     allowScanners: true,
@@ -115,9 +146,9 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     defaultAllowedPages: ['DASHBOARD', 'STRATEGIES', 'PAPER_TRADES', 'BROKERS', 'SCANNERS'],
     features: [
       'Up to 5 live automated strategies simultaneously',
+      '1 Dedicated Static IP proxy included + priority IP provisioning',
       'All engines: Index Breakout, Stocks-in-Play, Option Scalper, Iron Condor, EMA-VWAP',
-      'All live scanners & Swing VCP analytics',
-      'Priority support & custom RMS limits configuration',
+      'All live scanners, Swing VCP analytics & priority RMS tuning',
     ],
   },
   {
@@ -125,6 +156,10 @@ export const SUBSCRIPTION_PLANS: PlanDefinition[] = [
     name: 'Owner / Unlimited',
     tagline: 'Full unrestricted platform access.',
     priceMonthlyInr: 0,
+    priceQuarterlyInr: 0,
+    priceAnnualInr: 0,
+    includesStaticIp: true,
+    staticIpNote: 'Server Direct / Dedicated Static IP enabled',
     maxLiveStrategies: -1,
     allowLiveTrading: true,
     allowScanners: true,
@@ -143,6 +178,12 @@ export const PLAN_BY_ID = new Map<SubscriptionPlan, PlanDefinition>(
   SUBSCRIPTION_PLANS.map((p) => [p.plan, p]),
 );
 
+export const BILLING_CYCLE_DAYS: Record<BillingCycle, number> = {
+  MONTHLY: 30,
+  QUARTERLY: 90,
+  ANNUAL: 365,
+};
+
 export const NO_GUARANTEED_RETURNS_POLICY = {
   version: '2026-12-v1',
   title: 'No Guaranteed Returns & Algorithmic Trading Risk Policy',
@@ -151,7 +192,7 @@ export const NO_GUARANTEED_RETURNS_POLICY = {
     'There are NO guaranteed profits, fixed returns, or assured monthly income. Backtests and historical simulations do not guarantee future performance.',
     'Per SEBI studies on individual F&O traders, ~9 out of 10 individual traders in equity derivatives incurred net losses, plus substantial statutory & brokerage costs.',
     'Clients connect their own Zerodha Kite Connect API credentials, maintain their own broker funds, choose their own strategy parameters and rupee stop-loss limits, and retain full control via the Kill Switch and manual Square-Off.',
-    'Subscription fees cover software access, infrastructure, and execution tooling only and are independent of trading profits or losses.',
+    'Subscription fees cover software access, dedicated static IP proxy infrastructure (on Live plans), and execution tooling only and are independent of trading profits or losses.',
   ],
 };
 
@@ -161,6 +202,7 @@ export interface SubscriptionUserLike {
   role: Role;
   subscriptionPlan?: SubscriptionPlan | null;
   subscriptionStatus?: SubscriptionStatus | null;
+  billingCycle?: BillingCycle | null;
   subscriptionStartsAt?: Date | string | null;
   subscriptionExpiresAt?: Date | string | null;
   maxLiveStrategies?: number | null;
@@ -171,12 +213,26 @@ export interface SubscriptionUserLike {
   allowScanners?: boolean | null;
   subscriptionNotes?: string | null;
   riskAcceptedAt?: Date | string | null;
+  staticIpMode?: StaticIpMode | null;
+  assignedStaticIp?: string | null;
+  proxyUrlEnc?: string | null;
+  staticIpLabel?: string | null;
+}
+
+export interface StaticIpEntitlement {
+  mode: StaticIpMode;
+  assignedIp: string | null;
+  label: string | null;
+  hasProxyConfigured: boolean;
+  effectiveIp: string | null;
+  readyForLive: boolean;
 }
 
 export interface EffectiveEntitlement {
   plan: SubscriptionPlan;
   planName: string;
   status: SubscriptionStatus;
+  billingCycle: BillingCycle;
   isActive: boolean;
   isOwnerBypass: boolean;
   allowLiveTrading: boolean;
@@ -190,6 +246,57 @@ export interface EffectiveEntitlement {
   daysRemaining: number | null;
   riskAcceptedAt: string | null;
   notes: string | null;
+  staticIp: StaticIpEntitlement;
+}
+
+export function resolveServerStaticIp(): string {
+  return (process.env.PUBLIC_STATIC_IP || '15.135.45.92').trim();
+}
+
+export function resolveStaticIpEntitlement(
+  user: SubscriptionUserLike,
+  isOwnerOrUnlimited: boolean,
+): StaticIpEntitlement {
+  const serverIp = resolveServerStaticIp();
+  const hasProxyConfigured = Boolean(user.proxyUrlEnc && user.proxyUrlEnc.trim());
+  const assignedIp = user.assignedStaticIp ? user.assignedStaticIp.trim() || null : null;
+  const label = user.staticIpLabel ? user.staticIpLabel.trim() || null : null;
+
+  let mode: StaticIpMode = user.staticIpMode ?? StaticIpMode.NONE;
+  if (isOwnerOrUnlimited && mode === StaticIpMode.NONE) {
+    mode = StaticIpMode.SERVER_DIRECT;
+  }
+
+  if (mode === StaticIpMode.SERVER_DIRECT) {
+    return {
+      mode,
+      assignedIp,
+      label: label || 'Cloud Execution Server IP',
+      hasProxyConfigured,
+      effectiveIp: serverIp,
+      readyForLive: true,
+    };
+  }
+
+  if (mode === StaticIpMode.DEDICATED_MANAGED || mode === StaticIpMode.BYO_PROXY) {
+    return {
+      mode,
+      assignedIp,
+      label,
+      hasProxyConfigured,
+      effectiveIp: assignedIp,
+      readyForLive: Boolean(assignedIp && hasProxyConfigured),
+    };
+  }
+
+  return {
+    mode: StaticIpMode.NONE,
+    assignedIp: null,
+    label,
+    hasProxyConfigured,
+    effectiveIp: null,
+    readyForLive: isOwnerOrUnlimited,
+  };
 }
 
 /**
@@ -217,12 +324,14 @@ export function resolveEffectiveEntitlement(
   const riskAcceptedAt = user.riskAcceptedAt
     ? new Date(user.riskAcceptedAt).toISOString()
     : null;
+  const billingCycle = user.billingCycle ?? BillingCycle.MONTHLY;
 
   if (isOwnerAccount(user) || user.subscriptionPlan === SubscriptionPlan.UNLIMITED) {
     return {
       plan: SubscriptionPlan.UNLIMITED,
       planName: 'Owner / Unlimited',
       status: SubscriptionStatus.ACTIVE,
+      billingCycle,
       isActive: true,
       isOwnerBypass: isOwnerAccount(user),
       allowLiveTrading: true,
@@ -236,6 +345,7 @@ export function resolveEffectiveEntitlement(
       daysRemaining: null,
       riskAcceptedAt,
       notes: user.subscriptionNotes ?? null,
+      staticIp: resolveStaticIpEntitlement(user, true),
     };
   }
 
@@ -257,11 +367,12 @@ export function resolveEffectiveEntitlement(
     ? Math.max(0, Math.ceil((expiresDate.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)))
     : null;
 
-  const validPages = Array.isArray(user.allowedPages) && user.allowedPages.length > 0
-    ? (user.allowedPages.filter((p): p is AppPageModule =>
-        (APP_PAGE_MODULES as readonly string[]).includes(p),
-      ))
-    : [...def.defaultAllowedPages];
+  const validPages =
+    Array.isArray(user.allowedPages) && user.allowedPages.length > 0
+      ? user.allowedPages.filter((p): p is AppPageModule =>
+          (APP_PAGE_MODULES as readonly string[]).includes(p),
+        )
+      : [...def.defaultAllowedPages];
 
   const allowScanners = isActive && (user.allowScanners ?? def.allowScanners);
   const effectivePages = validPages.filter((p) => {
@@ -273,6 +384,7 @@ export function resolveEffectiveEntitlement(
     plan,
     planName: def.name,
     status: effectiveStatus,
+    billingCycle,
     isActive,
     isOwnerBypass: false,
     allowLiveTrading: isActive && (user.allowLiveTrading ?? def.allowLiveTrading),
@@ -286,5 +398,6 @@ export function resolveEffectiveEntitlement(
     daysRemaining,
     riskAcceptedAt,
     notes: user.subscriptionNotes ?? null,
+    staticIp: resolveStaticIpEntitlement(user, false),
   };
 }

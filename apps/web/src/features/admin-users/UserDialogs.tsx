@@ -23,6 +23,7 @@ import {
 import { Check, Copy, KeyRound, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import {
+  BILLING_CYCLE_OPTIONS,
   PAGE_MODULE_CHOICES,
   PLAN_PRESETS,
   STRATEGY_CHOICES,
@@ -30,6 +31,7 @@ import {
   type CreateUserDraft,
   type PlanId,
 } from "./types";
+import type { BillingCycle } from "@/store";
 
 interface ProvisionUserDialogProps {
   open: boolean;
@@ -43,10 +45,15 @@ const INITIAL_DRAFT: CreateUserDraft = {
   password: "",
   role: "USER",
   plan: "SINGLE_STRATEGY",
+  billingCycle: "MONTHLY",
   durationDays: "30",
   allowAllStrategies: false,
   allowedStrategies: ["BREAKOUT_15MIN"],
   allowedPages: ["DASHBOARD", "STRATEGIES", "PAPER_TRADES", "BROKERS", "SCANNERS"],
+  staticIpMode: "DEDICATED_MANAGED",
+  assignedStaticIp: "",
+  proxyUrl: "",
+  staticIpLabel: "",
 };
 
 export function ProvisionUserDialog({ open, onOpenChange, onProvision }: ProvisionUserDialogProps) {
@@ -201,6 +208,12 @@ export function ProvisionUserDialog({ open, onOpenChange, onProvision }: Provisi
                           plan: next,
                           allowAllStrategies: preset?.allStrategies ?? false,
                           allowedPages: preset ? [...preset.defaultPages] : draft.allowedPages,
+                          staticIpMode:
+                            next === "UNLIMITED"
+                              ? "SERVER_DIRECT"
+                              : !preset?.live
+                                ? "NONE"
+                                : "DEDICATED_MANAGED",
                         });
                       }}
                     >
@@ -217,20 +230,70 @@ export function ProvisionUserDialog({ open, onOpenChange, onProvision }: Provisi
                     </Select>
                   </div>
                   <div className="space-y-1">
-                    <label className="font-semibold text-foreground/85">Validity (Days)</label>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={3650}
-                      value={draft.durationDays}
-                      onChange={(e) => setDraft({ ...draft, durationDays: e.target.value })}
-                      className="h-9 text-xs"
-                    />
+                    <label className="font-semibold text-foreground/85">Billing Cycle</label>
+                    <Select
+                      value={draft.billingCycle}
+                      onValueChange={(v) => {
+                        const next = v as BillingCycle;
+                        const opt = BILLING_CYCLE_OPTIONS.find((x) => x.id === next);
+                        setDraft({
+                          ...draft,
+                          billingCycle: next,
+                          durationDays: opt?.days ?? draft.durationDays,
+                        });
+                      }}
+                    >
+                      <SelectTrigger className="h-9 bg-background text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {BILLING_CYCLE_OPTIONS.map((c) => (
+                          <SelectItem key={c.id} value={c.id}>
+                            {c.label} ({c.days}d){c.badge ? ` · ${c.badge}` : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
 
                 {draft.plan !== "UNLIMITED" && (
                   <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="font-semibold text-foreground/85">Validity (Days)</label>
+                        <Input
+                          type="number"
+                          min={1}
+                          max={3650}
+                          value={draft.durationDays}
+                          onChange={(e) => setDraft({ ...draft, durationDays: e.target.value })}
+                          className="h-9 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="font-semibold text-foreground/85">Dedicated Static IP (Optional)</label>
+                        <Input
+                          placeholder="e.g. 103.xx.xx.xx"
+                          value={draft.assignedStaticIp}
+                          onChange={(e) => setDraft({ ...draft, assignedStaticIp: e.target.value })}
+                          className="h-9 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    {draft.plan !== "PAPER" && draft.plan !== "FREE" && (
+                      <div className="space-y-1">
+                        <label className="font-semibold text-foreground/85">Static IP Proxy URL (Optional)</label>
+                        <Input
+                          type="password"
+                          placeholder="http://user:pass@ip:port or socks5://user:pass@ip:port"
+                          value={draft.proxyUrl}
+                          onChange={(e) => setDraft({ ...draft, proxyUrl: e.target.value })}
+                          className="h-9 text-xs font-mono"
+                        />
+                      </div>
+                    )}
                     <div className="space-y-1.5">
                       <Label className="font-semibold text-foreground/85">Visible Pages / Modules</Label>
                       <div className="grid grid-cols-2 gap-1.5 rounded-md border border-border bg-muted/20 p-2.5">

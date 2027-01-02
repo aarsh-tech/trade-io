@@ -97,7 +97,7 @@ export function Step4BrokerReview({ form, set, brokers, errors, liveAck, onLiveA
             <span className="block text-xs text-muted-foreground">
               {liveAllowed
                 ? "Places real orders with real money on your connected broker account, including stop-loss orders."
-                : "Your current subscription only allows Paper execution. Upgrade to Single Strategy (₹999/mo) or Pro for live orders."}
+                : "Your current subscription only allows Paper execution. Upgrade to Single Strategy (₹1,199/mo incl. Static IP) or Pro for live orders."}
             </span>
           </button>
         </div>

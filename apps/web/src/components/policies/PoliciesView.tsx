@@ -95,7 +95,7 @@ export function PoliciesView() {
               <strong>2.1 Client Broker Account &amp; API Credentials:</strong> You connect your own Zerodha Kite Connect App (<code>api_key</code> and <code>api_secret</code>). Zerodha levies its own Kite Connect API subscription fees separately directly on your broker account/billing.
             </p>
             <p>
-              <strong>2.2 Static IP Whitelisting:</strong> Under exchange/broker static IP rules, you must whitelist Tradeio&apos;s designated execution server static IP in your Kite Connect developer console so orders originate from an authorized fixed IP. You do not need a personal home static IP unless running a self-hosted instance.
+              <strong>2.2 Dedicated Static IP Whitelisting:</strong> Under exchange and Zerodha Kite Connect rules, each client Kite Connect App must whitelist a unique Static IP (multiple users cannot share one IP). Live plans automatically include a dedicated Static IP proxy provisioned for your account, or you may supply your own proxy/relay endpoint. Enter only your assigned IP from the Brokers or Plan page into <code>developers.kite.trade</code>.
             </p>
             <p>
               <strong>2.3 Daily Broker Login:</strong> Zerodha invalidates Kite access tokens daily (~06:00 AM IST). You are responsible for completing your morning 2FA OAuth login via the Brokers page before 09:15 IST on days you intend to trade live.
@@ -114,7 +114,7 @@ export function PoliciesView() {
           </div>
           <div className="space-y-2.5 text-[13.5px] text-foreground/80 leading-relaxed">
             <p>
-              <strong>3.1 Software Access Plans:</strong> Monthly fees buy access to software modules, strategy execution slots, scanners, and cloud server runtime (Starter Paper ₹499/mo, Single Strategy ₹999/mo, Pro Multi-Strategy ₹1,499/mo, Elite Scale ₹2,499/mo). Fees are independent of trading profit or loss.
+              <strong>3.1 Software Access Plans &amp; Billing Cycles:</strong> Available in Monthly, Quarterly, and Annual billing in INR. Live plans include a Dedicated Static IP proxy at no extra fee (Starter Paper ₹499/mo · ₹1,349/qtr · ₹4,799/yr; Single Strategy Live ₹1,199/mo · ₹3,299/qtr · ₹11,999/yr; Pro Multi-Strategy ₹1,699/mo · ₹4,599/qtr · ₹16,799/yr; Elite Scale ₹2,699/mo · ₹7,299/qtr · ₹26,399/yr). Fees are independent of trading profit or loss.
             </p>
             <p>
               <strong>3.2 Expiry Safety Guarantee:</strong> If your monthly subscription expires while a trade is open, the system blocks <em>new</em> automated entries and strategy starts, while keeping manual Square-Off, Stop, and risk-management exits available so open positions are never stranded.

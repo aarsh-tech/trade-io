@@ -1,16 +1,19 @@
 import { KiteRateLimiter } from './kite-rate-limiter';
-import { Injectable, ConflictException, NotFoundException, BadRequestException, HttpException, Logger } from '@nestjs/common';
+import { Injectable, ConflictException, NotFoundException, BadRequestException, ForbiddenException, HttpException, Logger } from '@nestjs/common';
 import { OrderGateway } from '../order-gateway/order-gateway.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { ConnectBrokerDto } from './dto/broker.dto';
+import { ConnectBrokerDto, UpdateBrokerStaticIpDto } from './dto/broker.dto';
 import { encrypt, decrypt } from '../common/utils/crypto';
 import { isKiteAuthError } from '../common/utils/kite-errors';
 import { BrokerClientFactory } from './broker-client.factory';
-import { BrokerType } from '@prisma/client';
+import { BrokerType, StaticIpMode } from '@prisma/client';
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { nextKiteTokenExpiry } from '../market/market-calendar';
 import { resolveJwtSecret } from '../auth/jwt-secret';
 import { IdempotencyStore } from './idempotency.store';
+import { maskProxyUrl, parseProxyUrl, testKiteProxy } from './kite-relay';
+import { UsersService } from '../users/users.service';
+import * as https from 'https';
 
 
 @Injectable()
@@ -353,7 +356,7 @@ export class BrokersService {
   }
 
   async list(userId: string) {
-    return this.prisma.brokerAccount.findMany({
+    const accounts = await this.prisma.brokerAccount.findMany({
       where: { userId },
       select: {
         id: true,
@@ -362,8 +365,27 @@ export class BrokersService {
         isActive: true,
         tokenExpiry: true,
         tokenHealth: true,
+        staticIpMode: true,
+        assignedStaticIp: true,
+        proxyUrlEnc: true,
+        staticIpLabel: true,
         createdAt: true,
       },
+    });
+    return accounts.map(({ proxyUrlEnc, ...rest }) => {
+      let maskedProxy: string | null = null;
+      if (proxyUrlEnc) {
+        try {
+          maskedProxy = maskProxyUrl(decrypt(proxyUrlEnc));
+        } catch {
+          maskedProxy = '***';
+        }
+      }
+      return {
+        ...rest,
+        hasProxyConfigured: Boolean(proxyUrlEnc),
+        maskedProxy,
+      };
     });
   }
 
@@ -377,18 +399,177 @@ export class BrokersService {
       throw new ConflictException(`You already have a ${dto.broker} account connected.`);
     }
 
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        staticIpMode: true,
+        assignedStaticIp: true,
+        proxyUrlEnc: true,
+        staticIpLabel: true,
+      },
+    });
+
     const apiKeyEnc = encrypt(dto.apiKey);
     const apiSecretEnc = encrypt(dto.apiSecret);
 
-    return this.prisma.brokerAccount.create({
+    const created = await this.prisma.brokerAccount.create({
       data: {
         userId,
         broker: dto.broker,
         clientId: dto.clientId,
         apiKeyEnc,
         apiSecretEnc,
+        staticIpMode: user?.staticIpMode ?? StaticIpMode.NONE,
+        assignedStaticIp: user?.assignedStaticIp ?? null,
+        proxyUrlEnc: user?.proxyUrlEnc ?? null,
+        staticIpLabel: user?.staticIpLabel ?? null,
       },
     });
+    const { proxyUrlEnc: _omitProxy, apiKeyEnc: _omitKey, apiSecretEnc: _omitSec, ...safeCreated } = created;
+    return safeCreated;
+  }
+
+  async updateStaticIp(userId: string, accountId: string, dto: UpdateBrokerStaticIpDto) {
+    const acc = await this.prisma.brokerAccount.findUnique({
+      where: { id: accountId },
+      include: {
+        user: {
+          select: { staticIpMode: true },
+        },
+      },
+    });
+    if (!acc || acc.userId !== userId) {
+      throw new NotFoundException('Broker account not found');
+    }
+
+    if (acc.user?.staticIpMode === StaticIpMode.DEDICATED_MANAGED) {
+      throw new ForbiddenException(
+        'Your account uses a Managed Dedicated Static IP provisioned by your administrator. Contact Admin if you need your IP changed.',
+      );
+    }
+    if (acc.user?.staticIpMode === StaticIpMode.SERVER_DIRECT) {
+      throw new ForbiddenException(
+        'Your account is configured for Server Direct routing. Switch Static IP mode in Admin before applying a BYO proxy.',
+      );
+    }
+
+    if (dto.clear) {
+      await this.prisma.brokerAccount.update({
+        where: { id: accountId },
+        data: {
+          staticIpMode: StaticIpMode.NONE,
+          assignedStaticIp: null,
+          proxyUrlEnc: null,
+          staticIpLabel: null,
+        },
+      });
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          staticIpMode: StaticIpMode.NONE,
+          assignedStaticIp: null,
+          proxyUrlEnc: null,
+          staticIpLabel: null,
+        },
+      });
+      this.factory.invalidateClient(accountId);
+      UsersService.invalidateAuthCache(userId);
+      return { staticIpMode: StaticIpMode.NONE, assignedStaticIp: null, hasProxyConfigured: false };
+    }
+
+    const assignedStaticIp = (dto.assignedStaticIp || '').trim();
+    if (!assignedStaticIp) {
+      throw new BadRequestException('Static IP address is required');
+    }
+
+    let nextProxyUrlEnc = acc.proxyUrlEnc;
+    const rawProxy = (dto.proxyUrl || '').trim();
+    if (rawProxy) {
+      try {
+        parseProxyUrl(rawProxy);
+      } catch (err: any) {
+        throw new BadRequestException(err?.message || 'Invalid proxy URL');
+      }
+      nextProxyUrlEnc = encrypt(rawProxy);
+    } else if (!nextProxyUrlEnc) {
+      throw new BadRequestException('Proxy URL (http://user:pass@ip:port or socks5://...) is required');
+    }
+
+    const label = (dto.staticIpLabel || '').trim() || 'BYO Static IP Proxy';
+
+    await this.prisma.brokerAccount.update({
+      where: { id: accountId },
+      data: {
+        staticIpMode: StaticIpMode.BYO_PROXY,
+        assignedStaticIp,
+        proxyUrlEnc: nextProxyUrlEnc,
+        staticIpLabel: label,
+      },
+    });
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        staticIpMode: StaticIpMode.BYO_PROXY,
+        assignedStaticIp,
+        proxyUrlEnc: nextProxyUrlEnc,
+        staticIpLabel: label,
+      },
+    });
+
+    this.factory.invalidateClient(accountId);
+    UsersService.invalidateAuthCache(userId);
+
+    return {
+      staticIpMode: StaticIpMode.BYO_PROXY,
+      assignedStaticIp,
+      staticIpLabel: label,
+      hasProxyConfigured: Boolean(nextProxyUrlEnc),
+    };
+  }
+
+  async testStaticIp(userId: string, accountId: string, overrideProxyUrl?: string) {
+    const acc = await this.prisma.brokerAccount.findUnique({ where: { id: accountId } });
+    if (!acc || acc.userId !== userId) {
+      throw new NotFoundException('Broker account not found');
+    }
+
+    if (acc.staticIpMode === StaticIpMode.SERVER_DIRECT && !overrideProxyUrl?.trim()) {
+      const startedAt = Date.now();
+      const directOk = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+        const req = https.request(
+          { hostname: 'api.kite.trade', port: 443, path: '/', method: 'HEAD', timeout: 5000 },
+          (res) => {
+            res.resume();
+            resolve({ ok: true });
+          },
+        );
+        req.on('timeout', () => {
+          req.destroy();
+          resolve({ ok: false, error: 'Direct Kite request timed out' });
+        });
+        req.on('error', (err) => resolve({ ok: false, error: err?.message || 'Direct request failed' }));
+        req.end();
+      });
+      return {
+        ...directOk,
+        latencyMs: Date.now() - startedAt,
+        protocol: 'DIRECT',
+        mode: acc.staticIpMode,
+        assignedStaticIp: acc.assignedStaticIp,
+      };
+    }
+
+    const targetUrl = (overrideProxyUrl || '').trim() || (acc.proxyUrlEnc ? decrypt(acc.proxyUrlEnc) : '');
+    if (!targetUrl) {
+      throw new BadRequestException('No Static IP proxy URL is configured for this account yet.');
+    }
+
+    const res = await testKiteProxy(targetUrl);
+    return {
+      ...res,
+      mode: acc.staticIpMode,
+      assignedStaticIp: acc.assignedStaticIp,
+    };
   }
 
   async disconnect(userId: string, accountId: string) {
