@@ -449,34 +449,34 @@ export default function IntradayPicksPage() {
 
             {/* Max Risk, Margin Cap & Search */}
             <div className="flex items-center gap-3 flex-wrap">
-              <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 bg-muted/50 text-xs">
+              <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-1 bg-muted/50 text-xs">
                 <Shield className="h-3.5 w-3.5 text-loss" />
                 <span className="text-[11px] font-semibold text-muted-foreground">Max Risk:</span>
                 <div className="flex items-center gap-1">
                   <span className="font-mono font-semibold text-foreground">₹</span>
-                  <input
+                  <Input
                     type="number"
                     min={50}
                     step={50}
                     value={maxRiskRs}
                     onChange={(e) => setMaxRiskRs(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-16 bg-transparent font-mono font-semibold text-foreground focus:outline-none text-xs"
+                    className="h-6 w-16 border-0 bg-transparent px-1 py-0 font-mono font-semibold text-xs focus:ring-0"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 bg-muted/50 text-xs" title="MIS margin cap (5x buying power)">
+              <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-1 bg-muted/50 text-xs" title="MIS margin cap (5x buying power)">
                 <Wallet className="h-3.5 w-3.5 text-accent-foreground" />
                 <span className="text-[11px] font-semibold text-muted-foreground">Margin Cap:</span>
                 <div className="flex items-center gap-1">
                   <span className="font-mono font-semibold text-foreground">₹</span>
-                  <input
+                  <Input
                     type="number"
                     min={1000}
                     step={1000}
                     value={maxMarginRs}
                     onChange={(e) => setMaxMarginRs(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-20 bg-transparent font-mono font-semibold text-foreground focus:outline-none text-xs"
+                    className="h-6 w-20 border-0 bg-transparent px-1 py-0 font-mono font-semibold text-xs focus:ring-0"
                   />
                 </div>
               </div>

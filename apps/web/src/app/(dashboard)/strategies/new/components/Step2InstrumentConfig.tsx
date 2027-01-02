@@ -3,7 +3,9 @@
 import React from "react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Select,
   SelectContent,
@@ -71,7 +73,21 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
       {form.type === "STOCKS_IN_PLAY" && (
         <>
           <Section title="Setup" description="The fade, trend and opening-range setups use the same 09:20 opening-volume scan. The OI setup instead trades yesterday's NSE futures data in the pre-open auction.">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <RadioGroup
+              value={form.sipSetup}
+              onValueChange={(nextSetup) => {
+                const val = nextSetup as StrategyFormState["sipSetup"];
+                set("sipSetup", val);
+                // Each setup's backtested defaults for the fields they share.
+                set("maxTradesPerDay", val === "ORB" ? "2" : "1");
+                set("sipMinAvgValueCr", val === "ORB" ? "25" : "10");
+                if (val === "OI") { set("sipStopPct", "1"); set("sipTargetR", "3"); }
+                if (val === "OI_LIVE") { set("sipStopPct", "1.8"); set("sipTargetR", "2.5"); set("sipBreakevenAtR", "1.2"); set("sipBreakevenLockR", "0.2"); set("sipProfitLock", true); set("sipAllowLongs", true); set("sipRequireVwap", true); set("sipMinAtrPct", "2"); set("sipStopAtrMult", "0.4"); }
+                if (val === "FADE" && (form.sipSetup === "OI" || form.sipSetup === "OI_LIVE")) { set("sipStopPct", "1.2"); set("sipTargetR", "0"); set("sipStopAtrMult", "0.4"); }
+                if (val === "ORB" && form.sipSetup === "OI_LIVE") set("sipAllowLongs", false);
+              }}
+              className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+            >
               {([
                 {
                   value: "TREND",
@@ -101,23 +117,13 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
               ] as const).map((o) => (
                 <label
                   key={o.value}
+                  htmlFor={`sip-setup-${o.value}`}
                   className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors hover:bg-muted ${form.sipSetup === o.value ? "border-primary bg-muted" : "border-border bg-card"}`}
                 >
-                  <input
-                    type="radio"
-                    name="sipSetup"
-                    checked={form.sipSetup === o.value}
-                    onChange={() => {
-                      set("sipSetup", o.value);
-                      // Each setup's backtested defaults for the fields they share.
-                      set("maxTradesPerDay", o.value === "ORB" ? "2" : "1");
-                      set("sipMinAvgValueCr", o.value === "ORB" ? "25" : "10");
-                      if (o.value === "OI") { set("sipStopPct", "1"); set("sipTargetR", "3"); }
-                      if (o.value === "OI_LIVE") { set("sipStopPct", "1.8"); set("sipTargetR", "2.5"); set("sipBreakevenAtR", "1.2"); set("sipBreakevenLockR", "0.2"); set("sipProfitLock", true); set("sipAllowLongs", true); set("sipRequireVwap", true); set("sipMinAtrPct", "2"); set("sipStopAtrMult", "0.4"); }
-                      if (o.value === "FADE" && (form.sipSetup === "OI" || form.sipSetup === "OI_LIVE")) { set("sipStopPct", "1.2"); set("sipTargetR", "0"); set("sipStopAtrMult", "0.4"); }
-                      if (o.value === "ORB" && form.sipSetup === "OI_LIVE") set("sipAllowLongs", false);
-                    }}
-                    className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer"
+                  <RadioGroupItem
+                    id={`sip-setup-${o.value}`}
+                    value={o.value}
+                    className="mt-0.5 shrink-0"
                   />
                   <span>
                     <span className="block text-xs font-semibold text-foreground">{o.title}</span>
@@ -125,7 +131,7 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                   </span>
                 </label>
               ))}
-            </div>
+            </RadioGroup>
           </Section>
 
           <Section
@@ -168,11 +174,10 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 1 trade a day: the first stock to qualify. If several qualify in the same minute, the biggest OI rise goes first. Every stock that qualifies is written to the console, traded or not, so the rule can be checked after a few weeks.
               </div>
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.sipAllowLongs === true}
-                  onChange={(e) => set("sipAllowLongs", e.target.checked)}
-                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                  onCheckedChange={(val) => set("sipAllowLongs", !!val)}
+                  className="mt-0.5 shrink-0"
                 />
                 <span>
                   <span className="block text-xs font-semibold text-foreground">Also buy long build-ups</span>
@@ -201,11 +206,10 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
               )}
               {form.sipSetup === "TREND" && (
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.sipWithGapOnly !== false}
-                  onChange={(e) => set("sipWithGapOnly", e.target.checked)}
-                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                  onCheckedChange={(val) => set("sipWithGapOnly", !!val)}
+                  className="mt-0.5 shrink-0"
                 />
                 <span>
                   <span className="block text-xs font-semibold text-foreground">Only trade with the gap</span>
@@ -215,11 +219,10 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
               )}
               {form.sipSetup === "FADE" && (
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.sipFadeLongs === true}
-                  onChange={(e) => set("sipFadeLongs", e.target.checked)}
-                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                  onCheckedChange={(val) => set("sipFadeLongs", !!val)}
+                  className="mt-0.5 shrink-0"
                 />
                 <span>
                   <span className="block text-xs font-semibold text-foreground">Also trade the long side (gap-down stocks)</span>
@@ -229,11 +232,10 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
               )}
               {form.sipSetup === "FADE" && (
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.sipRunShort === true}
-                  onChange={(e) => set("sipRunShort", e.target.checked)}
-                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                  onCheckedChange={(val) => set("sipRunShort", !!val)}
+                  className="mt-0.5 shrink-0"
                 />
                 <span>
                   <span className="block text-xs font-semibold text-foreground">Add-on: run-up short (optional, 1 extra trade a day)</span>
@@ -243,11 +245,10 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
               )}
               {form.sipSetup === "FADE" && (
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.sipRangeFallback === true}
-                  onChange={(e) => set("sipRangeFallback", e.target.checked)}
-                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                  onCheckedChange={(val) => set("sipRangeFallback", !!val)}
+                  className="mt-0.5 shrink-0"
                 />
                 <span>
                   <span className="block text-xs font-semibold text-foreground">Tight 5-day range breakdown fallback (off by default)</span>
@@ -258,11 +259,10 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
               {form.sipSetup === "ORB" && (
               <>
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.sipAllowLongs === true}
-                  onChange={(e) => set("sipAllowLongs", e.target.checked)}
-                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                  onCheckedChange={(val) => set("sipAllowLongs", !!val)}
+                  className="mt-0.5 shrink-0"
                 />
                 <span>
                   <span className="block text-xs font-semibold text-foreground">Also buy stocks whose first candle is green</span>
@@ -270,11 +270,10 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 </span>
               </label>
               <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.sipRequireVwap === true && form.sipOiBoost === true}
-                  onChange={(e) => {
-                    const on = e.target.checked;
+                  onCheckedChange={(checked) => {
+                    const on = !!checked;
                     set("sipRequireVwap", on);
                     set("sipOiBoost", on);
                     set("sipMinAtrPct", on ? "2" : "0");
@@ -504,26 +503,28 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
               hint={`Total Qty = ${Number(form.lots || 1) * (form.lotSize || getLotSize(form.symbol, form.lotSize))}`}
             />
             <div>
-              <label className="text-xs sm:text-sm font-semibold text-foreground mb-2 block">Strike Moneyness</label>
-              <select
-                value={form.b15Moneyness || "ITM"}
-                onChange={(e) => set("b15Moneyness", e.target.value)}
-                className="flex h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 font-semibold"
-              >
-                <option value="ITM">1-Step ITM (Recommended — higher delta, less theta)</option>
-                <option value="ATM">ATM (At-The-Money)</option>
-              </select>
+              <Label className="text-xs sm:text-sm font-semibold text-foreground mb-2 block">Strike Moneyness</Label>
+              <Select value={form.b15Moneyness || "ITM"} onValueChange={(v) => set("b15Moneyness", v)}>
+                <SelectTrigger className="h-10 bg-background text-xs font-semibold">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ITM">1-Step ITM (Recommended — higher delta, less theta)</SelectItem>
+                  <SelectItem value="ATM">ATM (At-The-Money)</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div>
-              <label className="text-xs sm:text-sm font-semibold text-foreground mb-2 block">Product</label>
-              <select
-                value={form.product}
-                onChange={(e) => set("product", e.target.value)}
-                className="flex h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 font-semibold"
-              >
-                <option value="MIS">MIS (Intraday)</option>
-                <option value="NRML">NRML (Overnight)</option>
-              </select>
+              <Label className="text-xs sm:text-sm font-semibold text-foreground mb-2 block">Product</Label>
+              <Select value={form.product} onValueChange={(v) => set("product", v)}>
+                <SelectTrigger className="h-10 bg-background text-xs font-semibold">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="MIS">MIS (Intraday)</SelectItem>
+                  <SelectItem value="NRML">NRML (Overnight)</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
         </div>
@@ -581,15 +582,16 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 Multi-Timeframe
               </span>
             </div>
-            <select
-              value={form.b15EntryTimeframe || "5min"}
-              onChange={(e) => set("b15EntryTimeframe", e.target.value)}
-              className="flex h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 font-semibold"
-            >
-              <option value="5min">5-Minute Candles (Recommended — Backtest-Verified ORB &amp; Trap Signals)</option>
-              <option value="3min">3-Minute Candles (Faster Entry)</option>
-              <option value="1min">1-Minute Candles (High Sensitivity)</option>
-            </select>
+            <Select value={form.b15EntryTimeframe || "5min"} onValueChange={(v) => set("b15EntryTimeframe", v)}>
+              <SelectTrigger className="h-10 bg-background text-xs font-semibold">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="5min">5-Minute Candles (Recommended — Backtest-Verified ORB &amp; Trap Signals)</SelectItem>
+                <SelectItem value="3min">3-Minute Candles (Faster Entry)</SelectItem>
+                <SelectItem value="1min">1-Minute Candles (High Sensitivity)</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
       )}
@@ -610,15 +612,18 @@ export function Step2InstrumentConfig({ form, set, brokers, brokersLoading, brok
                 Candles used to find entries. The stop-loss and the 15-EMA trend exit always use 5-minute candles (5-minute entries start at 09:20; 1-minute entries start at 09:16 with more frequent signals).
               </p>
             </div>
-            <select
-              id="ema-vwap-entry-tf"
+            <Select
               value={form.entryTimeframe || "5min"}
-              onChange={(e) => set("entryTimeframe", e.target.value as "1min" | "5min")}
-              className="flex h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 font-semibold"
+              onValueChange={(v) => set("entryTimeframe", v as "1min" | "5min")}
             >
-              <option value="5min">5-Minute Candles (Standard — trading starts 09:20)</option>
-              <option value="1min">1-Minute Candles (Earlier entries — trading starts 09:16, more signals)</option>
-            </select>
+              <SelectTrigger id="ema-vwap-entry-tf" className="h-10 bg-background text-xs font-semibold">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="5min">5-Minute Candles (Standard — trading starts 09:20)</SelectItem>
+                <SelectItem value="1min">1-Minute Candles (Earlier entries — trading starts 09:16, more signals)</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <NumberField
             label="Stocks checked per scan"

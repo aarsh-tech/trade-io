@@ -2,6 +2,14 @@
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { History, Terminal } from "lucide-react";
 import { useState } from "react";
@@ -99,35 +107,35 @@ export function HistoryTab({ ctx }: { ctx: DetailCtx }) {
 
           {/* Tablet and up: table */}
           <div className="hidden md:block">
-            <table className="w-full text-[13px]">
-              <thead>
-                <tr className="border-b border-border text-left text-[11px] uppercase tracking-wider text-muted-foreground">
-                  <th className="px-4 py-2.5 font-semibold">Started</th>
-                  <th className="px-4 py-2.5 font-semibold">Ended</th>
-                  <th className="px-4 py-2.5 font-semibold">Duration</th>
-                  <th className="px-4 py-2.5 font-semibold">Status</th>
-                  <th className="px-4 py-2.5 text-right font-semibold">Logs</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/60">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Started</TableHead>
+                  <TableHead>Ended</TableHead>
+                  <TableHead>Duration</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Logs</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {sessions.map((ex) => (
-                  <tr key={ex.id} className="hover:bg-muted/40">
-                    <td className="px-4 py-2.5 font-medium text-foreground">{fmt(ex.startedAt)}</td>
-                    <td className="px-4 py-2.5 text-muted-foreground">{ex.stoppedAt ? fmt(ex.stoppedAt) : "—"}</td>
-                    <td className="num px-4 py-2.5 text-muted-foreground">{duration(ex)}</td>
-                    <td className="px-4 py-2.5">
+                  <TableRow key={ex.id}>
+                    <TableCell className="font-medium text-foreground">{fmt(ex.startedAt)}</TableCell>
+                    <TableCell className="text-muted-foreground">{ex.stoppedAt ? fmt(ex.stoppedAt) : "—"}</TableCell>
+                    <TableCell className="num text-muted-foreground">{duration(ex)}</TableCell>
+                    <TableCell>
                       <StatusPill status={ex.status} />
                       {ex.errorMsg && <p className="mt-1 max-w-xs truncate text-xs text-loss" title={ex.errorMsg}>{ex.errorMsg}</p>}
-                    </td>
-                    <td className="px-4 py-2.5 text-right">
+                    </TableCell>
+                    <TableCell className="text-right">
                       <Button variant="outline" size="sm" onClick={() => setViewing(ex)}>
                         <Terminal className="h-3.5 w-3.5" aria-hidden /> View
                       </Button>
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         </>
       )}

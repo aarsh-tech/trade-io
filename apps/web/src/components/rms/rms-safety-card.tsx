@@ -5,6 +5,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   ShieldCheck,
   ShieldAlert,
@@ -423,7 +425,7 @@ export function RmsSafetyCard({ compact = false, className, onStatusChange }: Rm
                 <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-sm font-semibold text-muted-foreground">
                   ₹
                 </span>
-                <input
+                <Input
                   type="number"
                   min="500"
                   step="500"
@@ -431,7 +433,7 @@ export function RmsSafetyCard({ compact = false, className, onStatusChange }: Rm
                   onChange={(e) =>
                     setSettingsForm((prev) => ({ ...prev, maxDailyLoss: Number(e.target.value) }))
                   }
-                  className="w-full pl-8 pr-28 py-2.5 rounded-lg border border-border bg-card text-foreground font-semibold font-mono text-base focus:ring-2 focus:ring-loss/20 focus:border-loss outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  className="h-11 bg-card pl-8 pr-28 font-semibold font-mono text-base focus-visible:border-loss [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   placeholder="5000"
                   required
                 />
@@ -469,9 +471,9 @@ export function RmsSafetyCard({ compact = false, className, onStatusChange }: Rm
                     <Zap className="h-4 w-4" />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-foreground uppercase tracking-wider block">
+                    <Label className="text-xs font-semibold text-foreground uppercase tracking-wider block">
                       Max Single Order Value
-                    </label>
+                    </Label>
                     <span className="text-[11px] text-muted-foreground block">
                       Fat-finger guard: blocks orders exceeding this rupee amount
                     </span>
@@ -486,7 +488,7 @@ export function RmsSafetyCard({ compact = false, className, onStatusChange }: Rm
                 <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-sm font-semibold text-muted-foreground">
                   ₹
                 </span>
-                <input
+                <Input
                   type="number"
                   min="10000"
                   step="10000"
@@ -494,7 +496,7 @@ export function RmsSafetyCard({ compact = false, className, onStatusChange }: Rm
                   onChange={(e) =>
                     setSettingsForm((prev) => ({ ...prev, maxOrderValue: Number(e.target.value) }))
                   }
-                  className="w-full pl-8 pr-32 py-2.5 rounded-lg border border-border bg-card text-foreground font-semibold font-mono text-base focus:ring-2 focus:ring-warn/20 focus:border-warn outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  className="h-11 bg-card pl-8 pr-32 font-semibold font-mono text-base focus-visible:border-warn [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   placeholder="200000"
                   required
                 />
@@ -532,9 +534,9 @@ export function RmsSafetyCard({ compact = false, className, onStatusChange }: Rm
                     <Sliders className="h-4 w-4" />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-foreground uppercase tracking-wider block">
+                    <Label className="text-xs font-semibold text-foreground uppercase tracking-wider block">
                       Max Quantity per Order
-                    </label>
+                    </Label>
                     <span className="text-[11px] text-muted-foreground block">
                       F&amp;O orders only. Stock orders are sized by each strategy&apos;s max loss
                     </span>
@@ -549,7 +551,7 @@ export function RmsSafetyCard({ compact = false, className, onStatusChange }: Rm
                 <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-xs font-semibold text-muted-foreground">
                   QTY
                 </span>
-                <input
+                <Input
                   type="number"
                   min="1"
                   max="10000"
@@ -557,7 +559,7 @@ export function RmsSafetyCard({ compact = false, className, onStatusChange }: Rm
                   onChange={(e) =>
                     setSettingsForm((prev) => ({ ...prev, maxOrderQty: Number(e.target.value) }))
                   }
-                  className="w-full pl-12 pr-20 py-2.5 rounded-lg border border-border bg-card text-foreground font-semibold font-mono text-base focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  className="h-11 bg-card pl-12 pr-20 font-semibold font-mono text-base [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   placeholder="1800"
                   required
                 />

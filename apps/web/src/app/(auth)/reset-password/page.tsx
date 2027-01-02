@@ -4,30 +4,50 @@ import { useState, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Eye, EyeOff, ArrowLeft } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { AuthLayout } from "@/components/auth/AuthLayout";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
+import * as z from "zod";
+
+const resetSchema = z
+  .object({
+    password: z.string().min(8, "Password must be at least 8 characters"),
+    confirm: z.string().min(1, "Please confirm your new password"),
+  })
+  .refine((d) => d.password === d.confirm, {
+    message: "Passwords do not match",
+    path: ["confirm"],
+  });
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
   const { resetPassword } = useAuth();
 
-  const [form, setForm] = useState({ password: "", confirm: "" });
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (form.password !== form.confirm) {
-      return;
-    }
-    if (!token) return;
+  const form = useForm<z.infer<typeof resetSchema>>({
+    resolver: zodResolver(resetSchema),
+    defaultValues: { password: "", confirm: "" },
+  });
 
+  async function handleSubmit(values: z.infer<typeof resetSchema>) {
+    if (!token) return;
     setLoading(true);
     try {
-      await resetPassword({ token, newPassword: form.password });
+      await resetPassword({ token, newPassword: values.password });
     } catch {
       // handled in hook
     } finally {
@@ -50,78 +70,85 @@ function ResetPasswordForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <label htmlFor="password" className="block text-sm font-medium">
-        New password
-      </label>
-      <div className="relative">
-        <Input
-          id="password"
+    <Form {...form}>
+      <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-4">
+        <FormField
+          control={form.control}
           name="password"
-          autoComplete="new-password"
-          type={showPass ? "text" : "password"}
-          placeholder="New password (min 8 characters)"
-          value={form.password}
-          onChange={(e) => setForm({ ...form, password: e.target.value })}
-          required
-          minLength={8}
-          className="h-12 bg-background pr-12 md:h-12 md:text-sm"
-        />
-        <button
-          type="button"
-          onClick={() => setShowPass((v) => !v)}
-          className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-md text-muted-foreground hover:text-foreground"
-          aria-label={showPass ? "Hide password" : "Show password"}
-        >
-          {showPass ? (
-            <EyeOff className="h-4 w-4 stroke-[1.75]" />
-          ) : (
-            <Eye className="h-4 w-4 stroke-[1.75]" />
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel className="block text-sm font-medium text-foreground">
+                New password
+              </FormLabel>
+              <div className="relative">
+                <FormControl>
+                  <Input
+                    autoComplete="new-password"
+                    type={showPass ? "text" : "password"}
+                    placeholder="New password (min 8 characters)"
+                    className="h-12 bg-background pr-12 md:h-12 md:text-sm"
+                    {...field}
+                  />
+                </FormControl>
+                <button
+                  type="button"
+                  onClick={() => setShowPass((v) => !v)}
+                  className="absolute inset-y-0 right-0 flex w-12 items-center justify-center rounded-r-md text-muted-foreground hover:text-foreground"
+                  aria-label={showPass ? "Hide password" : "Show password"}
+                >
+                  {showPass ? (
+                    <EyeOff className="h-4 w-4 stroke-[1.75]" />
+                  ) : (
+                    <Eye className="h-4 w-4 stroke-[1.75]" />
+                  )}
+                </button>
+              </div>
+              <FormMessage />
+            </FormItem>
           )}
-        </button>
-      </div>
-
-      <label htmlFor="confirm" className="block text-sm font-medium">
-        Confirm new password
-      </label>
-      <div className="relative">
-        <Input
-          id="confirm"
-          name="confirm"
-          autoComplete="new-password"
-          type="password"
-          placeholder="Repeat new password"
-          value={form.confirm}
-          onChange={(e) => setForm({ ...form, confirm: e.target.value })}
-          required
-          className="h-12 bg-background md:h-12 md:text-sm"
         />
-        {form.confirm && form.password !== form.confirm && (
-          <p className="text-xs text-loss font-normal pt-1">
-            Passwords do not match
-          </p>
-        )}
-      </div>
 
-      {/* Submit */}
-      <Button
-        type="submit"
-        className="h-12 w-full rounded-lg text-sm md:h-12"
-        loading={loading}
-        disabled={!!form.confirm && form.password !== form.confirm}
-      >
-        {loading ? "Updating..." : "Update password"}
-      </Button>
+        <FormField
+          control={form.control}
+          name="confirm"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel className="block text-sm font-medium text-foreground">
+                Confirm new password
+              </FormLabel>
+              <FormControl>
+                <Input
+                  autoComplete="new-password"
+                  type="password"
+                  placeholder="Repeat new password"
+                  className="h-12 bg-background md:h-12 md:text-sm"
+                  {...field}
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
 
-      <div className="pt-2 text-center">
-        <Link
-          href="/login"
-          className="inline-flex items-center justify-center gap-1.5 text-sm text-muted-foreground hover:text-accent-foreground transition-colors"
+        {/* Submit */}
+        <Button
+          type="submit"
+          className="h-12 w-full rounded-lg text-sm md:h-12"
+          loading={loading}
         >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to login
-        </Link>
-      </div>
-    </form>
+          {loading ? "Updating..." : "Update password"}
+        </Button>
+
+        <div className="pt-2 text-center">
+          <Link
+            href="/login"
+            className="inline-flex items-center justify-center gap-1.5 text-sm text-muted-foreground hover:text-accent-foreground transition-colors"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to login
+          </Link>
+        </div>
+      </form>
+    </Form>
   );
 }
 

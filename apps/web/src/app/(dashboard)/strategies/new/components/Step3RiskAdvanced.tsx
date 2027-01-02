@@ -11,6 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Shield, Target, Zap, TrendingUp, Info, Activity, Timer } from "lucide-react";
 import { StrategyFormState } from "../types";
 import { NumberField } from "../../_components/form-ui";
@@ -69,11 +70,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                     </p>
                   </div>
                 </div>
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.b15EnableCprSupportResistance ?? true}
-                  onChange={(e) => set("b15EnableCprSupportResistance", e.target.checked)}
-                  className="h-4 w-4 rounded border-primary text-accent-foreground focus:ring-primary cursor-pointer shrink-0 ml-3"
+                  onCheckedChange={(v) => set("b15EnableCprSupportResistance", !!v)}
+                  className="shrink-0 ml-3"
                 />
               </label>
             </div>
@@ -97,11 +97,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                     </p>
                   </div>
                 </div>
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.b15EnablePartialBooking ?? true}
-                  onChange={(e) => set("b15EnablePartialBooking", e.target.checked)}
-                  className="h-4 w-4 rounded border-warn text-warn focus:ring-warn cursor-pointer shrink-0 ml-3"
+                  onCheckedChange={(v) => set("b15EnablePartialBooking", !!v)}
+                  className="shrink-0 ml-3"
                 />
               </label>
 
@@ -160,11 +159,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                     </p>
                   </div>
                 </div>
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.b15EnableMiddayChopFilter ?? true}
-                  onChange={(e) => set("b15EnableMiddayChopFilter", e.target.checked)}
-                  className="h-4 w-4 rounded border-input text-foreground/75 focus:ring-border cursor-pointer shrink-0 ml-3"
+                  onCheckedChange={(v) => set("b15EnableMiddayChopFilter", !!v)}
+                  className="shrink-0 ml-3"
                 />
               </label>
 
@@ -202,11 +200,9 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                   </p>
                 </div>
               </div>
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={form.b15UseStructuralCandleSl ?? true}
-                onChange={(e) => set("b15UseStructuralCandleSl", e.target.checked)}
-                className="h-4 w-4 rounded border-border text-profit focus:ring-profit cursor-pointer"
+                onCheckedChange={(v) => set("b15UseStructuralCandleSl", !!v)}
               />
             </label>
 
@@ -220,11 +216,9 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                   </p>
                 </div>
               </div>
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={form.b15EnableRsiFilter ?? true}
-                onChange={(e) => set("b15EnableRsiFilter", e.target.checked)}
-                className="h-4 w-4 rounded border-border text-accent-foreground focus:ring-primary cursor-pointer"
+                onCheckedChange={(v) => set("b15EnableRsiFilter", !!v)}
               />
             </label>
 
@@ -238,11 +232,9 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                   </p>
                 </div>
               </div>
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={form.b15EnableBreakevenTrail ?? true}
-                onChange={(e) => set("b15EnableBreakevenTrail", e.target.checked)}
-                className="h-4 w-4 rounded border-border text-warn focus:ring-warn cursor-pointer"
+                onCheckedChange={(v) => set("b15EnableBreakevenTrail", !!v)}
               />
             </label>
 
@@ -328,11 +320,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                   </p>
                 </div>
               </div>
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={form.b15EnableTrapReversal ?? true}
-                onChange={(e) => set("b15EnableTrapReversal", e.target.checked)}
-                className="h-4 w-4 rounded border-signal text-signal focus:ring-signal cursor-pointer shrink-0 ml-3"
+                onCheckedChange={(v) => set("b15EnableTrapReversal", !!v)}
+                className="shrink-0 ml-3"
               />
             </label>
 
@@ -347,11 +338,9 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                   </p>
                 </div>
               </div>
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={form.b15EnableRetestConfirmation ?? true}
-                onChange={(e) => set("b15EnableRetestConfirmation", e.target.checked)}
-                className="h-4 w-4 rounded border-border text-accent-foreground focus:ring-primary cursor-pointer"
+                onCheckedChange={(v) => set("b15EnableRetestConfirmation", !!v)}
               />
             </label>
 
@@ -366,11 +355,9 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                   </p>
                 </div>
               </div>
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={form.b15EnableCprFilter ?? true}
-                onChange={(e) => set("b15EnableCprFilter", e.target.checked)}
-                className="h-4 w-4 rounded border-border text-accent-foreground focus:ring-primary cursor-pointer"
+                onCheckedChange={(v) => set("b15EnableCprFilter", !!v)}
               />
             </label>
           </div>
@@ -615,11 +602,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               hint="Skips thinly traded stocks below this 10-day average daily traded value (default: ₹10 Cr)."
             />
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted sm:col-span-2">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={form.sipProfitLock !== false}
-                onChange={(e) => set("sipProfitLock", e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                onCheckedChange={(v) => set("sipProfitLock", !!v)}
+                className="mt-0.5 shrink-0"
               />
               <span>
                 <span className="block text-xs font-semibold text-foreground">Profit lock (after breakeven)</span>
@@ -740,11 +726,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               hint="0.2 = lock +0.2R once breakeven triggers. 0 = exact entry."
             />
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={form.sipRequireVwap !== false}
-                onChange={(e) => set("sipRequireVwap", e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                onCheckedChange={(v) => set("sipRequireVwap", !!v)}
+                className="mt-0.5 shrink-0"
               />
               <span>
                 <span className="block text-xs font-semibold text-foreground">Radar Confluence gate</span>
@@ -752,11 +737,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               </span>
             </label>
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={form.sipProfitLock !== false}
-                onChange={(e) => set("sipProfitLock", e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                onCheckedChange={(v) => set("sipProfitLock", !!v)}
+                className="mt-0.5 shrink-0"
               />
               <span>
                 <span className="block text-xs font-semibold text-foreground">Profit lock (after breakeven)</span>
@@ -852,11 +836,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               hint="Sizing uses Zerodha's own intraday leverage for each stock, asked at 09:20. This is used only when Zerodha cannot say (up to 5x)."
             />
             <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 transition-colors hover:bg-muted">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={!!form.sipProfitLock}
-                onChange={(e) => set("sipProfitLock", e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                onCheckedChange={(v) => set("sipProfitLock", !!v)}
+                className="mt-0.5 shrink-0"
               />
               <span>
                 <span className="block text-xs font-semibold text-foreground">Profit lock</span>
@@ -924,11 +907,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                     <p className="text-xs font-semibold text-foreground">{item.title}</p>
                     <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">{item.desc}</p>
                   </div>
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={form[item.key] ?? item.def}
-                    onChange={(e) => set(item.key, e.target.checked)}
-                    className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                    onCheckedChange={(v) => set(item.key, !!v)}
+                    className="mt-0.5 shrink-0"
                   />
                 </label>
               ))}
@@ -962,21 +944,21 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="text-xs font-medium text-foreground block mb-1">Entry Start Time (IST)</label>
-                <input
+                <Label className="text-xs font-medium text-foreground block mb-1">Entry Start Time (IST)</Label>
+                <Input
                   type="time"
                   value={form.scalperStartTime ?? "09:45"}
                   onChange={(e) => set("scalperStartTime", e.target.value)}
-                  className="flex h-9 w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground"
+                  className="h-9 bg-background text-xs"
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-foreground block mb-1">Entry Cutoff Time (IST)</label>
-                <input
+                <Label className="text-xs font-medium text-foreground block mb-1">Entry Cutoff Time (IST)</Label>
+                <Input
                   type="time"
                   value={form.scalperEntryCutoffTime ?? "13:45"}
                   onChange={(e) => set("scalperEntryCutoffTime", e.target.value)}
-                  className="flex h-9 w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground"
+                  className="h-9 bg-background text-xs"
                 />
               </div>
             </div>
@@ -987,11 +969,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                   <p className="text-xs font-semibold text-foreground">Midday Dead-Zone Filter (12:15–13:15 IST)</p>
                   <p className="text-[11px] text-muted-foreground mt-0.5">Off by default so midday reversals/breakouts are caught.</p>
                 </div>
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.scalperEnableMiddayChop === true}
-                  onChange={(e) => set("scalperEnableMiddayChop", e.target.checked)}
-                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                  onCheckedChange={(v) => set("scalperEnableMiddayChop", !!v)}
+                  className="mt-0.5 shrink-0"
                 />
               </label>
               <label className="flex items-start justify-between gap-3 p-3 rounded-lg border border-border bg-secondary/30 cursor-pointer">
@@ -999,11 +980,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                   <p className="text-xs font-semibold text-foreground">Allow Expiry-Day Contracts</p>
                   <p className="text-[11px] text-muted-foreground mt-0.5">Off = automatically rolls to next expiry on expiry day.</p>
                 </div>
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={form.scalperAllowExpiryDay === true}
-                  onChange={(e) => set("scalperAllowExpiryDay", e.target.checked)}
-                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+                  onCheckedChange={(v) => set("scalperAllowExpiryDay", !!v)}
+                  className="mt-0.5 shrink-0"
                 />
               </label>
             </div>
@@ -1031,11 +1011,10 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
               <p className="text-xs font-semibold text-foreground">Scale Lots as Equity Compounds</p>
               <p className="text-[11px] text-muted-foreground mt-0.5">Keep off (1 lot) at ₹1L capital; turn on at ₹2L+ to scale 2–3 lots automatically.</p>
             </div>
-            <input
-              type="checkbox"
+            <Checkbox
               checked={form.icScaleLots === true}
-              onChange={(e) => set("icScaleLots", e.target.checked)}
-              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border"
+              onCheckedChange={(v) => set("icScaleLots", !!v)}
+              className="mt-0.5 shrink-0"
             />
           </label>
         </div>
@@ -1077,16 +1056,12 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                   <Activity className="h-4 w-4 text-primary shrink-0" />
                   <span className="text-sm font-semibold text-foreground">Volume Confirmation</span>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={form.volumeFilter !== false}
-                    onChange={(e) => set("volumeFilter", e.target.checked)}
-                    className="sr-only peer"
-                    aria-label="Require volume confirmation on every entry"
-                  />
-                  <div className="w-9 h-5 bg-input peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-on-profit after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-card after:border-input after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-profit"></div>
-                </label>
+                <Switch
+                  checked={form.volumeFilter !== false}
+                  onCheckedChange={(v) => set("volumeFilter", v)}
+                  aria-label="Require volume confirmation on every entry"
+                  className="data-[state=checked]:bg-profit"
+                />
               </div>
               <p className="text-xs text-foreground/75 font-medium leading-relaxed">
                 Every long and short entry needs a volume spike on its signal candle, compared with that stock&apos;s own volume at the same time of day over the last 10 sessions. Checked on every new 5-minute candle after 09:20, so a calm stock needs a smaller spike than a noisy one.
@@ -1163,16 +1138,12 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                   <Shield className="h-4 w-4 text-profit shrink-0" />
                   <span className="text-sm font-semibold text-foreground">Profit Lock</span>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={form.profitLock !== false}
-                    onChange={(e) => set("profitLock", e.target.checked)}
-                    className="sr-only peer"
-                    aria-label="Profit lock"
-                  />
-                  <div className="w-9 h-5 bg-input peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-on-profit after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-card after:border-input after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-profit"></div>
-                </label>
+                <Switch
+                  checked={form.profitLock !== false}
+                  onCheckedChange={(v) => set("profitLock", v)}
+                  aria-label="Profit lock"
+                  className="data-[state=checked]:bg-profit"
+                />
               </div>
               <p className="text-xs text-foreground/75 font-medium leading-relaxed">
                 R is the entry&apos;s stop distance (your max loss). Once the trade is +1.5R the stop moves to +0.5R, and at +3R to +2R, so open gains are progressively protected while the EMA candle-close exit continues to trail.
@@ -1188,16 +1159,12 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                   <TrendingUp className="h-4 w-4 text-profit shrink-0" />
                   <span className="text-sm font-semibold text-foreground">Slow Trail</span>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={form.slowTrail !== false}
-                    onChange={(e) => set("slowTrail", e.target.checked)}
-                    className="sr-only peer"
-                    aria-label="Slow Trail"
-                  />
-                  <div className="w-9 h-5 bg-input peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-on-profit after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-card after:border-input after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-profit"></div>
-                </label>
+                <Switch
+                  checked={form.slowTrail !== false}
+                  onCheckedChange={(v) => set("slowTrail", v)}
+                  aria-label="Slow Trail"
+                  className="data-[state=checked]:bg-profit"
+                />
               </div>
               <p className="text-xs text-foreground/75 font-medium leading-relaxed">
                 Once the trade reaches +1.5R, the trailing exit switches from the 15-EMA to the 40-EMA on 5m closes to allow wider trend swings; the stop-loss and profit lock rules still apply.
@@ -1317,15 +1284,12 @@ export function Step3RiskAdvanced({ form, set }: Step3Props) {
                 <Target className="h-4 w-4 text-profit shrink-0" />
                 <span className="text-sm font-semibold text-foreground">Exit Exact at Target (Fixed Profit Target)</span>
               </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.exitExactAtTarget || false}
-                  onChange={(e) => set("exitExactAtTarget", e.target.checked)}
-                  className="sr-only peer"
-                />
-                <div className="w-9 h-5 bg-input peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-on-profit after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-card after:border-input after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-profit"></div>
-              </label>
+              <Switch
+                checked={form.exitExactAtTarget || false}
+                onCheckedChange={(v) => set("exitExactAtTarget", v)}
+                aria-label="Exit exact at target"
+                className="data-[state=checked]:bg-profit"
+              />
             </div>
             <p className="text-xs text-foreground font-medium leading-relaxed font-normal">
               When enabled, exits the position once unrealized P&amp;L reaches your configured target (e.g. <strong className="text-foreground font-semibold">₹{form.targetRs || "500"}</strong>) or stop-loss (e.g. <strong className="text-foreground font-semibold">₹{form.stopLossRs || "500"}</strong>), subject to market execution slippage.

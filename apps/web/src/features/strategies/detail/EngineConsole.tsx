@@ -5,6 +5,7 @@ import { ArrowDown, ArrowDownToLine, Copy, Download, Search, Terminal, Trash2 } 
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { countByFilter, filterLogs, parseLogs, type LogFilter, type LogKind } from "@/lib/engine-log";
 import { cn } from "@/lib/utils";
 import type { DetailCtx } from "./useStrategyDetail";
@@ -146,12 +147,12 @@ export function EngineConsole({ ctx }: { ctx: DetailCtx }) {
           </div>
           <label className="relative ml-auto w-full sm:w-52">
             <span className="sr-only">Search logs</span>
-            <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" aria-hidden />
-            <input
+            <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground pointer-events-none" aria-hidden />
+            <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search logs"
-              className="h-10 md:h-8 w-full rounded-md border border-input bg-sunken pl-7 pr-2 text-xs placeholder:text-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-10 md:h-8 pl-7 pr-2 text-xs"
             />
           </label>
         </div>

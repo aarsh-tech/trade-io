@@ -47,6 +47,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatINR } from "@/lib/format";
 
 import { getDirection, patternMeta, resultKey, sizePosition, type ScanResult } from "@/features/swing-scanner/types";
@@ -589,41 +590,30 @@ export default function SwingScannerPage() {
 
             {/* Right Controls: Target Rs & Sort Dropdown */}
             <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap w-full lg:w-auto">
-              <div className="flex gap-0.5 p-0.5 rounded-lg bg-muted/50 border border-border/80" role="radiogroup" aria-label="View">
-                {(
-                  [
-                    ["cards", "Cards", LayoutGrid],
-                    ["chart", "Chart", ChartCandlestick],
-                  ] as const
-                ).map(([v, label, Icon]) => (
-                  <button
-                    key={v}
-                    role="radio"
-                    aria-checked={view === v}
-                    onClick={() => changeView(v)}
-                    className={cn(
-                      "flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-md transition-colors",
-                      view === v ? "bg-card text-foreground" : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5" /> {label}
-                  </button>
-                ))}
-              </div>
+              <Tabs value={view} onValueChange={(v) => changeView(v as "cards" | "chart")}>
+                <TabsList className="h-8 p-0.5">
+                  <TabsTrigger value="cards" className="gap-1 px-2.5 py-1 text-xs">
+                    <LayoutGrid className="h-3.5 w-3.5" /> Cards
+                  </TabsTrigger>
+                  <TabsTrigger value="chart" className="gap-1 px-2.5 py-1 text-xs">
+                    <ChartCandlestick className="h-3.5 w-3.5" /> Chart
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
 
-              <div className="flex items-center gap-1.5 sm:gap-2 rounded-lg border border-border px-2.5 sm:px-3 py-1.5 bg-muted/50 text-xs">
+              <div className="flex items-center gap-1.5 sm:gap-2 rounded-lg border border-border px-2.5 sm:px-3 py-1 bg-muted/50 text-xs">
                 <Target className="h-3.5 w-3.5 text-accent-foreground shrink-0" />
                 <span className="text-[10.5px] sm:text-[11px] font-semibold text-muted-foreground">Target:</span>
                 <div className="flex items-center gap-0.5">
                   <span className="font-mono font-semibold text-foreground">₹</span>
-                  <input
+                  <Input
                     type="number"
                     min={100}
                     max={10000}
                     step={100}
                     value={targetRs}
                     onChange={(e) => setTargetRs(Number(e.target.value))}
-                    className="w-14 sm:w-16 bg-transparent font-mono font-semibold text-foreground focus:outline-none text-xs"
+                    className="h-6 w-14 sm:w-16 border-0 bg-transparent px-1 py-0 font-mono font-semibold text-xs focus:ring-0"
                   />
                 </div>
               </div>

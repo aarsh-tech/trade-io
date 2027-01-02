@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import {
   Briefcase, TrendingUp, TrendingDown, RefreshCcw, Zap, Search,
   ShoppingCart, Wallet,
-  ArrowUpRight, ArrowDownRight, Layers, Activity, Loader2, ShieldCheck, Sparkles, ExternalLink
+  ArrowUpRight, ArrowDownRight, Layers, Activity, Loader2, ShieldCheck, Sparkles, ExternalLink, X
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useBrokers } from "@/hooks/useBrokers";
@@ -21,6 +21,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { OrderWindow } from "@/components/dashboard/OrderWindow";
 import Link from "next/link";
@@ -475,106 +484,59 @@ export default function PortfolioPage() {
         {/* Table Controls & Tabs Bar */}
         <CardHeader className="border-b border-border py-4 px-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
           {/* Tabs */}
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setActiveTab("holdings")}
-              className={cn(
-                "px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-2",
-                activeTab === "holdings"
-                  ? "bg-primary text-primary-foreground "
-                  : "bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted"
-              )}
-            >
-              <Layers className="h-3.5 w-3.5" />
-              <span>Holdings</span>
-              <Badge
-                variant={activeTab === "holdings" ? "secondary" : "outline"}
-                className={cn(
-                  "text-[10px] px-1.5 py-0 font-mono",
-                  activeTab === "holdings" ? "bg-primary text-primary-foreground border-transparent" : ""
-                )}
-              >
-                {holdings?.length || 0}
-              </Badge>
-            </button>
-
-            <button
-              onClick={() => setActiveTab("positions")}
-              className={cn(
-                "px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-2",
-                activeTab === "positions"
-                  ? "bg-primary text-primary-foreground "
-                  : "bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted"
-              )}
-            >
-              <Activity className="h-3.5 w-3.5" />
-              <span>Positions</span>
-              <Badge
-                variant={activeTab === "positions" ? "secondary" : "outline"}
-                className={cn(
-                  "text-[10px] px-1.5 py-0 font-mono",
-                  activeTab === "positions" ? "bg-primary text-primary-foreground border-transparent" : ""
-                )}
-              >
-                {positions?.length || 0}
-              </Badge>
-            </button>
-          </div>
+          <Tabs
+            value={activeTab}
+            onValueChange={(v) => setActiveTab(v as "holdings" | "positions")}
+          >
+            <TabsList className="h-9">
+              <TabsTrigger value="holdings" className="gap-2 px-3 text-xs">
+                <Layers className="h-3.5 w-3.5" />
+                <span>Holdings</span>
+                <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-mono">
+                  {holdings?.length || 0}
+                </Badge>
+              </TabsTrigger>
+              <TabsTrigger value="positions" className="gap-2 px-3 text-xs">
+                <Activity className="h-3.5 w-3.5" />
+                <span>Positions</span>
+                <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-mono">
+                  {positions?.length || 0}
+                </Badge>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
 
           {/* Search and Profit/Loss Filters */}
           <div className="flex items-center flex-wrap gap-2.5">
             {/* Filter Pills */}
-            <div className="flex items-center rounded-lg bg-muted/40 p-0.5 border border-border">
-              <button
-                onClick={() => setFilterType("ALL")}
-                className={cn(
-                  "px-2.5 py-1 text-xs font-medium rounded-md transition-colors",
-                  filterType === "ALL"
-                    ? "bg-card text-foreground font-semibold "
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                All
-              </button>
-              <button
-                onClick={() => setFilterType("PROFIT")}
-                className={cn(
-                  "px-2.5 py-1 text-xs font-medium rounded-md transition-colors",
-                  filterType === "PROFIT"
-                    ? "bg-profit/10 text-profit font-semibold"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                Profit
-              </button>
-              <button
-                onClick={() => setFilterType("LOSS")}
-                className={cn(
-                  "px-2.5 py-1 text-xs font-medium rounded-md transition-colors",
-                  filterType === "LOSS"
-                    ? "bg-loss/10 text-loss font-semibold"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                Loss
-              </button>
-            </div>
+            <Tabs
+              value={filterType}
+              onValueChange={(v) => setFilterType(v as "ALL" | "PROFIT" | "LOSS")}
+            >
+              <TabsList className="h-8 p-0.5">
+                <TabsTrigger value="ALL" className="px-2.5 py-1 text-xs">All</TabsTrigger>
+                <TabsTrigger value="PROFIT" className="px-2.5 py-1 text-xs">Profit</TabsTrigger>
+                <TabsTrigger value="LOSS" className="px-2.5 py-1 text-xs">Loss</TabsTrigger>
+              </TabsList>
+            </Tabs>
 
             {/* Search Input */}
             <div className="relative min-w-[200px]">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
               <Input
                 placeholder="Search symbol..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-8 h-8 text-xs bg-card border-border focus:ring-1 focus:ring-primary"
+                className="pl-8 pr-8 h-8 text-xs bg-card"
               />
               {searchQuery && (
                 <button
+                  type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground hover:text-foreground"
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                 >
-                  ✕
+                  <X className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
@@ -637,125 +599,120 @@ export default function PortfolioPage() {
                 </div>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-border bg-muted/30 text-muted-foreground uppercase text-[10px] tracking-wider font-semibold">
-                      <th className="py-3 px-4">Instrument</th>
-                      <th className="py-3 px-4 text-right font-mono">Qty</th>
-                      <th className="py-3 px-4 text-right font-mono">Avg Price</th>
-                      <th className="py-3 px-4 text-right font-mono">LTP</th>
-                      <th className="py-3 px-4 text-right font-mono">Current Value</th>
-                      <th className="py-3 px-4 text-right font-mono">P&L / Returns</th>
-                      <th className="py-3 px-4 text-center">Quick Trade</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/60">
-                    {filteredHoldings.map((h: Holding, idx: number) => {
-                      const currValue = (h.ltp || 0) * (h.qty || 0);
-                      const invValue = (h.avgPrice || 0) * (h.qty || 0);
-                      const pnl = h.pnl !== undefined ? h.pnl : currValue - invValue;
-                      const pnlPct =
-                        h.pnlPct !== undefined
-                          ? h.pnlPct
-                          : invValue > 0
-                          ? (pnl / invValue) * 100
-                          : 0;
-                      const isProfit = pnl >= 0;
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Instrument</TableHead>
+                    <TableHead className="text-right font-mono">Qty</TableHead>
+                    <TableHead className="text-right font-mono">Avg Price</TableHead>
+                    <TableHead className="text-right font-mono">LTP</TableHead>
+                    <TableHead className="text-right font-mono">Current Value</TableHead>
+                    <TableHead className="text-right font-mono">P&amp;L / Returns</TableHead>
+                    <TableHead className="text-center">Quick Trade</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredHoldings.map((h: Holding, idx: number) => {
+                    const currValue = (h.ltp || 0) * (h.qty || 0);
+                    const invValue = (h.avgPrice || 0) * (h.qty || 0);
+                    const pnl = h.pnl !== undefined ? h.pnl : currValue - invValue;
+                    const pnlPct =
+                      h.pnlPct !== undefined
+                        ? h.pnlPct
+                        : invValue > 0
+                        ? (pnl / invValue) * 100
+                        : 0;
+                    const isProfit = pnl >= 0;
 
-                      return (
-                        <tr
-                          key={h.symbol + idx}
-                          className="hover:bg-muted/30 transition-colors group"
-                        >
-                          {/* Instrument */}
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center gap-2">
-                              <div className="font-semibold text-foreground text-sm group-hover:text-accent-foreground transition-colors">
-                                {h.symbol}
-                              </div>
-                              <Badge variant="outline" className="text-[10px] font-medium py-0 px-1">
-                                {h.exchange || "NSE"}
-                              </Badge>
+                    return (
+                      <TableRow key={h.symbol + idx} className="group">
+                        {/* Instrument */}
+                        <TableCell className="py-3">
+                          <div className="flex items-center gap-2">
+                            <div className="font-semibold text-foreground text-sm group-hover:text-accent-foreground transition-colors">
+                              {h.symbol}
                             </div>
-                            <div className="text-[11px] text-muted-foreground mt-0.5">
-                              Invested: {formatINR(invValue)}
-                            </div>
-                          </td>
+                            <Badge variant="outline" className="text-[10px] font-medium py-0 px-1">
+                              {h.exchange || "NSE"}
+                            </Badge>
+                          </div>
+                          <div className="text-[11px] text-muted-foreground mt-0.5">
+                            Invested: {formatINR(invValue)}
+                          </div>
+                        </TableCell>
 
-                          {/* Qty */}
-                          <td className="py-3.5 px-4 text-right font-mono font-semibold text-foreground">
-                            {h.qty}
-                          </td>
+                        {/* Qty */}
+                        <TableCell className="py-3 text-right font-mono font-semibold text-foreground">
+                          {h.qty}
+                        </TableCell>
 
-                          {/* Avg Price */}
-                          <td className="py-3.5 px-4 text-right font-mono text-muted-foreground">
-                            {formatINR((h.avgPrice || 0))}
-                          </td>
+                        {/* Avg Price */}
+                        <TableCell className="py-3 text-right font-mono text-muted-foreground">
+                          {formatINR((h.avgPrice || 0))}
+                        </TableCell>
 
-                          {/* LTP */}
-                          <td className="py-3.5 px-4 text-right font-mono font-semibold text-foreground">
-                            {formatINR((h.ltp || 0))}
-                          </td>
+                        {/* LTP */}
+                        <TableCell className="py-3 text-right font-mono font-semibold text-foreground">
+                          {formatINR((h.ltp || 0))}
+                        </TableCell>
 
-                          {/* Current Value */}
-                          <td className="py-3.5 px-4 text-right font-mono font-semibold text-foreground">
-                            {formatINR(currValue)}
-                          </td>
+                        {/* Current Value */}
+                        <TableCell className="py-3 text-right font-mono font-semibold text-foreground">
+                          {formatINR(currValue)}
+                        </TableCell>
 
-                          {/* P&L */}
-                          <td className="py-3.5 px-4 text-right">
-                            <div
-                              className={cn(
-                                "font-mono font-semibold flex items-center justify-end gap-1",
-                                isProfit ? "text-profit" : "text-loss"
-                              )}
+                        {/* P&L */}
+                        <TableCell className="py-3 text-right">
+                          <div
+                            className={cn(
+                              "font-mono font-semibold flex items-center justify-end gap-1",
+                              isProfit ? "text-profit" : "text-loss"
+                            )}
+                          >
+                            {isProfit ? "+" : ""}{formatINR(pnl)}
+                            {isProfit ? (
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            ) : (
+                              <ArrowDownRight className="h-3.5 w-3.5" />
+                            )}
+                          </div>
+                          <div
+                            className={cn(
+                              "text-[11px] font-mono mt-0.5",
+                              isProfit ? "text-profit/80" : "text-loss/80"
+                            )}
+                          >
+                            {isProfit ? "+" : ""}
+                            {pnlPct.toFixed(2)}%
+                          </div>
+                        </TableCell>
+
+                        {/* Quick Actions */}
+                        <TableCell className="py-3 text-center">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2.5 text-[11px] font-semibold border-profit/30 text-profit hover:bg-profit/10 hover:border-profit/50"
+                              onClick={() => openTrade(h, "BUY")}
                             >
-                              {isProfit ? "+" : ""}{formatINR(pnl)}
-                              {isProfit ? (
-                                <ArrowUpRight className="h-3.5 w-3.5" />
-                              ) : (
-                                <ArrowDownRight className="h-3.5 w-3.5" />
-                              )}
-                            </div>
-                            <div
-                              className={cn(
-                                "text-[11px] font-mono mt-0.5",
-                                isProfit ? "text-profit/80" : "text-loss/80"
-                              )}
+                              BUY
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2.5 text-[11px] font-semibold border-loss/30 text-loss hover:bg-loss/10 hover:border-loss/50"
+                              onClick={() => openTrade(h, "SELL")}
                             >
-                              {isProfit ? "+" : ""}
-                              {pnlPct.toFixed(2)}%
-                            </div>
-                          </td>
-
-                          {/* Quick Actions */}
-                          <td className="py-3.5 px-4 text-center">
-                            <div className="flex items-center justify-center gap-1.5">
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 px-2.5 text-[11px] font-semibold border-profit/30 text-profit hover:bg-profit/10 hover:border-profit/50"
-                                onClick={() => openTrade(h, "BUY")}
-                              >
-                                BUY
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 px-2.5 text-[11px] font-semibold border-loss/30 text-loss hover:bg-loss/10 hover:border-loss/50"
-                                onClick={() => openTrade(h, "SELL")}
-                              >
-                                SELL
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                              SELL
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
             )
           ) : (
             // Positions Tab Table
@@ -787,111 +744,106 @@ export default function PortfolioPage() {
                 </div>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-border bg-muted/30 text-muted-foreground uppercase text-[10px] tracking-wider font-semibold">
-                      <th className="py-3 px-4">Product / Side</th>
-                      <th className="py-3 px-4">Instrument</th>
-                      <th className="py-3 px-4 text-right font-mono">Net Qty</th>
-                      <th className="py-3 px-4 text-right font-mono">Avg Price</th>
-                      <th className="py-3 px-4 text-right font-mono">LTP</th>
-                      <th className="py-3 px-4 text-right font-mono">Unrealized P&L</th>
-                      <th className="py-3 px-4 text-center">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/60">
-                    {filteredPositions.map((pos: Position, idx: number) => {
-                      const isLong = pos.qty > 0;
-                      const isProfit = (pos.pnl || 0) >= 0;
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Product / Side</TableHead>
+                    <TableHead>Instrument</TableHead>
+                    <TableHead className="text-right font-mono">Net Qty</TableHead>
+                    <TableHead className="text-right font-mono">Avg Price</TableHead>
+                    <TableHead className="text-right font-mono">LTP</TableHead>
+                    <TableHead className="text-right font-mono">Unrealized P&amp;L</TableHead>
+                    <TableHead className="text-center">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredPositions.map((pos: Position, idx: number) => {
+                    const isLong = pos.qty > 0;
+                    const isProfit = (pos.pnl || 0) >= 0;
 
-                      return (
-                        <tr
-                          key={pos.symbol + idx}
-                          className="hover:bg-muted/30 transition-colors group"
-                        >
-                          <td className="py-3.5 px-4 font-mono text-xs">
-                            <div className="flex items-center gap-1.5">
-                              <Badge
-                                variant={isLong ? "default" : "destructive"}
-                                className={cn(
-                                  "text-[10px] font-semibold py-0 px-1.5",
-                                  isLong
-                                    ? "bg-primary/10 text-accent-foreground border-primary/30"
-                                    : "bg-warn/10 text-warn border-warn/30"
-                                )}
-                              >
-                                {isLong ? "BUY" : "SELL"}
-                              </Badge>
-                              <Badge variant="outline" className="text-[10px] font-semibold">
-                                {pos.product || "MIS"}
-                              </Badge>
-                            </div>
-                          </td>
-
-                          <td className="py-3.5 px-4 font-semibold text-foreground">
-                            {pos.symbol}
-                          </td>
-
-                          <td
-                            className={cn(
-                              "py-3.5 px-4 text-right font-mono font-semibold",
-                              isLong ? "text-profit" : "text-loss"
-                            )}
-                          >
-                            {pos.qty > 0 ? `+${pos.qty}` : pos.qty}
-                          </td>
-
-                          <td className="py-3.5 px-4 text-right font-mono text-foreground">
-                            {formatINR((pos.avgPrice || 0))}
-                          </td>
-
-                          <td className="py-3.5 px-4 text-right font-mono font-semibold text-foreground">
-                            {formatINR((pos.ltp || 0))}
-                          </td>
-
-                          <td className="py-3.5 px-4 text-right">
-                            <div
+                    return (
+                      <TableRow key={pos.symbol + idx} className="group">
+                        <TableCell className="py-3 font-mono text-xs">
+                          <div className="flex items-center gap-1.5">
+                            <Badge
+                              variant={isLong ? "default" : "destructive"}
                               className={cn(
-                                "font-mono font-semibold flex items-center justify-end gap-1",
-                                isProfit ? "text-profit" : "text-loss"
+                                "text-[10px] font-semibold py-0 px-1.5",
+                                isLong
+                                  ? "bg-primary/10 text-accent-foreground border-primary/30"
+                                  : "bg-warn/10 text-warn border-warn/30"
                               )}
                             >
-                              {isProfit ? "+" : ""}{formatINR((pos.pnl || 0))}
-                              {isProfit ? (
-                                <ArrowUpRight className="h-3.5 w-3.5" />
-                              ) : (
-                                <ArrowDownRight className="h-3.5 w-3.5" />
-                              )}
-                            </div>
-                          </td>
+                              {isLong ? "BUY" : "SELL"}
+                            </Badge>
+                            <Badge variant="outline" className="text-[10px] font-semibold">
+                              {pos.product || "MIS"}
+                            </Badge>
+                          </div>
+                        </TableCell>
 
-                          <td className="py-3.5 px-4 text-center">
-                            <div className="flex items-center justify-center gap-1.5">
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 px-2.5 text-[11px] font-semibold border-primary/30 text-accent-foreground hover:bg-primary/10"
-                                onClick={() => openTrade(pos, "BUY")}
-                              >
-                                Add
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 px-2.5 text-[11px] font-semibold border-loss/30 text-loss hover:bg-loss/10"
-                                onClick={() => openTrade(pos, "SELL")}
-                              >
-                                Exit
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                        <TableCell className="py-3 font-semibold text-foreground">
+                          {pos.symbol}
+                        </TableCell>
+
+                        <TableCell
+                          className={cn(
+                            "py-3 text-right font-mono font-semibold",
+                            isLong ? "text-profit" : "text-loss"
+                          )}
+                        >
+                          {pos.qty > 0 ? `+${pos.qty}` : pos.qty}
+                        </TableCell>
+
+                        <TableCell className="py-3 text-right font-mono text-foreground">
+                          {formatINR((pos.avgPrice || 0))}
+                        </TableCell>
+
+                        <TableCell className="py-3 text-right font-mono font-semibold text-foreground">
+                          {formatINR((pos.ltp || 0))}
+                        </TableCell>
+
+                        <TableCell className="py-3 text-right">
+                          <div
+                            className={cn(
+                              "font-mono font-semibold flex items-center justify-end gap-1",
+                              isProfit ? "text-profit" : "text-loss"
+                            )}
+                          >
+                            {isProfit ? "+" : ""}{formatINR((pos.pnl || 0))}
+                            {isProfit ? (
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            ) : (
+                              <ArrowDownRight className="h-3.5 w-3.5" />
+                            )}
+                          </div>
+                        </TableCell>
+
+                        <TableCell className="py-3 text-center">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2.5 text-[11px] font-semibold border-primary/30 text-accent-foreground hover:bg-primary/10"
+                              onClick={() => openTrade(pos, "BUY")}
+                            >
+                              Add
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2.5 text-[11px] font-semibold border-loss/30 text-loss hover:bg-loss/10"
+                              onClick={() => openTrade(pos, "SELL")}
+                            >
+                              Exit
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
             )
           )}
         </CardContent>

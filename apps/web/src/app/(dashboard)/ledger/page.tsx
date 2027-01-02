@@ -5,6 +5,8 @@ import { pressable } from "@/lib/a11y";
 import { QueryError } from "@/components/shared/query-state";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { DateRangePicker } from "@/components/ui/date-range-picker";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -12,6 +14,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { orderApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,6 +45,7 @@ import {
   Search,
   TrendingDown,
   TrendingUp,
+  X,
   XCircle
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -626,33 +638,20 @@ export default function MonthlyLedgerPage() {
           <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hidden sm:inline">
             Date Range
           </span>
-          <div className="grid grid-cols-4 sm:flex items-center gap-1 bg-muted/70 dark:bg-muted/40 p-1 rounded-lg border border-border w-full sm:w-auto">
-            {(
-              [
-                { id: "MONTH", label: "Month" },
-                { id: "TODAY", label: "Today" },
-                { id: "7D", label: "7D" },
-                { id: "30D", label: "30D" },
-              ] as const
-            ).map((p) => {
-              const active = activePreset === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => applyRangePreset(p.id)}
-                  className={cn(
-                    "px-2.5 py-1.5 sm:py-1 rounded-md text-xs font-semibold transition-all text-center select-none",
-                    active
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground hover:bg-card/60"
-                  )}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
+          <Tabs
+            value={activePreset === "CUSTOM" ? "" : activePreset}
+            onValueChange={(v) => {
+              if (v) applyRangePreset(v as "MONTH" | "TODAY" | "7D" | "30D");
+            }}
+            className="w-full sm:w-auto"
+          >
+            <TabsList className="grid w-full grid-cols-4 sm:inline-flex sm:w-auto h-9">
+              <TabsTrigger value="MONTH" className="px-3 text-xs">Month</TabsTrigger>
+              <TabsTrigger value="TODAY" className="px-3 text-xs">Today</TabsTrigger>
+              <TabsTrigger value="7D" className="px-3 text-xs">7D</TabsTrigger>
+              <TabsTrigger value="30D" className="px-3 text-xs">30D</TabsTrigger>
+            </TabsList>
+          </Tabs>
           {isRangeActive && (
             <Badge variant="outline" className="text-[10px] sm:text-xs bg-primary/10 text-accent-foreground border-primary/25 font-medium">
               {rangeLabel}
@@ -660,50 +659,17 @@ export default function MonthlyLedgerPage() {
           )}
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 min-w-0">
-          <label className="flex items-center gap-1.5 bg-background border border-border rounded-lg px-2 py-1.5 min-w-0">
-            <span className="text-[10px] font-semibold uppercase text-muted-foreground shrink-0">From</span>
-            <input
-              type="date"
-              aria-label="From date"
-              value={fromDate}
-              max={toDate || todayStr}
-              onChange={(e) => {
-                setFromDate(e.target.value);
-                setSelectedDateFilter(null);
-              }}
-              className="bg-transparent text-xs font-mono text-foreground focus:outline-none min-w-0 w-full"
-            />
-          </label>
-
-          <label className="flex items-center gap-1.5 bg-background border border-border rounded-lg px-2 py-1.5 min-w-0">
-            <span className="text-[10px] font-semibold uppercase text-muted-foreground shrink-0">To</span>
-            <input
-              type="date"
-              aria-label="To date"
-              value={toDate}
-              min={fromDate || undefined}
-              max={todayStr}
-              onChange={(e) => {
-                setToDate(e.target.value);
-                setSelectedDateFilter(null);
-              }}
-              className="bg-transparent text-xs font-mono text-foreground focus:outline-none min-w-0 w-full"
-            />
-          </label>
-
-          {isRangeActive && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => applyRangePreset("MONTH")}
-              className="col-span-2 sm:col-span-1 h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
-            >
-              Clear Range
-            </Button>
-          )}
-        </div>
+        <DateRangePicker
+          fromDate={fromDate}
+          toDate={toDate}
+          maxDate={todayStr}
+          onRangeChange={(from, to) => {
+            setFromDate(from);
+            setToDate(to);
+            setSelectedDateFilter(null);
+          }}
+          placeholder="Custom date range"
+        />
       </div>
 
       {summary.estimatedChargeTrades > 0 && (
@@ -1007,115 +973,70 @@ export default function MonthlyLedgerPage() {
             {/* Segment & Status Filters */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-2 flex-wrap">
               {/* Segment Filter */}
-              <div className="grid grid-cols-3 sm:flex items-center gap-1 bg-muted/80 dark:bg-muted/40 p-1 rounded-lg border border-border">
-                {(
-                  [
-                    { id: "ALL", label: "All", count: segmentCounts.all },
-                    { id: "EQUITY", label: "Equity", count: segmentCounts.equity },
-                    { id: "FNO", label: "F&O", count: segmentCounts.fno },
-                  ] as const
-                ).map((seg) => {
-                  const isActive = segmentFilter === seg.id;
-                  return (
-                    <button
-                      key={seg.id}
-                      onClick={() => setSegmentFilter(seg.id)}
-                      className={cn(
-                        "px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all inline-flex items-center justify-center gap-1 select-none",
-                        isActive
-                          ? "bg-card text-foreground  ring-1 ring-border/80 font-semibold dark:bg-accent dark:text-foreground"
-                          : "text-muted-foreground hover:text-foreground hover:bg-card/40"
-                      )}
-                    >
+              <Tabs
+                value={segmentFilter}
+                onValueChange={(v) => setSegmentFilter(v as "ALL" | "EQUITY" | "FNO")}
+              >
+                <TabsList className="grid grid-cols-3 sm:inline-flex h-9">
+                  {(
+                    [
+                      { id: "ALL", label: "All", count: segmentCounts.all },
+                      { id: "EQUITY", label: "Equity", count: segmentCounts.equity },
+                      { id: "FNO", label: "F&O", count: segmentCounts.fno },
+                    ] as const
+                  ).map((seg) => (
+                    <TabsTrigger key={seg.id} value={seg.id} className="gap-1.5 px-2.5 text-[11px] sm:text-xs">
                       <span>{seg.label}</span>
-                      <span
-                        className={cn(
-                          "text-[9px] sm:text-[10px] px-1 sm:px-1.5 py-0.2 rounded-full font-mono font-semibold transition-colors",
-                          isActive
-                            ? "bg-muted text-foreground"
-                            : "bg-muted/60 text-muted-foreground"
-                        )}
-                      >
+                      <span className="rounded-full bg-muted/80 px-1.5 py-0 text-[10px] font-mono text-muted-foreground">
                         {seg.count}
                       </span>
-                    </button>
-                  );
-                })}
-              </div>
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
 
               {/* Status Filter Tabs */}
-              <div className="grid grid-cols-3 sm:flex items-center gap-1 bg-muted/80 dark:bg-muted/40 p-1 rounded-lg border border-border">
-                {(
-                  [
-                    {
-                      id: "ALL",
-                      label: "All",
-                      count: statusCounts.all,
-                      activeClass: "bg-primary text-primary-foreground  font-semibold",
-                      activeBadge: "bg-primary-foreground/25 text-primary-foreground",
-                    },
-                    {
-                      id: "PROFIT",
-                      label: "Wins",
-                      count: statusCounts.wins,
-                      activeClass: "bg-profit text-on-profit  font-semibold",
-                      activeBadge: "bg-on-profit/25 text-on-profit",
-                    },
-                    {
-                      id: "LOSS",
-                      label: "Losses",
-                      count: statusCounts.losses,
-                      activeClass: "bg-loss text-on-loss  font-semibold",
-                      activeBadge: "bg-on-loss/25 text-on-loss",
-                    },
-                  ] as const
-                ).map((tab) => {
-                  const isActive = tradeFilter === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      onClick={() => setTradeFilter(tab.id)}
-                      className={cn(
-                        "px-2 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all inline-flex items-center justify-center gap-1 select-none",
-                        isActive
-                          ? tab.activeClass
-                          : "text-muted-foreground hover:text-foreground hover:bg-card/40"
-                      )}
-                    >
+              <Tabs
+                value={tradeFilter}
+                onValueChange={(v) => setTradeFilter(v as "ALL" | "PROFIT" | "LOSS")}
+              >
+                <TabsList className="grid grid-cols-3 sm:inline-flex h-9">
+                  {(
+                    [
+                      { id: "ALL", label: "All", count: statusCounts.all },
+                      { id: "PROFIT", label: "Wins", count: statusCounts.wins },
+                      { id: "LOSS", label: "Losses", count: statusCounts.losses },
+                    ] as const
+                  ).map((tab) => (
+                    <TabsTrigger key={tab.id} value={tab.id} className="gap-1.5 px-2.5 text-[11px] sm:text-xs">
                       <span>{tab.label}</span>
-                      <span
-                        className={cn(
-                          "text-[9px] sm:text-[10px] px-1 sm:px-1.5 py-0.2 rounded-full font-mono font-semibold transition-colors",
-                          isActive
-                            ? tab.activeBadge
-                            : "bg-muted/60 text-muted-foreground"
-                        )}
-                      >
+                      <span className="rounded-full bg-muted/80 px-1.5 py-0 text-[10px] font-mono text-muted-foreground">
                         {tab.count}
                       </span>
-                    </button>
-                  );
-                })}
-              </div>
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
             </div>
 
             {/* Symbol Search */}
             <div className="relative w-full sm:w-56">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-              <input
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
+              <Input
                 type="text"
                 placeholder="Search symbol / strategy..."
                 value={searchSymbol}
                 onChange={(e) => setSearchSymbol(e.target.value)}
-                className="w-full bg-background border border-border text-foreground text-xs rounded-lg pl-8 pr-7 py-2 focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground/60"
+                className="h-9 bg-background pl-8 pr-8 text-xs"
               />
               {searchSymbol && (
                 <button
+                  type="button"
                   onClick={() => setSearchSymbol("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-xs font-semibold"
-                  title="Clear search"
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                 >
-                  ✕
+                  <X className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
@@ -1261,24 +1182,24 @@ export default function MonthlyLedgerPage() {
               </div>
 
               {/* ── Desktop View: Detailed Table (>= md) ── */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-muted/40 text-xs font-semibold text-muted-foreground border-b border-border">
-                    <tr>
-                      <th className="py-3 px-4">Date & Time</th>
-                      <th className="py-3 px-4">Instrument</th>
-                      <th className="py-3 px-4">Side</th>
-                      <th className="py-3 px-4">Strategy</th>
-                      <th className="py-3 px-4 text-right">Qty</th>
-                      <th className="py-3 px-4 text-right">Entry → Exit Price</th>
-                      <th className="py-3 px-4 text-right">Duration</th>
-                      <th className="py-3 px-4 text-right">Gross</th>
-                      <th className="py-3 px-4 text-right">Charges</th>
-                      <th className="py-3 px-4 text-right">Net P&L</th>
-                      <th className="py-3 px-4 text-center">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
+              <div className="hidden md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Date &amp; Time</TableHead>
+                      <TableHead>Instrument</TableHead>
+                      <TableHead>Side</TableHead>
+                      <TableHead>Strategy</TableHead>
+                      <TableHead className="text-right">Qty</TableHead>
+                      <TableHead className="text-right">Entry → Exit Price</TableHead>
+                      <TableHead className="text-right">Duration</TableHead>
+                      <TableHead className="text-right">Gross</TableHead>
+                      <TableHead className="text-right">Charges</TableHead>
+                      <TableHead className="text-right">Net P&amp;L</TableHead>
+                      <TableHead className="text-center">Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {filteredTrades.map((t) => {
                       const isWin = t.realizedPnl > 0.5;
                       const isLoss = t.realizedPnl < -0.5;
@@ -1293,15 +1214,15 @@ export default function MonthlyLedgerPage() {
                       const formatted = formatOptionSymbol(t.symbol);
 
                       return (
-                        <tr key={t.id} className="hover:bg-muted/30 transition-colors">
-                          <td className="py-3.5 px-4 whitespace-nowrap">
+                        <TableRow key={t.id}>
+                          <TableCell className="py-3 whitespace-nowrap">
                             <div className="font-mono text-xs font-semibold text-foreground">{t.date}</div>
                             <div className="text-[10px] text-muted-foreground flex items-center gap-1 mt-0.5">
                               <Clock className="h-3 w-3" />
                               {formattedExitTime} IST
                             </div>
-                          </td>
-                          <td className="py-3.5 px-4">
+                          </TableCell>
+                          <TableCell className="py-3">
                             <div className="font-semibold text-foreground flex items-center gap-1.5">
                               <span>{formatted.displayName}</span>
                               <span className="text-[9.5px] font-semibold text-muted-foreground bg-muted px-1.5 py-0.2 rounded">
@@ -1318,8 +1239,8 @@ export default function MonthlyLedgerPage() {
                                 {t.product}
                               </Badge>
                             </div>
-                          </td>
-                          <td className="py-3.5 px-4">
+                          </TableCell>
+                          <TableCell className="py-3">
                             <Badge
                               className={cn(
                                 "text-[10.5px] font-semibold px-2.5 py-0.5 border-0 ",
@@ -1330,33 +1251,33 @@ export default function MonthlyLedgerPage() {
                             >
                               {t.side}
                             </Badge>
-                          </td>
-                          <td className="py-3.5 px-4">
+                          </TableCell>
+                          <TableCell className="py-3">
                             <div className="text-xs text-foreground font-medium truncate max-w-[180px]">
                               {t.strategyName || "Intraday Strategy"}
                             </div>
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono font-semibold text-foreground">
+                          </TableCell>
+                          <TableCell className="py-3 text-right font-mono font-semibold text-foreground">
                             {t.qty}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono text-xs">
+                          </TableCell>
+                          <TableCell className="py-3 text-right font-mono text-xs">
                             <div className="flex items-center justify-end gap-1.5">
                               <span className="text-muted-foreground font-medium">₹{t.entryPrice.toFixed(2)}</span>
                               <ArrowRight className="h-3 w-3 text-muted-foreground" />
                               <span className="font-semibold text-foreground">₹{t.exitPrice.toFixed(2)}</span>
                             </div>
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono text-xs text-muted-foreground">
+                          </TableCell>
+                          <TableCell className="py-3 text-right font-mono text-xs text-muted-foreground">
                             {t.holdingDuration}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono text-xs text-foreground whitespace-nowrap">
+                          </TableCell>
+                          <TableCell className="py-3 text-right font-mono text-xs text-foreground whitespace-nowrap">
                             {formatINR(t.grossPnl)}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono text-xs text-warn whitespace-nowrap" title={t.chargesExact ? "Zerodha's charges" : "Estimated: Zerodha's charges not fetched yet"}>
+                          </TableCell>
+                          <TableCell className="py-3 text-right font-mono text-xs text-warn whitespace-nowrap" title={t.chargesExact ? "Zerodha's charges" : "Estimated: Zerodha's charges not fetched yet"}>
                             {formatINR(t.charges)}
                             {!t.chargesExact && <span className="ml-1 text-[9px] text-muted-foreground">est.</span>}
-                          </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          </TableCell>
+                          <TableCell className="py-3 text-right whitespace-nowrap">
                             <div className={cn(
                               "font-mono font-semibold text-sm",
                               isWin ? "text-profit " : isLoss ? "text-loss " : "text-muted-foreground"
@@ -1369,8 +1290,8 @@ export default function MonthlyLedgerPage() {
                             )}>
                               {isWin ? "+" : ""}{t.pnlPct.toFixed(2)}%
                             </div>
-                          </td>
-                          <td className="py-3.5 px-4 text-center">
+                          </TableCell>
+                          <TableCell className="py-3 text-center">
                             <Badge
                               variant="secondary"
                               className={cn(
@@ -1386,12 +1307,12 @@ export default function MonthlyLedgerPage() {
                               {isLoss && <XCircle className="h-3 w-3" />}
                               {t.status}
                             </Badge>
-                          </td>
-                        </tr>
+                          </TableCell>
+                        </TableRow>
                       );
                     })}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
               {pagination.totalPages > 1 && (
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 sm:px-6 py-3 border-t border-border text-xs text-muted-foreground">
@@ -1499,74 +1420,74 @@ export default function MonthlyLedgerPage() {
               </div>
 
               {/* Desktop View: Full Table (>= md) */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-muted/40 text-xs font-semibold text-muted-foreground border-b border-border">
-                    <tr>
-                      <th className="py-3 px-4">Date</th>
-                      <th className="py-3 px-4">Day</th>
-                      <th className="py-3 px-4 text-center">Trades (Wins / Losses)</th>
-                      <th className="py-3 px-4 text-right">Win Rate</th>
-                      <th className="py-3 px-4 text-right">Gross</th>
-                      <th className="py-3 px-4 text-right">Charges</th>
-                      <th className="py-3 px-4 text-right">Net P&L</th>
-                      <th className="py-3 px-4 text-right">Cumulative Month P&L</th>
-                      <th className="py-3 px-4 text-center">Day Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
+              <div className="hidden md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Date</TableHead>
+                      <TableHead>Day</TableHead>
+                      <TableHead className="text-center">Trades (Wins / Losses)</TableHead>
+                      <TableHead className="text-right">Win Rate</TableHead>
+                      <TableHead className="text-right">Gross</TableHead>
+                      <TableHead className="text-right">Charges</TableHead>
+                      <TableHead className="text-right">Net P&amp;L</TableHead>
+                      <TableHead className="text-right">Cumulative Month P&amp;L</TableHead>
+                      <TableHead className="text-center">Day Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {dailyLedger.map((d) => {
                       const isProfit = d.pnl > 0.5;
                       const isLoss = d.pnl < -0.5;
                       const isCumulProfit = d.cumulativePnl >= 0;
 
                       return (
-                        <tr
+                        <TableRow
                           key={d.date}
                           {...pressable(() => setSelectedDateFilter(selectedDateFilter === d.date ? null : d.date), { role: null })}
                           className={cn(
-                            "hover:bg-muted/30 transition-colors cursor-pointer",
+                            "cursor-pointer",
                             selectedDateFilter === d.date ? "bg-muted/40 font-semibold" : ""
                           )}
                         >
-                          <td className="py-3.5 px-4 font-mono text-xs font-semibold text-foreground">
+                          <TableCell className="py-3 font-mono text-xs font-semibold text-foreground">
                             {d.formattedDate}
-                          </td>
-                          <td className="py-3.5 px-4 text-xs text-muted-foreground">
+                          </TableCell>
+                          <TableCell className="py-3 text-xs text-muted-foreground">
                             {d.dayOfWeek}
-                          </td>
-                          <td className="py-3.5 px-4 text-center font-mono text-xs">
+                          </TableCell>
+                          <TableCell className="py-3 text-center font-mono text-xs">
                             <span className="font-semibold text-foreground">{d.tradesCount}</span>
                             <span className="text-muted-foreground text-[11px] ml-1.5">
                               (<span className="text-profit font-semibold">{d.wins}W</span> • <span className="text-loss font-semibold">{d.losses}L</span>)
                             </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono text-xs font-semibold text-foreground">
+                          </TableCell>
+                          <TableCell className="py-3 text-right font-mono text-xs font-semibold text-foreground">
                             {d.winRate}%
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono text-xs text-foreground whitespace-nowrap">
+                          </TableCell>
+                          <TableCell className="py-3 text-right font-mono text-xs text-foreground whitespace-nowrap">
                             {formatINR(d.grossPnl)}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-mono text-xs text-warn whitespace-nowrap">
+                          </TableCell>
+                          <TableCell className="py-3 text-right font-mono text-xs text-warn whitespace-nowrap">
                             {formatINR(d.charges)}
-                          </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          </TableCell>
+                          <TableCell className="py-3 text-right whitespace-nowrap">
                             <span className={cn(
                               "font-mono font-semibold text-xs sm:text-sm",
                               isProfit ? "text-profit " : isLoss ? "text-loss " : "text-muted-foreground"
                             )}>
                               {isProfit ? "+" : ""}{formatINR(d.pnl)}
                             </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          </TableCell>
+                          <TableCell className="py-3 text-right whitespace-nowrap">
                             <span className={cn(
                               "font-mono font-semibold text-xs",
                               isCumulProfit ? "text-profit" : "text-loss"
                             )}>
                               {isCumulProfit ? "+" : ""}{formatINR(d.cumulativePnl)}
                             </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-center">
+                          </TableCell>
+                          <TableCell className="py-3 text-center">
                             <Badge
                               variant="secondary"
                               className={cn(
@@ -1580,12 +1501,12 @@ export default function MonthlyLedgerPage() {
                             >
                               {isProfit ? "GREEN DAY" : isLoss ? "RED DAY" : "FLAT"}
                             </Badge>
-                          </td>
-                        </tr>
+                          </TableCell>
+                        </TableRow>
                       );
                     })}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
             </>
           )}

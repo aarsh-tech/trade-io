@@ -15,6 +15,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { useMarketData } from '@/hooks/use-market-data';
 import { pressable } from '@/lib/a11y';
 import { marketApi } from '@/lib/api';
@@ -893,12 +902,12 @@ export default function LiveOhlScreenerPage() {
           </div>
 
           {/* ─── Desktop Table (>= md) ─── */}
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-muted/50 text-muted-foreground font-semibold border-b border-border text-[11px] uppercase tracking-wider">
-                <tr>
-                  <th
-                    className="py-2.5 px-4 cursor-pointer hover:text-foreground"
+          <div className="hidden md:block">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead
+                    className="cursor-pointer hover:text-foreground"
                     {...pressable(
                       () => {
                         if (sortBy === 'symbol')
@@ -914,10 +923,10 @@ export default function LiveOhlScreenerPage() {
                       <span>Stock / Symbol</span>
                       <ArrowUpDown className="h-3 w-3" />
                     </div>
-                  </th>
-                  <th className="py-2.5 px-4">Live LTP (₹)</th>
-                  <th
-                    className="py-2.5 px-4 cursor-pointer hover:text-foreground"
+                  </TableHead>
+                  <TableHead>Live LTP (₹)</TableHead>
+                  <TableHead
+                    className="cursor-pointer hover:text-foreground"
                     {...pressable(
                       () => {
                         if (sortBy === 'changePct')
@@ -933,12 +942,12 @@ export default function LiveOhlScreenerPage() {
                       <span>Day Change (%)</span>
                       <ArrowUpDown className="h-3 w-3" />
                     </div>
-                  </th>
-                  <th className="py-2.5 px-4">Open</th>
-                  <th className="py-2.5 px-4">High</th>
-                  <th className="py-2.5 px-4">Low</th>
-                  <th
-                    className="py-2.5 px-4 cursor-pointer hover:text-foreground"
+                  </TableHead>
+                  <TableHead>Open</TableHead>
+                  <TableHead>High</TableHead>
+                  <TableHead>Low</TableHead>
+                  <TableHead
+                    className="cursor-pointer hover:text-foreground"
                     {...pressable(
                       () => {
                         if (sortBy === 'diff')
@@ -954,24 +963,24 @@ export default function LiveOhlScreenerPage() {
                       <span>O-L / O-H Diff</span>
                       <ArrowUpDown className="h-3 w-3" />
                     </div>
-                  </th>
-                  <th className="py-2.5 px-4">Signal & Strength</th>
-                  <th className="py-2.5 px-4">Suggested SL & TGT</th>
-                  <th className="py-2.5 px-4 text-right">Quick Execution</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/60">
+                  </TableHead>
+                  <TableHead>Signal &amp; Strength</TableHead>
+                  <TableHead>Suggested SL &amp; TGT</TableHead>
+                  <TableHead className="text-right">Quick Execution</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {isLoading ? (
                   Array.from({ length: 8 }).map((_, idx) => (
-                    <tr key={idx} className="animate-pulse">
-                      <td colSpan={10} className="py-4 px-4">
-                        <div className="h-4 bg-muted rounded w-full" />
-                      </td>
-                    </tr>
+                    <TableRow key={idx}>
+                      <TableCell colSpan={10} className="py-3.5">
+                        <Skeleton className="h-4 w-full" />
+                      </TableCell>
+                    </TableRow>
                   ))
                 ) : paginatedStocks.length === 0 ? (
-                  <tr>
-                    <td
+                  <TableRow>
+                    <TableCell
                       colSpan={10}
                       className="py-12 text-center text-muted-foreground">
                       <Info className="h-8 w-8 mx-auto mb-2 opacity-40" />
@@ -981,8 +990,8 @@ export default function LiveOhlScreenerPage() {
                       <p className="text-xs text-muted-foreground mt-1">
                         Try switching tabs or adjusting tolerance settings.
                       </p>
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ) : (
                   paginatedStocks.map((stock) => {
                     const isUp = stock.change >= 0;
@@ -993,9 +1002,9 @@ export default function LiveOhlScreenerPage() {
                     const isBearish = stock.signalType === 'BEARISH';
 
                     return (
-                      <tr key={stock.symbol} className="hover:bg-muted/40">
+                      <TableRow key={stock.symbol}>
                         {/* Symbol & Name */}
-                        <td className="py-2 px-4">
+                        <TableCell className="py-2">
                           <div className="flex flex-col">
                             <div className="flex items-center gap-1.5">
                               <span className="font-semibold text-sm text-foreground">
@@ -1013,10 +1022,10 @@ export default function LiveOhlScreenerPage() {
                               {stock.name}
                             </span>
                           </div>
-                        </td>
+                        </TableCell>
 
                         {/* Live LTP with Flash Animation */}
-                        <td className="py-2.5 px-4 font-semibold text-sm">
+                        <TableCell className="py-2.5 font-semibold text-sm">
                           <div className="flex items-center gap-1.5">
                             <span
                               className={cn(
@@ -1042,10 +1051,10 @@ export default function LiveOhlScreenerPage() {
                               {formatINR(stock.ltp)}
                             </span>
                           </div>
-                        </td>
+                        </TableCell>
 
                         {/* Day Change (%) */}
-                        <td className="py-2.5 px-4">
+                        <TableCell className="py-2.5">
                           <div
                             className={cn(
                               'flex items-center gap-1 font-semibold text-xs font-mono',
@@ -1065,15 +1074,15 @@ export default function LiveOhlScreenerPage() {
                             ₹{stock.change > 0 ? '+' : ''}
                             {stock.change.toFixed(2)}
                           </span>
-                        </td>
+                        </TableCell>
 
                         {/* Open */}
-                        <td className="py-2.5 px-4 font-mono font-medium text-foreground">
+                        <TableCell className="py-2.5 font-mono font-medium text-foreground">
                           ₹{stock.open.toFixed(2)}
-                        </td>
+                        </TableCell>
 
                         {/* High */}
-                        <td className="py-2.5 px-4 font-mono text-muted-foreground">
+                        <TableCell className="py-2.5 font-mono text-muted-foreground">
                           <span
                             className={cn(
                               stock.signal === 'OPEN_HIGH' &&
@@ -1081,10 +1090,10 @@ export default function LiveOhlScreenerPage() {
                             )}>
                             ₹{stock.high.toFixed(2)}
                           </span>
-                        </td>
+                        </TableCell>
 
                         {/* Low */}
-                        <td className="py-2.5 px-4 font-mono text-muted-foreground">
+                        <TableCell className="py-2.5 font-mono text-muted-foreground">
                           <span
                             className={cn(
                               stock.signal === 'OPEN_LOW' &&
@@ -1092,10 +1101,10 @@ export default function LiveOhlScreenerPage() {
                             )}>
                             ₹{stock.low.toFixed(2)}
                           </span>
-                        </td>
+                        </TableCell>
 
                         {/* O-L / O-H Difference */}
-                        <td className="py-2.5 px-4">
+                        <TableCell className="py-2.5">
                           {isBullish ? (
                             <div className="flex flex-col">
                               <span className="font-mono font-semibold text-profit">
@@ -1121,10 +1130,10 @@ export default function LiveOhlScreenerPage() {
                               —
                             </span>
                           )}
-                        </td>
+                        </TableCell>
 
                         {/* Signal */}
-                        <td className="py-2.5 px-4 text-[11px] font-medium">
+                        <TableCell className="py-2.5 text-[11px] font-medium">
                           {stock.signal === 'OPEN_LOW' && (
                             <span className="text-profit">Open = Low</span>
                           )}
@@ -1146,10 +1155,10 @@ export default function LiveOhlScreenerPage() {
                               Neutral
                             </span>
                           )}
-                        </td>
+                        </TableCell>
 
                         {/* Suggested SL & Target */}
-                        <td className="py-2.5 px-4 font-mono text-[11px]">
+                        <TableCell className="py-2.5 font-mono text-[11px]">
                           <div className="flex flex-col">
                             <span className="text-loss">
                               SL: ₹{stock.suggestedSL}
@@ -1158,10 +1167,10 @@ export default function LiveOhlScreenerPage() {
                               TGT: ₹{stock.suggestedTarget1}
                             </span>
                           </div>
-                        </td>
+                        </TableCell>
 
                         {/* Action Execution Buttons */}
-                        <td className="py-2.5 px-4 text-right">
+                        <TableCell className="py-2.5 text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             <Button
                               size="sm"
@@ -1176,13 +1185,13 @@ export default function LiveOhlScreenerPage() {
                               SELL
                             </Button>
                           </div>
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     );
                   })
                 )}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
 
           {/* Pagination Controls */}

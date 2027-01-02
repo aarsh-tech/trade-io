@@ -3,6 +3,15 @@
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableFooter,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { useLivePositions } from "@/hooks/useLivePositions";
 import { PriceFreshness } from "@/components/shared/price-freshness";
 import { usePortfolio } from "@/hooks/usePortfolio";
@@ -602,138 +611,133 @@ export function LiveAlgoPositionsCard({ activeBroker, refreshTrigger }: LiveAlgo
             </Link>
           </div>
         ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-sm text-left border-collapse">
-            <thead className="border-b border-border text-xs font-medium text-muted-foreground bg-muted/40">
-              <tr>
-                <th className="py-2.5 px-4 w-16">Product</th>
-                <th className="py-2.5 px-4">Instrument</th>
-                <th className="py-2.5 px-4 text-right">Qty.</th>
-                <th className="py-2.5 px-4 text-right">Avg.</th>
-                <th className="py-2.5 px-4 text-right">LTP</th>
-                <th className="py-2.5 px-4 text-right">P&L</th>
-                <th className="py-2.5 px-4 text-right">Chg.</th>
-                <th className="py-2.5 px-4 text-center w-24">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border font-sans">
-              {openPositions.map((pos) => {
-                  const isProfitable = pos.pnl >= 0;
-                  const formatted = formatKiteInstrument(pos.symbol);
-                  const rowKey = `${pos.product}-${pos.strategyId ?? "broker"}-${pos.symbol}`;
-                  const actionKey = `exit-${rowKey}`;
+        <Table className="min-w-[720px]">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-16">Product</TableHead>
+              <TableHead>Instrument</TableHead>
+              <TableHead className="text-right">Qty.</TableHead>
+              <TableHead className="text-right">Avg.</TableHead>
+              <TableHead className="text-right">LTP</TableHead>
+              <TableHead className="text-right">P&amp;L</TableHead>
+              <TableHead className="text-right">Chg.</TableHead>
+              <TableHead className="text-center w-24">Action</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {openPositions.map((pos) => {
+              const isProfitable = pos.pnl >= 0;
+              const formatted = formatKiteInstrument(pos.symbol);
+              const rowKey = `${pos.product}-${pos.strategyId ?? "broker"}-${pos.symbol}`;
+              const actionKey = `exit-${rowKey}`;
 
-                  return (
-                    <tr
-                      key={rowKey}
-                      className="hover:bg-muted/35 transition-colors group text-sm text-foreground"
+              return (
+                <TableRow key={rowKey} className="group text-sm text-foreground">
+                  {/* Product Tag */}
+                  <TableCell className="py-2.5">
+                    <span
+                      className={cn(
+                        "text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase tracking-wider",
+                        pos.product === "MIS"
+                          ? "bg-brand-subtle text-accent-foreground border border-primary/30"
+                          : pos.product === "PAPER"
+                            ? "bg-warn-subtle text-warn border border-warn/30"
+                            : "bg-signal-subtle text-signal border border-signal/30"
+                      )}
                     >
-                      {/* Product Tag */}
-                      <td className="py-2.5 px-4">
-                        <span
-                          className={cn(
-                            "text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase tracking-wider",
-                            pos.product === "MIS"
-                              ? "bg-brand-subtle text-accent-foreground border border-primary/30"
-                              : pos.product === "PAPER"
-                                ? "bg-warn-subtle text-warn border border-warn/30"
-                                : "bg-signal-subtle text-signal border border-signal/30"
-                          )}
-                        >
-                          {pos.product || "NRML"}
-                        </span>
-                      </td>
+                      {pos.product || "NRML"}
+                    </span>
+                  </TableCell>
 
-                      {/* Formatted Zerodha Instrument Name */}
-                      <td className="py-2.5 px-4 font-semibold text-foreground whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <span>{formatted.display}</span>
-                          <span className="text-[10px] font-medium text-muted-foreground uppercase">
-                            {formatted.exchange}
-                          </span>
-                          {pos.hasLiveTick && (
-                            <span className="h-1.5 w-1.5 rounded-full bg-profit animate-ping" />
-                          )}
-                        </div>
-                      </td>
+                  {/* Formatted Zerodha Instrument Name */}
+                  <TableCell className="py-2.5 font-semibold text-foreground whitespace-nowrap">
+                    <div className="flex items-center gap-1.5">
+                      <span>{formatted.display}</span>
+                      <span className="text-[10px] font-medium text-muted-foreground uppercase">
+                        {formatted.exchange}
+                      </span>
+                      {pos.hasLiveTick && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-profit animate-ping" />
+                      )}
+                    </div>
+                  </TableCell>
 
-                      {/* Qty (Blue like Zerodha) */}
-                      <td className="py-2.5 px-4 text-right font-mono font-medium text-accent-foreground whitespace-nowrap">
-                        {pos.qty}
-                      </td>
+                  {/* Qty (Blue like Zerodha) */}
+                  <TableCell className="py-2.5 text-right font-mono font-medium text-accent-foreground whitespace-nowrap">
+                    {pos.qty}
+                  </TableCell>
 
-                      {/* Avg Price */}
-                      <td className="py-2.5 px-4 text-right font-mono text-foreground/75 whitespace-nowrap">
-                        {Number(pos.avgPrice).toFixed(2)}
-                      </td>
+                  {/* Avg Price */}
+                  <TableCell className="py-2.5 text-right font-mono text-foreground/75 whitespace-nowrap">
+                    {Number(pos.avgPrice).toFixed(2)}
+                  </TableCell>
 
-                      {/* Live LTP */}
-                      <td className="py-2.5 px-4 text-right font-mono font-medium text-foreground whitespace-nowrap">
-                        <PriceFreshness symbol={pos.symbol} className="mr-1" />{Number(pos.ltp).toFixed(2)}
-                      </td>
+                  {/* Live LTP */}
+                  <TableCell className="py-2.5 text-right font-mono font-medium text-foreground whitespace-nowrap">
+                    <PriceFreshness symbol={pos.symbol} className="mr-1" />{Number(pos.ltp).toFixed(2)}
+                  </TableCell>
 
-                      {/* P&L (Red / Green like Zerodha) */}
-                      <td
-                        className={cn(
-                          "py-2.5 px-4 text-right font-mono font-semibold whitespace-nowrap",
-                          isProfitable ? "text-profit" : "text-loss"
-                        )}
-                      >
-                        {isProfitable ? "+" : ""}
-                        {Number(pos.pnl).toFixed(2)}
-                      </td>
+                  {/* P&L (Red / Green like Zerodha) */}
+                  <TableCell
+                    className={cn(
+                      "py-2.5 text-right font-mono font-semibold whitespace-nowrap",
+                      isProfitable ? "text-profit" : "text-loss"
+                    )}
+                  >
+                    {isProfitable ? "+" : ""}
+                    {Number(pos.pnl).toFixed(2)}
+                  </TableCell>
 
-                      {/* Chg % */}
-                      <td
-                        className={cn(
-                          "py-2.5 px-4 text-right font-mono font-medium whitespace-nowrap",
-                          isProfitable ? "text-profit" : "text-loss"
-                        )}
-                      >
-                        {isProfitable ? "+" : ""}
-                        {pos.pnlPercent.toFixed(2)}%
-                      </td>
+                  {/* Chg % */}
+                  <TableCell
+                    className={cn(
+                      "py-2.5 text-right font-mono font-medium whitespace-nowrap",
+                      isProfitable ? "text-profit" : "text-loss"
+                    )}
+                  >
+                    {isProfitable ? "+" : ""}
+                    {pos.pnlPercent.toFixed(2)}%
+                  </TableCell>
 
-                      {/* Action: Square Off */}
-                      <td className="py-2.5 px-4 text-center whitespace-nowrap">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={actionInProgress === actionKey}
-                          onClick={() => handleSquareOffSinglePosition(pos)}
-                          className="h-6 px-2 text-[11px] font-semibold text-loss border-loss/30 hover:bg-loss-subtle rounded"
-                        >
-                          {actionInProgress === actionKey ? (
-                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                          ) : (
-                            <Square className="h-2.5 w-2.5 fill-loss mr-1" />
-                          )}
-                          Square Off
-                        </Button>
-                      </td>
-                    </tr>
-                  );
-                })}
-            </tbody>
-            <tfoot className="border-t border-border bg-muted/25 text-xs">
-              <tr>
-                <td colSpan={5} className="py-2 px-4 text-right font-semibold text-foreground/75">
-                  Total P&L
-                </td>
-                <td
-                  className={cn(
-                    "py-2 px-4 text-right font-mono font-semibold text-sm",
-                    totalNetMtm >= 0 ? "text-profit" : "text-loss"
-                  )}
-                >
-                  {totalNetMtm >= 0 ? "+" : ""}
-                  {totalNetMtm.toFixed(2)}
-                </td>
-                <td colSpan={2}></td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
+                  {/* Action: Square Off */}
+                  <TableCell className="py-2.5 text-center whitespace-nowrap">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={actionInProgress === actionKey}
+                      onClick={() => handleSquareOffSinglePosition(pos)}
+                      className="h-6 px-2 text-[11px] font-semibold text-loss border-loss/30 hover:bg-loss-subtle rounded"
+                    >
+                      {actionInProgress === actionKey ? (
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      ) : (
+                        <Square className="h-2.5 w-2.5 fill-loss mr-1" />
+                      )}
+                      Square Off
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+          <TableFooter className="text-xs">
+            <TableRow>
+              <TableCell colSpan={5} className="py-2 text-right font-semibold text-foreground/75">
+                Total P&amp;L
+              </TableCell>
+              <TableCell
+                className={cn(
+                  "py-2 text-right font-mono font-semibold text-sm",
+                  totalNetMtm >= 0 ? "text-profit" : "text-loss"
+                )}
+              >
+                {totalNetMtm >= 0 ? "+" : ""}
+                {totalNetMtm.toFixed(2)}
+              </TableCell>
+              <TableCell colSpan={2} />
+            </TableRow>
+          </TableFooter>
+        </Table>
         )}
       </Card>
 

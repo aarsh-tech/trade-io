@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
   Select,
   SelectContent,
@@ -753,11 +754,11 @@ export function OrderWindow({
                       <div className={cn("text-[9px] font-semibold uppercase tracking-widest mb-1", isBuy ? "text-profit" : "text-loss")}>
                         {isBuy ? "↑ Entry (Buy Above)" : "↓ Entry (Sell Below)"}
                       </div>
-                      <input
+                      <Input
                         type="number" step={tickSize} value={entryPrice}
                         onChange={(e) => setEntryPrice(e.target.value)}
                         onBlur={(e) => setEntryPrice(snapToTick(parseFloat(e.target.value) || 0, tickSize).toFixed(getDecimals(tickSize)))}
-                        className={cn("w-full bg-transparent text-lg font-semibold focus:outline-none",
+                        className={cn("h-auto border-0 bg-transparent p-0 text-lg md:text-lg font-semibold focus:ring-0",
                           isBuy ? "text-profit" : "text-loss", !isTickValid(entryNum, tickSize) && "text-loss")}
                       />
                       <div className="text-[9px] font-medium text-muted-foreground mt-0.5">trigger price · tick {tickSize}</div>
@@ -767,11 +768,11 @@ export function OrderWindow({
                       <div className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-widest text-loss mb-1">
                         <ShieldAlert className="h-2.5 w-2.5" /> Stop-Loss
                       </div>
-                      <input
+                      <Input
                         type="number" step={tickSize} value={slPrice}
                         onChange={(e) => setSlPrice(e.target.value)}
                         onBlur={(e) => setSlPrice(snapToTick(parseFloat(e.target.value) || 0, tickSize).toFixed(getDecimals(tickSize)))}
-                        className={cn("w-full bg-transparent text-lg font-semibold text-loss focus:outline-none", !isTickValid(slNum, tickSize) && "text-loss")}
+                        className={cn("h-auto border-0 bg-transparent p-0 text-lg md:text-lg font-semibold text-loss focus:ring-0", !isTickValid(slNum, tickSize) && "text-loss")}
                       />
                       <div className="text-[9px] font-medium text-muted-foreground mt-0.5">Risk ₹{fmt(Math.abs(entryNum - slNum))} / share</div>
                     </div>
@@ -780,11 +781,11 @@ export function OrderWindow({
                       <div className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-widest text-accent-foreground mb-1">
                         <Target className="h-2.5 w-2.5" /> Target 1
                       </div>
-                      <input
+                      <Input
                         type="number" step={tickSize} value={bTarget1}
                         onChange={(e) => setBTarget1(e.target.value)}
                         onBlur={(e) => setBTarget1(snapToTick(parseFloat(e.target.value) || 0, tickSize).toFixed(getDecimals(tickSize)))}
-                        className={cn("w-full bg-transparent text-lg font-semibold text-accent-foreground focus:outline-none", !isTickValid(target1Num, tickSize) && "text-loss")}
+                        className={cn("h-auto border-0 bg-transparent p-0 text-lg md:text-lg font-semibold text-accent-foreground focus:ring-0", !isTickValid(target1Num, tickSize) && "text-loss")}
                       />
                       <div className="text-[9px] font-medium text-muted-foreground mt-0.5">Profit ₹{fmt(Math.abs(target1Num - entryNum))} / share</div>
                     </div>
@@ -793,11 +794,11 @@ export function OrderWindow({
                       <div className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-widest text-accent-foreground mb-1">
                         <Target className="h-2.5 w-2.5" /> Target 2
                       </div>
-                      <input
+                      <Input
                         type="number" step={tickSize} value={bTarget2}
                         onChange={(e) => setBTarget2(e.target.value)}
                         onBlur={(e) => setBTarget2(snapToTick(parseFloat(e.target.value) || 0, tickSize).toFixed(getDecimals(tickSize)))}
-                        className={cn("w-full bg-transparent text-lg font-semibold text-accent-foreground focus:outline-none", !isTickValid(target2Num, tickSize) && "text-loss")}
+                        className={cn("h-auto border-0 bg-transparent p-0 text-lg md:text-lg font-semibold text-accent-foreground focus:ring-0", !isTickValid(target2Num, tickSize) && "text-loss")}
                       />
                       <div className="text-[9px] font-medium text-muted-foreground mt-0.5">Profit ₹{fmt(Math.abs(target2Num - entryNum))} / share</div>
                     </div>
@@ -811,11 +812,11 @@ export function OrderWindow({
                     <div className="grid grid-cols-4 gap-2 text-center">
                       <div>
                         <p className="text-[9px] text-muted-foreground font-semibold uppercase mb-0.5">Qty</p>
-                        <input
+                        <Input
                           type="number" min={isFnO ? lot : 1} step={isFnO ? lot : 1} value={bQty}
                           onChange={(e) => { const val = Number(e.target.value); setBQty(isFnO ? Math.max(lot, val) : Math.max(1, val)); }}
                           onBlur={() => { if (isFnO) setBQty(Math.max(1, Math.round(bQty / lot)) * lot); }}
-                          className="w-full bg-transparent text-sm font-semibold text-foreground text-center focus:outline-none border-b border-input focus:border-primary pb-0.5"
+                          className="h-auto rounded-none border-0 border-b border-input bg-transparent px-0 pb-0.5 pt-0 text-sm md:text-sm font-semibold text-foreground text-center focus:border-primary focus:ring-0"
                         />
                         {isFnO && (
                           <p className="text-[8px] text-muted-foreground font-medium mt-0.5">
@@ -893,12 +894,12 @@ export function OrderWindow({
 
                   <div className="grid grid-cols-3 gap-2 sm:gap-3">
                     <div className="space-y-1">
-                      <label className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">QTY.</label>
+                      <Label className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">QTY.</Label>
                       <div className="relative flex items-center rounded-lg sm:rounded-xl bg-muted border border-border/80 focus-within:bg-card focus-within:ring-1 focus-within:ring-primary/20 transition-all h-9 sm:h-10 overflow-hidden">
-                        <input
+                        <Input
                           type="number" min={1} value={qty}
                           onChange={(e) => setValue("qty", Math.max(1, parseInt(e.target.value) || 1), { shouldValidate: true })}
-                          className="w-full h-full bg-transparent pl-2 sm:pl-3 pr-5 sm:pr-6 text-xs sm:text-[14px] font-semibold text-foreground outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          className="h-full border-0 bg-transparent pl-2 sm:pl-3 pr-5 sm:pr-6 text-xs sm:text-[14px] md:text-[14px] font-semibold text-foreground focus:ring-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                         />
                         <div className="absolute right-0 top-0 bottom-0 w-5 sm:w-6 flex flex-col border-l border-border/60 bg-muted/50">
                           <button type="button" onClick={() => setValue("qty", qty + 1, { shouldValidate: true })} className="flex-1 flex items-center justify-center text-muted-foreground hover:bg-border/70 hover:text-foreground transition-colors">
@@ -914,14 +915,14 @@ export function OrderWindow({
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">PRICE</label>
+                      <Label className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">PRICE</Label>
                       <div className={cn("relative flex items-center rounded-lg sm:rounded-xl border transition-all h-9 sm:h-10 overflow-hidden",
                         orderType === 'MARKET' ? "bg-muted border-border text-muted-foreground cursor-not-allowed" : "bg-muted border-border/80 focus-within:bg-card focus-within:ring-1 focus-within:ring-primary/20")}>
-                        <input
+                        <Input
                           type="number" step="0.05" disabled={orderType === 'MARKET'}
                           value={orderType === 'MARKET' ? (effectiveLtp > 0 ? effectiveLtp : 0) : price}
                           onChange={(e) => setValue("price", parseFloat(e.target.value) || 0, { shouldValidate: true })}
-                          className={cn("w-full h-full bg-transparent px-2 sm:px-3 text-xs sm:text-[14px] font-semibold outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
+                          className={cn("h-full border-0 bg-transparent px-2 sm:px-3 text-xs sm:text-[14px] md:text-[14px] font-semibold focus:ring-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
                             orderType === 'MARKET' ? "text-muted-foreground cursor-not-allowed" : "text-foreground")}
                         />
                       </div>
@@ -929,14 +930,14 @@ export function OrderWindow({
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase tracking-wide truncate block">TRIGGER PRICE</label>
+                      <Label className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase tracking-wide truncate block">TRIGGER PRICE</Label>
                       <div className={cn("relative flex items-center rounded-lg sm:rounded-xl border transition-all h-9 sm:h-10 overflow-hidden",
                         !orderType.startsWith('SL') ? "bg-muted border-border text-muted-foreground cursor-not-allowed" : "bg-muted border-border/80 focus-within:bg-card focus-within:ring-1 focus-within:ring-primary/20")}>
-                        <input
+                        <Input
                           type="number" step="0.05" disabled={!orderType.startsWith('SL')}
                           value={orderType.startsWith('SL') ? triggerPrice : 0}
                           onChange={(e) => setValue("triggerPrice", parseFloat(e.target.value) || 0, { shouldValidate: true })}
-                          className={cn("w-full h-full bg-transparent px-2 sm:px-3 text-xs sm:text-[14px] font-semibold outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
+                          className={cn("h-full border-0 bg-transparent px-2 sm:px-3 text-xs sm:text-[14px] md:text-[14px] font-semibold focus:ring-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
                             !orderType.startsWith('SL') ? "text-muted-foreground cursor-not-allowed" : "text-foreground")}
                         />
                       </div>
@@ -970,15 +971,19 @@ export function OrderWindow({
                       {showAdvanced && (
                         <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden space-y-3 sm:space-y-4 pt-3 text-xs">
                           <div className="space-y-1.5">
-                            <label className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase">Validity</label>
-                            <div className="flex items-center gap-4">
+                            <Label className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase">Validity</Label>
+                            <RadioGroup
+                              value={validity}
+                              onValueChange={(v) => setValue("validity", v as ValidityType, { shouldValidate: true })}
+                              className="flex items-center gap-4"
+                            >
                               {(['DAY', 'IOC', 'TTL'] as ValidityType[]).map((v) => (
                                 <label key={v} className="flex items-center gap-1.5 cursor-pointer">
-                                  <input type="radio" checked={validity === v} onChange={() => setValue("validity", v, { shouldValidate: true })} className="accent-primary" />
+                                  <RadioGroupItem value={v} id={`order-validity-${v}`} />
                                   <span className="text-foreground/75 font-medium text-xs">{v}</span>
                                 </label>
                               ))}
-                            </div>
+                            </RadioGroup>
                           </div>
 
                           {validity === 'TTL' && (

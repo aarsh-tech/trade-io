@@ -260,17 +260,18 @@ export function HeaderBar({ ctx }: { ctx: DetailCtx }) {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <Label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                       Variety
-                    </label>
-                    <select
-                      value={testVariety}
-                      onChange={(e) => setTestVariety(e.target.value)}
-                      className="flex h-9 w-full rounded-lg border border-border bg-secondary/30 px-3 py-1 text-xs font-semibold text-warn focus:outline-none focus:ring-1 focus:ring-warn"
-                    >
-                      <option value="regular">REGULAR (Live Market)</option>
-                      <option value="amo">AMO (After Market)</option>
-                    </select>
+                    </Label>
+                    <Select value={testVariety} onValueChange={setTestVariety}>
+                      <SelectTrigger className="h-9 bg-secondary/30 text-xs font-semibold text-warn">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="regular">REGULAR (Live Market)</SelectItem>
+                        <SelectItem value="amo">AMO (After Market)</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div className="space-y-1">

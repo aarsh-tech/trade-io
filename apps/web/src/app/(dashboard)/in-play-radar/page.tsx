@@ -5,7 +5,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { ExecuteRadarResult, RadarBoard, RadarRow, RadarSetupKind } from '@/features/in-play-radar/types';
 import { BUILDUP_META } from '@/features/oi-buildup/board';
 import { marketApi } from '@/lib/api';
@@ -209,15 +211,15 @@ export default function InPlayRadarPage() {
 
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="block text-[11px] font-medium text-muted-foreground mb-1">Risk (₹)</label>
+                <Label className="block text-[11px] font-medium text-muted-foreground mb-1">Risk (₹)</Label>
                 <Input type="number" min={50} value={execRisk} onChange={(e) => setExecRisk(e.target.value)} disabled={execBusy || !!execResult} />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-muted-foreground mb-1">Stop-Loss (₹)</label>
+                <Label className="block text-[11px] font-medium text-muted-foreground mb-1">Stop-Loss (₹)</Label>
                 <Input type="number" step="0.05" value={execSl} onChange={(e) => setExecSl(e.target.value)} disabled={execBusy || !!execResult} />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-muted-foreground mb-1">Target (R)</label>
+                <Label className="block text-[11px] font-medium text-muted-foreground mb-1">Target (R)</Label>
                 <Input type="number" step="0.5" min={0} value={execTargetR} onChange={(e) => setExecTargetR(e.target.value)} disabled={execBusy || !!execResult} />
               </div>
             </div>
@@ -300,27 +302,27 @@ export default function InPlayRadarPage() {
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1">
-            <span className="text-xs text-muted-foreground">Risk ₹</span>
-            <input
+            <Label className="text-xs font-medium text-muted-foreground">Risk ₹</Label>
+            <Input
               type="number"
               min={50}
               value={riskRsInput}
               onChange={(e) => setRiskRsInput(e.target.value)}
-              className="w-16 bg-transparent text-xs font-semibold text-foreground focus:outline-none tabular-nums"
+              className="h-6 w-16 border-0 bg-transparent px-1 py-0 text-xs font-semibold tabular-nums focus:ring-0"
             />
           </div>
-          <div className="inline-flex rounded-md border border-border bg-card p-0.5">
-            {[2.5, 3.5, 0].map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setTargetRChoice(r)}
-                className={cn('px-2 py-1 text-xs rounded-sm', targetRChoice === r ? 'bg-primary text-primary-foreground font-semibold' : 'text-muted-foreground hover:text-foreground')}
-              >
-                {r === 0 ? 'No Tgt' : `${r}R`}
-              </button>
-            ))}
-          </div>
+          <Tabs
+            value={String(targetRChoice)}
+            onValueChange={(v) => setTargetRChoice(Number(v))}
+          >
+            <TabsList className="h-8 p-0.5">
+              {[2.5, 3.5, 0].map((r) => (
+                <TabsTrigger key={r} value={String(r)} className="px-2 py-1 text-xs">
+                  {r === 0 ? 'No Tgt' : `${r}R`}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
           <Button variant="outline" size="sm" onClick={() => setSound((s) => !s)}>
             {sound ? <Volume2 className="h-3.5 w-3.5 mr-1.5" /> : <VolumeX className="h-3.5 w-3.5 mr-1.5" />}
             Sound
